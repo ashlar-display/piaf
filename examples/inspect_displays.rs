@@ -13,7 +13,7 @@ use std::path::Path;
 fn rate(r: Option<piaf::RefreshRate>) -> String {
     match r {
         Some(r) if r.denom() == 1 => r.numer().to_string(),
-        Some(r) => format!("{}/{}", r.numer(), r.denom()),
+        Some(r) => format!("{:.3}", r.as_f64()),
         None => "?".to_string(),
     }
 }
