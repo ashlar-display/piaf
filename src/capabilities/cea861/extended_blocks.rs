@@ -2,7 +2,7 @@ use crate::capabilities::base::timings::build_dtd_mode;
 use crate::capabilities::displayid::decode_type_vii_descriptor_to_mode;
 use crate::model::capabilities::VideoMode;
 use crate::model::diagnostics::EdidWarning;
-use crate::model::options::DecodeOptions;
+use crate::model::options::DecodeEnv;
 use crate::model::prelude::Vec;
 pub use display_types::cea861::colorimetry::{ColorimetryBlock, ColorimetryFlags};
 pub use display_types::cea861::hdmi_forum::{
@@ -439,7 +439,11 @@ pub(super) fn parse_vendor_specific_block(block_data: &[u8]) -> Option<VendorSpe
 /// `T7HSP` / `T7VSP` mirror the polarity bits already encoded in the descriptor body
 /// (bit 15 of the H/V Front Porch fields) and are not read here — the descriptor is the
 /// authoritative source.
-pub(super) fn parse_t7vtdb(block_data: &[u8]) -> Option<T7VtdbBlock> {
+pub(super) fn parse_t7vtdb(
+    block_data: &[u8],
+    env: DecodeEnv,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Option<T7VtdbBlock> {
     if block_data.len() < 22 {
         return None;
     }
@@ -450,7 +454,7 @@ pub(super) fn parse_t7vtdb(block_data: &[u8]) -> Option<T7VtdbBlock> {
     let descriptor: &[u8; 20] = block_data[2..22]
         .try_into()
         .expect("slice length checked above");
-    let mode = decode_type_vii_descriptor_to_mode(descriptor, 0)?;
+    let mode = decode_type_vii_descriptor_to_mode(descriptor, 0, env, warn)?;
 
     Some(T7VtdbBlock::new(version, mode, y420))
 }
@@ -871,7 +875,7 @@ pub(super) fn parse_vesa_display_device(block_data: &[u8]) -> Option<VesaDisplay
 /// The Detailed Timing Blocks are decoded like any other DTD; their warnings go to `warn`.
 pub(super) fn parse_vtb_ext(
     block_data: &[u8],
-    options: &DecodeOptions,
+    env: DecodeEnv,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<VtbExtBlock> {
     // Payload layout (after the extended tag byte):
@@ -898,7 +902,7 @@ pub(super) fn parse_vtb_ext(
 
     // Detailed Timing Blocks (18 bytes each)
     for i in 0..w {
-        match build_dtd_mode(&data[i * 18..(i + 1) * 18], options.dtd_border_policy, warn) {
+        match build_dtd_mode(&data[i * 18..(i + 1) * 18], env, warn) {
             Ok(Some(mode)) if !timings.contains(&mode) => timings.push(mode),
             Ok(_) => {}
             Err(w) => warn(w),
@@ -970,7 +974,7 @@ mod tests {
     use super::*;
     use crate::model::capabilities::RefreshRate;
     // Without `std`, `vec!` is not in the prelude.
-    #[cfg(all(feature = "alloc", not(feature = "std")))]
+    #[cfg(feature = "alloc")]
     use alloc::vec;
 
     #[test]
@@ -1420,7 +1424,7 @@ mod tests {
     fn test_vtb_ext_empty_version_only() {
         // version=1, 0 DTBs, 0 CVTs, 0 STs
         let data = [0x01u8, 0x00, 0x00, 0x00];
-        let vtb = parse_vtb_ext(&data, &DecodeOptions::new(), &mut |_| {}).unwrap();
+        let vtb = parse_vtb_ext(&data, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert_eq!(vtb.version, 1);
         assert!(vtb.timings.is_empty());
     }
@@ -1428,7 +1432,7 @@ mod tests {
     #[test]
     fn test_vtb_ext_too_short_returns_none() {
         let data = [0x01u8, 0x00, 0x00];
-        assert!(parse_vtb_ext(&data, &DecodeOptions::new(), &mut |_| {}).is_none());
+        assert!(parse_vtb_ext(&data, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     /// A VTB-EXT payload with one Detailed Timing Block: 1920×1080, 148.50 MHz, blanking
@@ -1448,11 +1452,9 @@ mod tests {
     fn test_vtb_ext_dtb_keeps_detailed_timing() {
         // The DTBs used a decoder of their own that dropped everything but the identity.
         let mut warnings = Vec::new();
-        let vtb = parse_vtb_ext(
-            &vtb_ext_with_1080p_dtb(0),
-            &DecodeOptions::new(),
-            &mut |w| warnings.push(w),
-        )
+        let vtb = parse_vtb_ext(&vtb_ext_with_1080p_dtb(0), DecodeEnv::default(), &mut |w| {
+            warnings.push(w)
+        })
         .unwrap();
         let m = &vtb.timings[0];
         assert_eq!((m.width, m.height), (1920, 1080));
@@ -1467,11 +1469,9 @@ mod tests {
     #[test]
     fn test_vtb_ext_dtb_border_warning_reaches_caller() {
         let mut warnings = Vec::new();
-        let vtb = parse_vtb_ext(
-            &vtb_ext_with_1080p_dtb(4),
-            &DecodeOptions::new(),
-            &mut |w| warnings.push(w),
-        )
+        let vtb = parse_vtb_ext(&vtb_ext_with_1080p_dtb(4), DecodeEnv::default(), &mut |w| {
+            warnings.push(w)
+        })
         .unwrap();
         assert_eq!(vtb.timings[0].h_blank, Some(272));
         assert_eq!(
@@ -1488,7 +1488,7 @@ mod tests {
         // version=1, 0 DTBs, 0 CVTs, 1 ST
         // width=1280: (b1+31)*8=1280 → b1=129=0x81; b2=0x00 → 16:10 ratio, rate=60+0=60
         let data = [0x01u8, 0x00, 0x00, 0x01, 0x81, 0x00];
-        let vtb = parse_vtb_ext(&data, &DecodeOptions::new(), &mut |_| {}).unwrap();
+        let vtb = parse_vtb_ext(&data, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert_eq!(vtb.timings.len(), 1);
         assert_eq!(vtb.timings[0].width, 1280);
         assert_eq!(vtb.timings[0].height, 800); // 1280 * 10 / 16 = 800
@@ -1502,7 +1502,7 @@ mod tests {
         //   b0 = 0x1B, b1 = (0x20) | aspect_16_9=(0x01<<2) = 0x24
         //   b2: 60Hz bit set = 0x08
         let data = [0x01u8, 0x00, 0x01, 0x00, 0x1B, 0x24, 0x08];
-        let vtb = parse_vtb_ext(&data, &DecodeOptions::new(), &mut |_| {}).unwrap();
+        let vtb = parse_vtb_ext(&data, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert!(!vtb.timings.is_empty());
         let t = vtb
             .timings
@@ -1518,7 +1518,7 @@ mod tests {
     fn test_vtb_ext_insufficient_data_for_dtb_returns_none() {
         // version=1, 1 DTB, 0 CVTs, 0 STs — but only 4 bytes, no room for 18-byte DTB
         let data = [0x01u8, 0x01, 0x00, 0x00];
-        assert!(parse_vtb_ext(&data, &DecodeOptions::new(), &mut |_| {}).is_none());
+        assert!(parse_vtb_ext(&data, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     // --- Vendor-Specific Video / Audio Data Block tests ---
@@ -1594,12 +1594,12 @@ mod tests {
     #[test]
     fn test_t7vtdb_1080p60() {
         let d = t7_1080p60();
-        let t7 = parse_t7vtdb(&d).unwrap();
+        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert_eq!(t7.version, 2);
         assert_eq!(t7.mode.width, 1920);
         assert_eq!(t7.mode.height, 1080);
         assert_eq!(t7.mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!t7.mode.interlaced);
+        assert!(!t7.mode.is_interlaced());
         assert!(!t7.y420);
     }
 
@@ -1607,22 +1607,38 @@ mod tests {
     fn test_t7vtdb_y420_flag() {
         let mut d = t7_1080p60();
         d[1] = 0x40; // T7Y420 = bit 6
-        let t7 = parse_t7vtdb(&d).unwrap();
+        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert!(t7.y420);
     }
 
     #[test]
-    fn test_t7vtdb_interlaced_flag() {
+    fn test_t7vtdb_interlaced_1080i60() {
+        // 74.25 MHz → raw 74249 = 0x012209; the timing is 2200 × 1125 in frame lines, with
+        // front porch 2 and sync 5.
         let mut d = t7_1080p60();
+        d[2..5].copy_from_slice(&[0x09, 0x22, 0x01]);
         d[5] = 0x10; // T7IL = bit 4
-        let t7 = parse_t7vtdb(&d).unwrap();
-        assert!(t7.mode.interlaced);
+        d[18] = 0x01; // V front porch 2
+        d[20] = 0x04; // V sync width 5
+        let mut warnings = Vec::new();
+        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |w| warnings.push(w)).unwrap();
+        let mode = &t7.mode;
+        assert_eq!(mode.height, 1080);
+        assert_eq!(mode.v_blank, Some(22));
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (2, 5));
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert!(mode.is_interlaced());
+        // A CTA Type VII video timing block reports type 7.
+        assert_eq!(
+            warnings,
+            [EdidWarning::InterlacedDisplayIdTiming { timing_type: 7 }]
+        );
     }
 
     #[test]
     fn test_t7vtdb_too_short_returns_none() {
         let d = [0u8; 21];
-        assert!(parse_t7vtdb(&d).is_none());
+        assert!(parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     #[test]
@@ -1631,7 +1647,7 @@ mod tests {
         d[2] = 0;
         d[3] = 0;
         d[4] = 0;
-        assert!(parse_t7vtdb(&d).is_none());
+        assert!(parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     #[test]
@@ -1642,7 +1658,7 @@ mod tests {
         let mut d = t7_1080p60();
         d[6] = 0xFF;
         d[7] = 0xFF;
-        assert!(parse_t7vtdb(&d).is_none());
+        assert!(parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     #[test]
@@ -1667,7 +1683,7 @@ mod tests {
         d[14] = 0xCF;
         d[15] = 0x02;
         d[16] = 0x1D;
-        let t7 = parse_t7vtdb(&d).unwrap();
+        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert_eq!(t7.mode.width, 1280);
         assert_eq!(t7.mode.height, 720);
         assert_eq!(t7.mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -1687,7 +1703,7 @@ mod tests {
         assert_eq!(t8.timings[0].width, 1920);
         assert_eq!(t8.timings[0].height, 1080);
         assert_eq!(t8.timings[0].refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!t8.timings[0].interlaced);
+        assert!(!t8.timings[0].is_interlaced());
     }
 
     #[test]
@@ -1704,13 +1720,13 @@ mod tests {
 
     #[test]
     fn test_t8vtdb_interlaced_0x0f() {
-        // 0x0F = 1024×768@43 Hz, interlaced
+        // 0x0F = 1024×768@87 Hz, interlaced
         let data = [0x00u8, 0x0F];
         let t8 = parse_t8vtdb(&data).unwrap();
         assert_eq!(t8.timings[0].width, 1024);
         assert_eq!(t8.timings[0].height, 768);
-        assert_eq!(t8.timings[0].refresh_rate, Some(RefreshRate::integral(43)));
-        assert!(t8.timings[0].interlaced);
+        assert_eq!(t8.timings[0].refresh_rate, Some(RefreshRate::integral(87)));
+        assert!(t8.timings[0].is_interlaced());
     }
 
     #[test]
@@ -1766,11 +1782,11 @@ mod tests {
         assert_eq!(m.width, 1280);
         assert_eq!(m.height, 720);
         assert_eq!(m.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!m.interlaced);
+        assert!(!m.is_interlaced());
 
         let m = dmt_to_mode(0x0F).unwrap();
-        assert!(m.interlaced);
-        assert_eq!(m.refresh_rate, Some(RefreshRate::integral(43)));
+        assert!(m.is_interlaced());
+        assert_eq!(m.refresh_rate, Some(RefreshRate::integral(87)));
 
         assert!(dmt_to_mode(0x00).is_none());
         assert!(dmt_to_mode(0x59).is_none());

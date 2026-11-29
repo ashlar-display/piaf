@@ -168,8 +168,8 @@ extension block on the same EDID — **regardless of which extension is processe
 first**. The behaviour:
 
 - VICs and timing-bearing extended-tag blocks contribute video modes to
-  `caps.supported_modes` with the same `(width, height, refresh_rate, interlaced)`
-  dedup the CEA-861 path uses; modes already present (from a base-block DTD,
+  `caps.supported_modes` with the same merge rule the CEA-861 path uses (the
+  architecture document's "Merging"); modes already present (from a base-block DTD,
   DisplayID timing block, or CEA-861 SVD) are not duplicated.
 - All CTA-specific state — audio descriptors, vendor-specific blocks, HDR static and
   dynamic metadata, colorimetry, video capability, infoframe descriptors, room
@@ -203,7 +203,7 @@ units, not 10 kHz), allowing rates beyond 655 MHz.
 | `width`, `height`               | Horizontal/Vertical Active (LE uint16)                  |
 | `refresh_rate`                  | Derived: `pixel_clock_hz / (h_total × v_total)`         |
 | `pixel_clock_khz`               | Bytes 0–2, 24-bit LE (1 kHz steps)                      |
-| `interlaced`                    | Byte 3 bit 4                                            |
+| `scan`                          | Byte 3 bit 4                                            |
 | `h_front_porch`, `h_sync_width` | Bytes 6–11 (LE uint16 pairs)                            |
 | `v_front_porch`, `v_sync_width` | Bytes 14–19 (LE uint16 pairs)                           |
 | `sync`                          | `DigitalSeparate`; polarities from byte 3 bits 2–3      |

@@ -148,8 +148,9 @@ pub trait ModeSink {
 }
 ```
 
-Both `DisplayCapabilities` and `StaticDisplayCapabilities` deduplicate modes by
-(width, height, refresh_rate, interlaced): the first entry for a given resolution and rate wins.
+`StaticDisplayCapabilities` merges modes as the "Merging" rule of the architecture document
+says (the same width, height and scan, the rate to the hertz, and the frame total): the first
+entry for a given mode wins.
 A DTD-derived mode with full timing detail therefore takes precedence over a later SVD-derived
 mode with sparse timing detail.
 

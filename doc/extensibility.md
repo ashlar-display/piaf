@@ -164,6 +164,10 @@ them too:
   `HandlerContext::options()`, and has `process` call it with `HandlerContext::default()`;
 - a static handler reads them from `StaticContext::options()`.
 
+The context also carries the `EdidFacts` gathered before the base block was decoded
+(`HandlerContext::facts()`, `StaticContext::facts()`): today, whether a CTA Video Data Block
+lists VIC 39, which an interlaced DTD with VIC 39's timing needs to be read correctly.
+
 ```rust
 impl ExtensionHandler for MyHandler {
     fn process(&self, blocks: &[&[u8; 128]], caps: &mut DisplayCapabilities, warnings: &mut Vec<ParseWarning>) {

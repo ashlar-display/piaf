@@ -42,6 +42,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "display-types"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12c013a8c3b1c5f04e67fbfdd292844ffaf7904335942a173bd333cb9843c620"
+dependencies = [
+ "bitflags",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -87,10 +96,10 @@ dependencies = [
 
 [[package]]
 name = "piaf"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "bitflags",
- "display-types",
+ "display-types 0.6.0",
  "thiserror",
 ]
 
@@ -98,7 +107,7 @@ dependencies = [
 name = "piaf-fuzz"
 version = "0.0.0"
 dependencies = [
- "display-types",
+ "display-types 0.5.1",
  "libfuzzer-sys",
  "piaf",
 ]

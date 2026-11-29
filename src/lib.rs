@@ -18,6 +18,7 @@
 //! # Quick start
 //!
 //! ```no_run
+//! # #[cfg(feature = "alloc")] {
 //! use piaf::{parse_edid, capabilities_from_edid, ExtensionLibrary};
 //!
 //! let bytes = std::fs::read("/sys/class/drm/card0-HDMI-A-1/edid").unwrap();
@@ -25,9 +26,12 @@
 //! let parsed = parse_edid(&bytes, &library).unwrap();
 //! let caps = capabilities_from_edid(&parsed, &library);
 //! println!("{:?}", caps.display_name);
+//! # }
 //! ```
-#![cfg_attr(not(feature = "std"), no_std)]
+#![no_std]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 // In a bare no_std build (no alloc, no std) the handler layer is absent, so the
 // pub(crate) decode functions on model types appear unused. They are intentionally
 // kept available for consumers who want to call them directly without the handler
@@ -37,8 +41,11 @@
     allow(dead_code, unused_imports)
 )]
 
-#[cfg(all(feature = "alloc", not(feature = "std")))]
+#[cfg(feature = "alloc")]
 extern crate alloc;
+
+#[cfg(feature = "std")]
+extern crate std;
 
 /// Types for the EDID data model.
 pub mod model;
@@ -51,17 +58,21 @@ pub use model::{
     ColorBitDepth, ColorManagementData, CustomColorSpaceEotfCombo, CvtAlgorithm, CvtAspectRatio,
     CvtAspectRatios, CvtScaling, CvtSupportParams, DcmChannel, DecodeOptions, DigitalColorEncoding,
     DisplayCapabilities, DisplayFeatureFlags, DisplayGamma, DisplayIdInterface,
-    DisplayIdStereoInterface, DisplayIdStereoInterfaceV2, DisplayIdTiledTopology,
-    DisplayInterfaceFeatures, DisplayInterfaceType, DisplayTechnology, DtdBorderPolicy,
-    DtdBorderReading, EdidError, EdidSource, EdidVersion, EdidWarning, ExtensionLibrary,
-    ExtensionMetadata, ExtensionTagRegistry, GtfSecondaryParams, InterfaceContentProtection,
-    KnownExtensions, MAX_STATIC_WARNINGS, ManufactureDate, ManufacturerId, ModeSink, ModeSource,
-    MonitorString, OperatingMode, ParsedEdidRef, PhysicalOrientation, PowerSequencing, RefreshRate,
-    RotationCapability, ScanDirection, ScreenSize, StaticContext, StaticDisplayCapabilities,
-    StaticExtensionHandler, StereoMode, StereoSyncInterface, StereoTimingCode,
-    StereoTimingCodeType, StereoTimingScopeV2, StereoViewingMode, SubpixelLayout, SyncDefinition,
-    TileBezelInfo, TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIxStereoMode,
-    VideoInputFlags, VideoInterface, VideoMode, WhitePoint, ZeroPixelLocation,
+    DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DisplayIdStereoInterface,
+    DisplayIdStereoInterfaceV2, DisplayIdTiledTopology, DisplayInterfaceFeatures,
+    DisplayInterfaceType, DisplayTechnology, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy,
+    DtdInterlaceReading, EdidError, EdidFacts, EdidSource, EdidVersion, EdidWarning,
+    EstablishedInterlaced, ExtensionLibrary, ExtensionMetadata, ExtensionTagRegistry, FieldRule,
+    GtfSecondaryParams, InterfaceContentProtection, InterlaceDecoding, InterlaceReading,
+    InterlacedRateHalfLine, KnownExtensions, MAX_STATIC_WARNINGS, ManufactureDate, ManufacturerId,
+    ModeSink, ModeSource, MonitorString, OperatingMode, ParsedEdidRef, PhysicalOrientation,
+    PowerSequencing, RefreshRate, RotationCapability, Scan, ScanDirection, ScreenSize,
+    StaticContext, StaticDisplayCapabilities, StaticExtensionHandler, StereoMode,
+    StereoSyncInterface, StereoTimingCode, StereoTimingCodeType, StereoTimingScopeV2,
+    StereoViewingMode, SubpixelLayout, SyncDefinition, TileBezelInfo, TileTopologyBehavior,
+    TimingFormula, TransferPointEncoding, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy,
+    TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface, VideoMode, WhitePoint,
+    ZeroPixelLocation,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::{DisplayIdTransferCharacteristic, TransferCurve};
@@ -97,5 +108,10 @@ pub use capabilities::{
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use capabilities::{DisplayIdCapabilities, DisplayIdImageSize, ImageSizeUnit};
-pub use capabilities::{capabilities_from_edid, capabilities_from_edid_with_options};
+pub use capabilities::{capabilities_from_edid, capabilities_from_edid_with_options, edid_facts};
 pub use capabilities::{capabilities_from_edid_static, capabilities_from_edid_static_with_options};
+
+// Compiles and runs the README's examples as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
