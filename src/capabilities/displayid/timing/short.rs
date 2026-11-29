@@ -250,15 +250,20 @@ mod tests {
     }
 
     /// Decodes an interlaced 16:9 Type III timing with stored rate 60 and returns the mode
-    /// and whether a warning was pushed.
+    /// and the warning pushed, if any (there is at most one).
     fn interlaced_type_iii(
         options: DecodeOptions,
-    ) -> (crate::model::capabilities::VideoMode, bool) {
+    ) -> (crate::model::capabilities::VideoMode, Option<EdidWarning>) {
         let d = make_type_iii_descriptor(false, 0, 0x04, 239, true, 59);
         let mut caps = DisplayCapabilities::default();
         decode_type_iii_descriptor(&d, &mut caps, type_iii_env(options));
         assert_eq!(caps.supported_modes.len(), 1);
-        (caps.supported_modes[0].clone(), !caps.warnings.is_empty())
+        assert!(caps.warnings.len() <= 1);
+        let warning = caps
+            .warnings
+            .first()
+            .map(|w| *(**w).downcast_ref::<EdidWarning>().expect("an EdidWarning"));
+        (caps.supported_modes[0].clone(), warning)
     }
 
     #[test]
@@ -268,7 +273,7 @@ mod tests {
         assert_eq!(mode.scan, Scan::Interlaced(FieldRule::Unknown));
         assert_eq!(mode.v_blank, None);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(warned);
+        assert_eq!(warned, Some(EdidWarning::InterlacedTypeIiiRateAmbiguous));
         assert_eq!(
             mode.interlace_reading,
             Some(InterlaceReading::Assumed(InterlaceDecoding::TypeIiiRate(
@@ -283,7 +288,7 @@ mod tests {
             .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame));
         let (mode, warned) = interlaced_type_iii(options);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(120)));
-        assert!(!warned);
+        assert_eq!(warned, None);
         assert_eq!(
             mode.interlace_reading,
             Some(InterlaceReading::Chosen(InterlaceDecoding::TypeIiiRate(
@@ -299,7 +304,7 @@ mod tests {
         assert_eq!(mode.scan, Scan::Progressive);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
         assert_eq!(mode.interlace_reading, None);
-        assert!(!warned);
+        assert_eq!(warned, None);
         // Whatever the rate policy says.
         let options =
             options.with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame));

@@ -15,6 +15,9 @@ struct InterlacedTiming {
     v_sync_width: u16,
     /// The first field's blanking.
     v_blank: u16,
+    /// Whether `v_blank` holds the front porch and sync width (and, read as halved frame
+    /// lines, whether the stored blanking holds them).
+    consistent: bool,
     rule: FieldRule,
     /// The frame total in lines.
     frame_total: u64,
@@ -55,19 +58,27 @@ fn interlaced_timing(
     }
     let (sa32, sb32) = (u32::from(sa), u32::from(sb));
     let timing = match reading {
-        // Every vertical value in field lines (NVIDIA, L4T).
+        // Every vertical value in field lines: NVIDIA (open-gpu-kernel-modules `a4b95f6a2db0`,
+        // `src/common/modeset/timing/nvt_edidext_displayid.c:519`–`:533`, the rate from
+        // `VTotal * 2 + 1`, `nvt_util.c:326`–`:348`) and L4T (OE4T linux-tegra-4.9
+        // `ea4853708c52`, `nvidia/drivers/video/tegra/dc/edid_disp_id_ext.c:103`–`:108`).
         DisplayIdInterlaceReading::FieldLines => InterlacedTiming {
             height: sa.checked_mul(2)?,
             v_front_porch: sfp,
             v_sync_width: ssw,
             v_blank: sb,
+            consistent: u32::from(sb) >= u32::from(sfp) + u32::from(ssw),
             rule: FieldRule::SecondFieldLonger,
             frame_total: u64::from(2 * (sa32 + sb32) + 1),
             reading: recorded,
         },
         // Active and blanking in frame lines; front porch, sync and back porch each halved
-        // (edid-decode).
+        // (edid-decode, v4l-utils `d2e89246cefc`,
+        // `utils/edid-decode/parse-displayid-block.cpp:359`–`:364`).
         DisplayIdInterlaceReading::FrameHalved => {
+            // A stored blanking too small for its front porch and sync has no back porch:
+            // the reading clamps it to 0 and the timing is reported inconsistent.
+            let consistent = u32::from(sb) >= u32::from(sfp) + u32::from(ssw);
             let sbp = sb.saturating_sub(sfp).saturating_sub(ssw);
             if sfp % 2 != 0 || ssw % 2 != 0 || sbp % 2 != 0 {
                 warn(EdidWarning::InterlacedHalfLineDropped);
@@ -78,18 +89,21 @@ fn interlaced_timing(
                 v_front_porch: sfp / 2,
                 v_sync_width: ssw / 2,
                 v_blank,
+                consistent,
                 rule: FieldRule::SecondFieldLonger,
                 frame_total: u64::from(sa32 + 2 * u32::from(v_blank) + 1),
                 reading: recorded,
             }
         }
-        // Active and blanking in frame lines, front porch and sync per field (the default,
-        // and any reading added later).
+        // Active and blanking in frame lines, front porch and sync per field (the default;
+        // `DisplayIdInterlaceReading` is `#[non_exhaustive]`, so a reading added to
+        // display-types reads like it until piaf handles it).
         _ => InterlacedTiming {
             height: sa,
             v_front_porch: sfp,
             v_sync_width: ssw,
             v_blank: sb / 2,
+            consistent: sb / 2 >= sfp.saturating_add(ssw),
             rule: if sb % 2 == 1 {
                 FieldRule::SecondFieldLonger
             } else {
@@ -103,7 +117,9 @@ fn interlaced_timing(
 }
 
 /// The field rate of an interlaced timing with `frame_total` lines: two fields per frame
-/// with the half line counted, or without it (`InterlacedRateHalfLine::Omit`, fbdev and L4T).
+/// with the half line counted, or without it (`InterlacedRateHalfLine::Omit`, as L4T
+/// computes the rate: OE4T linux-tegra-4.9 `ea4853708c52`,
+/// `nvidia/drivers/video/tegra/dc/edid_disp_id_ext.c:80`–`:81`).
 fn interlaced_rate(
     env: DecodeEnv,
     clock_hz: u64,
@@ -114,8 +130,9 @@ fn interlaced_rate(
         InterlacedRateHalfLine::Omit => {
             RefreshRate::from_ratio(clock_hz, h_total * (frame_total / 2))
         }
-        // `Include` and any setting added later.
-        _ => RefreshRate::from_ratio(2 * clock_hz, h_total * frame_total),
+        InterlacedRateHalfLine::Include => {
+            RefreshRate::from_ratio(2 * clock_hz, h_total * frame_total)
+        }
     }
 }
 
@@ -126,7 +143,8 @@ struct Vertical {
     height: u16,
     v_front_porch: u16,
     v_sync_width: u16,
-    v_blank: u16,
+    /// `None` when the blanking cannot hold the front porch and sync width.
+    v_blank: Option<u16>,
     scan: Scan,
     refresh_rate: RefreshRate,
     interlace_reading: Option<InterlaceReading>,
@@ -147,7 +165,10 @@ trait WithVerticalTiming {
 
 impl WithVerticalTiming for VideoMode {
     fn with_vertical_timing(self, vertical: &Vertical) -> Self {
-        let mode = self.with_v_blank(vertical.v_blank);
+        let mode = match vertical.v_blank {
+            Some(v_blank) => self.with_v_blank(v_blank),
+            None => self,
+        };
         match vertical.interlace_reading {
             Some(reading) => mode.with_interlace_reading(reading),
             None => mode,
@@ -158,11 +179,15 @@ impl WithVerticalTiming for VideoMode {
 /// Decodes the vertical values of a detailed timing: `stored` is the active lines,
 /// blanking, front porch and sync width as decoded from the descriptor.
 ///
-/// `interlaced` is `Some(timing_type)` (1, 2, 6 or 7) for an interlaced timing, which the
-/// interlace reading settles; a progressive timing's values are the frame's. Returns `None`
-/// when the refresh rate does not fit [`RefreshRate`] or a doubled value does not fit `u16`.
+/// `timing_type` (1, 2, 6 or 7) names the type in warnings. An `interlaced` timing's values
+/// are settled by the interlace reading; a progressive timing's are the frame's. A blanking
+/// that cannot hold the front porch and sync width is reported with
+/// [`EdidWarning::DisplayIdVerticalBlankingInconsistent`] and left out of the mode, whose
+/// scan then has an unknown field rule, as for a DTD. Returns `None` when the refresh rate
+/// does not fit [`RefreshRate`] or a doubled value does not fit `u16`.
 fn decode_vertical(
-    interlaced: Option<u8>,
+    timing_type: u8,
+    interlaced: bool,
     stored: (u16, u16, u16, u16),
     clock_hz: u64,
     h_total: u64,
@@ -170,29 +195,50 @@ fn decode_vertical(
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<Vertical> {
     let (sa, sb, sfp, ssw) = stored;
-    let Some(timing_type) = interlaced else {
-        return Some(Vertical {
-            height: sa,
+    let (height, v_front_porch, v_sync_width, v_blank, consistent, scan, refresh_rate, reading) =
+        if interlaced {
+            let timing = interlaced_timing(timing_type, stored, env, warn)?;
+            (
+                timing.height,
+                timing.v_front_porch,
+                timing.v_sync_width,
+                timing.v_blank,
+                timing.consistent,
+                Scan::Interlaced(timing.rule),
+                interlaced_rate(env, clock_hz, h_total, timing.frame_total)?,
+                Some(timing.reading),
+            )
+        } else {
+            (
+                sa,
+                sfp,
+                ssw,
+                sb,
+                u32::from(sb) >= u32::from(sfp) + u32::from(ssw),
+                Scan::Progressive,
+                RefreshRate::from_ratio(clock_hz, h_total * (u64::from(sa) + u64::from(sb)))?,
+                None,
+            )
+        };
+    if !consistent {
+        warn(EdidWarning::DisplayIdVerticalBlankingInconsistent {
+            timing_type,
+            blanking: sb,
             v_front_porch: sfp,
             v_sync_width: ssw,
-            v_blank: sb,
-            scan: Scan::Progressive,
-            refresh_rate: RefreshRate::from_ratio(
-                clock_hz,
-                h_total * (u64::from(sa) + u64::from(sb)),
-            )?,
-            interlace_reading: None,
         });
-    };
-    let timing = interlaced_timing(timing_type, stored, env, warn)?;
+    }
     Some(Vertical {
-        height: timing.height,
-        v_front_porch: timing.v_front_porch,
-        v_sync_width: timing.v_sync_width,
-        v_blank: timing.v_blank,
-        scan: Scan::Interlaced(timing.rule),
-        refresh_rate: interlaced_rate(env, clock_hz, h_total, timing.frame_total)?,
-        interlace_reading: Some(timing.reading),
+        height,
+        v_front_porch,
+        v_sync_width,
+        v_blank: consistent.then_some(v_blank),
+        scan: match scan {
+            Scan::Interlaced(_) if !consistent => Scan::Interlaced(FieldRule::Unknown),
+            scan => scan,
+        },
+        refresh_rate,
+        interlace_reading: reading,
     })
 }
 
@@ -280,7 +326,8 @@ fn decode_type_1_7_descriptor_body(
 
     let pixel_clock_hz = u64::from(pixel_clock_khz) * 1000;
     let vertical = decode_vertical(
-        interlaced.then_some(timing_type),
+        timing_type,
+        interlaced,
         (v_active, v_blank, v_front_porch, v_sync_width),
         pixel_clock_hz,
         h_total,
@@ -312,7 +359,7 @@ fn decode_type_1_7_descriptor_body(
 
 /// Decodes one 11-byte Type II Video Timing descriptor and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 1.x §4.4.3):
+/// Descriptor layout (DisplayID 1.x §4.4.2):
 /// - Bytes 0–2: Pixel clock in 10 kHz units (little-endian 24-bit; `actual = (raw + 1) × 10 000 Hz`)
 /// - Byte 3:    Flags: [7]=preferred, [6:5]=stereo, [4]=interlaced, [3]=HS polarity (+), [2]=VS polarity (+)
 /// - Byte 4:    H-active bits 7:0  (9-bit mantissa, 8-pixel granule; `h = 8 + 8 × mantissa`)
@@ -365,7 +412,8 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink, e
 
     let pixel_clock_hz = pixel_clock_10khz * 10_000;
     let Some(vertical) = decode_vertical(
-        interlaced.then_some(2),
+        2,
+        interlaced,
         (v_active, v_blank, v_front_porch, v_sync_width),
         pixel_clock_hz,
         h_total,
@@ -509,7 +557,8 @@ pub(super) fn decode_type_vi_descriptor(
 
     let pixel_clock_hz = pixel_clock_khz as u64 * 1000;
     let Some(vertical) = decode_vertical(
-        interlaced.then_some(6),
+        6,
+        interlaced,
         (v_active, v_blank, v_fp, v_sync_width),
         pixel_clock_hz,
         h_total,
@@ -1186,5 +1235,61 @@ mod tests {
         assert_eq!(mode.v_blank, Some(45));
         assert_eq!(mode.interlace_reading, None);
         assert!(warnings.is_empty());
+    }
+
+    // A 1920 × 1080 timing whose blanking (10 lines) cannot hold its front porch (8) and
+    // sync (5).
+    fn impossible_blanking(options: u8) -> [u8; 20] {
+        make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 10, 8, 5, options)
+    }
+
+    fn inconsistent(blanking: u16) -> EdidWarning {
+        EdidWarning::DisplayIdVerticalBlankingInconsistent {
+            timing_type: 1,
+            blanking,
+            v_front_porch: 8,
+            v_sync_width: 5,
+        }
+    }
+
+    #[test]
+    fn a_progressive_blanking_that_cannot_hold_porch_and_sync_is_reported() {
+        let (mode, warnings) = type_i(&impossible_blanking(0x00), DecodeEnv::default());
+        assert_eq!(mode.v_blank, None);
+        assert_eq!(mode.scan, Scan::Progressive);
+        assert_eq!(warnings, [inconsistent(10)]);
+    }
+
+    #[test]
+    fn an_interlaced_blanking_that_cannot_hold_porch_and_sync_has_no_field_rule() {
+        let (mode, warnings) = type_i(&impossible_blanking(0x10), DecodeEnv::default());
+        assert_eq!(mode.v_blank, None);
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::Unknown));
+        assert_eq!(mode.frame_total_lines(), None);
+        // The even total (1080 + 10) is reported too.
+        assert!(warnings.contains(&inconsistent(10)));
+        assert!(warnings.contains(&EdidWarning::InterlacedDisplayIdEvenTotal { timing_type: 1 }));
+
+        let (mode, warnings) = type_i(
+            &impossible_blanking(0x10),
+            fixed(DisplayIdInterlaceReading::FrameHalved),
+        );
+        assert_eq!(mode.v_blank, None);
+        assert!(warnings.contains(&inconsistent(10)));
+    }
+
+    #[test]
+    fn omitting_the_half_line_applies_to_the_halved_frame_reading() {
+        let options = DecodeOptions::new()
+            .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
+            .with_displayid_interlace_policy(DisplayIdInterlacePolicy::Fixed(
+                DisplayIdInterlaceReading::FrameHalved,
+            ));
+        let (mode, _) = type_i(&TYPE_I_1080I, DecodeEnv::new(options, Default::default()));
+        // 1125 lines, 562 per field without the half line.
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(74_250_000, 2200 * 562)
+        );
     }
 }
