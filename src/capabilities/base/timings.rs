@@ -195,7 +195,9 @@ fn decode_interlaced_vertical(
         // The stored values are frame values; the mode is the frame mode halved as Linux
         // halves it for field hardware (drivers/gpu/drm/drm_modes.c:1364–1371).
         let (va, vfp, vsw) = (d.v_active, d.v_front_porch, d.v_sync_width);
-        if va % 2 != 0 || vfp % 2 != 0 || vsw % 2 != 0 {
+        // Linux reads no DTD borders, so the mode reproduces Linux's only without them.
+        let has_borders = d.h_border != 0 || d.v_border != 0;
+        if va % 2 != 0 || vfp % 2 != 0 || vsw % 2 != 0 || has_borders {
             warn(EdidWarning::InterlacedHalfLineDropped);
         }
         let v_front_porch = (va + vfp) / 2 - va / 2;

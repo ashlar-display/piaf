@@ -1672,6 +1672,20 @@ mod merge_tests {
         );
     }
 
+    #[test]
+    fn the_frame_line_reading_warns_of_dropped_half_lines_when_the_dtd_has_borders() {
+        let options = DecodeOptions::new().with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(
+            DtdInterlaceReading::FieldLinesAtCeaSizes,
+        ));
+        // 1024 × 768i: va 384, vfp 0 and vsw 4 are even; the borders decide.
+        let (_, warnings) = decode(&DTD_1024X768I, env(options, false));
+        assert!(no_warnings(&warnings));
+        let mut bordered = DTD_1024X768I;
+        bordered[16] = 1; // vertical border
+        let (_, warnings) = decode(&bordered, env(options, false));
+        assert!(warnings.contains(&Some(EdidWarning::InterlacedHalfLineDropped)));
+    }
+
     /// A base block and a CTA-861 extension whose data blocks are `vdb` (a Video Data Block
     /// when not empty) and whose DTD area holds `dtd`.
     fn edid_with_cta_dtd(vdb: &[u8], dtd: &[u8; 18]) -> [u8; 256] {
