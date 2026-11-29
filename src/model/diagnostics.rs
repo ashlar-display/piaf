@@ -39,12 +39,13 @@ pub enum EdidWarning {
     /// not supply enough data.
     #[error("DTD slot skipped: slice is shorter than the required 18 bytes")]
     DtdSlotTooShort,
-    /// A Detailed Timing Descriptor slot was skipped because the pixel clock value
-    /// would overflow during refresh rate calculation.
+    /// A Detailed Timing Descriptor slot was skipped because its refresh rate is
+    /// implausible: more than 65 535 Hz (whole hertz), or a fraction that does not fit a
+    /// [`RefreshRate`][crate::RefreshRate].
     ///
-    /// This indicates a malformed or corrupted EDID: valid pixel clocks are at most
-    /// a few hundred MHz (fits comfortably in a `u32` after scaling by 10 000).
-    #[error("DTD slot skipped: pixel clock overflow during refresh rate calculation")]
+    /// This indicates a malformed or corrupted EDID: a real timing's pixel clock is at most
+    /// a few hundred MHz, over millions of pixels per frame.
+    #[error("DTD slot skipped: refresh rate above 65535 Hz or not representable")]
     DtdPixelClockOverflow,
     /// A Detailed Timing Descriptor has non-zero borders, which EDID versions read
     /// differently, and the caller did not settle the reading. The mode is kept.
@@ -291,7 +292,9 @@ pub enum EdidWarning {
     /// The seven sizes are (hactive, vactive) of (1920, 540), (720, 240), (1440, 240),
     /// (2880, 240), (720, 288), (1440, 288) and (2880, 288). piaf reads field lines
     /// ([`DtdInterlaceReading::FieldLines`][crate::DtdInterlaceReading::FieldLines]);
-    /// Linux's DRM and the X server read frame lines outside those sizes. Emitted under
+    /// Linux's DRM (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3516`–`:3542`) and the X
+    /// server (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:536`–`:557`) read frame
+    /// lines outside those sizes. Emitted under
     /// [`DtdInterlacePolicy::Unsettled`][crate::DtdInterlacePolicy::Unsettled].
     #[error(
         "interlaced DTD {width} x {field_height} is not a CEA interlaced size; its vertical values are read as field lines"
@@ -324,6 +327,21 @@ pub enum EdidWarning {
     /// An interlaced reading halved an odd stored value, so a half line was dropped.
     #[error("an odd vertical value of an interlaced timing was halved; the half line is dropped")]
     InterlacedHalfLineDropped,
+    /// An interlaced Detailed Timing Descriptor read as frame lines
+    /// ([`DtdInterlaceReading::FieldLinesAtCeaSizes`][crate::DtdInterlaceReading::FieldLinesAtCeaSizes]
+    /// outside the seven CEA sizes) has borders. Linux, whose conversion that reading follows,
+    /// reads no DTD borders ("We ignore h/v_size and h/v_border for now", as the X server it
+    /// shares its conversion with says, `3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:626`),
+    /// so the mode does not reproduce Linux's.
+    #[error(
+        "interlaced DTD read as frame lines has borders ({h_border} pixels, {v_border} lines); Linux reads none, so the mode differs from Linux's"
+    )]
+    InterlacedFrameLineDtdHasBorders {
+        /// Horizontal border on each side, in pixels (byte 15).
+        h_border: u8,
+        /// Vertical border on each side, in lines (byte 16).
+        v_border: u8,
+    },
     /// An interlaced DisplayID Type III timing: its stored rate may be the field or the
     /// frame rate.
     ///
@@ -338,7 +356,9 @@ pub enum EdidWarning {
     Vic39TimingWithoutVic39,
     /// A Detailed Timing Descriptor's vertical blanking, less its borders under the border
     /// reading taken, cannot hold its front porch and sync width. The mode is kept with
-    /// [`VideoMode::v_blank`][crate::VideoMode::v_blank] left `None`.
+    /// [`VideoMode::v_blank`][crate::VideoMode::v_blank] left `None`; an interlaced mode's
+    /// scan then becomes `Interlaced(FieldRule::Unknown)`, as its field rule needs the
+    /// blanking.
     #[error(
         "DTD vertical blanking {blanking} with borders {v_border} cannot hold front porch {v_front_porch} and sync {v_sync_width} under the reading taken; v_blank left unset"
     )]
@@ -350,6 +370,25 @@ pub enum EdidWarning {
         /// Vertical front porch, in lines.
         v_front_porch: u16,
         /// Vertical sync width, in lines.
+        v_sync_width: u16,
+    },
+    /// A DisplayID detailed timing's vertical blanking, as the reading taken gives it,
+    /// cannot hold its front porch and sync width (or, read as halved frame lines, the stored
+    /// blanking cannot hold them). The mode is kept with
+    /// [`VideoMode::v_blank`][crate::VideoMode::v_blank] left `None`; an interlaced mode's
+    /// scan then becomes `Interlaced(FieldRule::Unknown)`. The DisplayID twin of
+    /// [`DtdVerticalBlankingInconsistent`][EdidWarning::DtdVerticalBlankingInconsistent].
+    #[error(
+        "DisplayID type {timing_type} timing: vertical blanking {blanking} cannot hold front porch {v_front_porch} and sync {v_sync_width}; v_blank left unset"
+    )]
+    DisplayIdVerticalBlankingInconsistent {
+        /// The timing type: 1, 2, 6 or 7 (a CTA Type VII video timing block reports 7).
+        timing_type: u8,
+        /// Vertical blanking as stored in the descriptor, in lines.
+        blanking: u16,
+        /// Vertical front porch as stored, in lines.
+        v_front_porch: u16,
+        /// Vertical sync width as stored, in lines.
         v_sync_width: u16,
     },
 }

@@ -184,8 +184,8 @@ fn decode_interlaced_vertical(
     let rate = |t: u64| {
         match env.options.interlaced_rate_half_line {
             InterlacedRateHalfLine::Omit => RefreshRate::from_ratio(clock_hz, h_total * (t / 2)),
-            // `Include` and any later setting: two fields per frame, the half line counted.
-            _ => RefreshRate::from_ratio(2 * clock_hz, h_total * t),
+            // Two fields per frame, the half line counted.
+            InterlacedRateHalfLine::Include => RefreshRate::from_ratio(2 * clock_hz, h_total * t),
         }
     };
 
@@ -193,12 +193,18 @@ fn decode_interlaced_vertical(
     let frame_lines = reading == DtdInterlaceReading::FieldLinesAtCeaSizes && !at_cea_size;
     if frame_lines {
         // The stored values are frame values; the mode is the frame mode halved as Linux
-        // halves it for field hardware (drivers/gpu/drm/drm_modes.c:1364–1371).
+        // halves it for field hardware (Linux `4dce97c6c265`,
+        // `drivers/gpu/drm/drm_modes.c:1364`–`:1371`).
         let (va, vfp, vsw) = (d.v_active, d.v_front_porch, d.v_sync_width);
-        // Linux reads no DTD borders, so the mode reproduces Linux's only without them.
-        let has_borders = d.h_border != 0 || d.v_border != 0;
-        if va % 2 != 0 || vfp % 2 != 0 || vsw % 2 != 0 || has_borders {
+        if va % 2 != 0 || vfp % 2 != 0 || vsw % 2 != 0 {
             warn(EdidWarning::InterlacedHalfLineDropped);
+        }
+        // Linux reads no DTD borders, so the mode reproduces Linux's only without them.
+        if d.h_border != 0 || d.v_border != 0 {
+            warn(EdidWarning::InterlacedFrameLineDtdHasBorders {
+                h_border: d.h_border,
+                v_border: d.v_border,
+            });
         }
         let v_front_porch = (va + vfp) / 2 - va / 2;
         let v_sync_width = (va + vfp + vsw) / 2 - (va + vfp) / 2;
@@ -212,7 +218,14 @@ fn decode_interlaced_vertical(
             v_front_porch,
             v_sync_width,
             rate: rate(v_active + v_blank + 2 * v_borders),
-            v_blank_candidate: d.stored_blank.map(|b| b / 2),
+            // Half the frame's blanking, less the borders under EDID 1.3 (`v_borders` is 0
+            // there): the frame total, 4 × the border lines + 2 × `v_blank` (+ 1), is then
+            // the total the rate came from.
+            v_blank_candidate: if d.v_borders == 0 {
+                (d.v_blank / 2).checked_sub(2 * u16::from(d.v_border))
+            } else {
+                Some(d.v_blank / 2)
+            },
             scan: Scan::Interlaced(rule),
             interlace_reading: Some(recorded),
         };
@@ -272,8 +285,9 @@ fn is_vic39_timing(dtd: &[u8], d: &InterlacedStored) -> bool {
 /// Returns:
 /// - `Ok(None)` — monitor descriptor (zero pixel clock)
 /// - `Ok(Some(mode))` — valid timing
-/// - `Err(w)` — [`EdidWarning::DtdSlotTooShort`], [`EdidWarning::DtdPixelClockOverflow`] or
-///   [`EdidWarning::DtdGeometryInvalid`]
+/// - `Err(w)` — [`EdidWarning::DtdSlotTooShort`], [`EdidWarning::DtdPixelClockOverflow`]
+///   (the refresh rate, in whole hertz, exceeds 65 535, or does not fit a [`RefreshRate`])
+///   or [`EdidWarning::DtdGeometryInvalid`]
 pub(crate) fn build_dtd_mode(
     dtd: &[u8],
     env: DecodeEnv,
@@ -395,9 +409,12 @@ pub(crate) fn build_dtd_mode(
             interlace_reading: None,
         }
     };
-    // `from_ratio` fails only when the reduced fraction does not fit `u32`.
-    let Some(refresh_rate) = vertical.rate else {
-        return Err(EdidWarning::DtdPixelClockOverflow);
+    // `from_ratio` fails when the reduced fraction does not fit `u32`. A rate above 65 535
+    // whole hertz is implausible whatever its geometry (a 1 × 1 timing at 655.35 MHz):
+    // the descriptor is dropped, as it always was.
+    let refresh_rate = match vertical.rate {
+        Some(rate) if rate.numer() / rate.denom() <= u32::from(u16::MAX) => rate,
+        _ => return Err(EdidWarning::DtdPixelClockOverflow),
     };
     let (v_front_porch, v_sync_width) = (vertical.v_front_porch, vertical.v_sync_width);
 
