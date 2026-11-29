@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **Requires display-types 0.6** (was 0.5.1). piaf's API returns and re-exports
+  display-types' types (`VideoMode`, `RefreshRate`, `ModeSource` and the new `Scan`,
+  `FieldRule` and interlace reading types), so a crate that uses both moves to
+  display-types 0.6 with piaf 0.8.
+- **Interlaced DTD and DisplayID modes have the frame's height, an exact field rate
+  and a field rule.** An interlaced 1080i DTD is 1920 × 1080 (it was 1920 × 540 with
+  `interlaced`), at 60 Hz exactly, with `Scan::Interlaced(FieldRule::SecondFieldLonger)`; a
+  DisplayID detailed timing reads by default as frame lines with front porch and sync per
+  field. `VideoMode::interlaced` is replaced by `scan` (display-types 0.6); read it with
+  `is_interlaced()`.
+- **Every DTD and DisplayID detailed timing's refresh rate is exact.** A progressive
+  DTD's rate is the pixel clock over its frame, as a reduced fraction (60.004 Hz, where it
+  was truncated to 60); consumers that compared a DTD mode's rate with an integer compare
+  `RefreshRate::rounded_hz()`. `RefreshRate`'s `Display` prints an exact rate as a reduced
+  fraction (`36007/250 Hz`): show it with `as_f64()` or `rounded_hz()` (the
+  `inspect_displays` example prints three decimals). A DTD whose rate exceeds 65 535 Hz in
+  whole hertz is still dropped with `DtdPixelClockOverflow`, as before.
+- **Modes merge by width, height, scan, rounded rate and frame total.** A DTD's
+  60.004 Hz merges with the established 60 Hz entry as before; VIC 20 and VIC 39, whose scans
+  and frame totals differ, stay apart, and so does a VIC 39 DTD the EDID does not list as VIC
+  39 (1251 lines) beside VIC 20 (1125), which it would otherwise replace; a mode with an
+  unknown field rule merges with the same mode with a known one; an interlaced DTD takes
+  over its VIC's SVD entry as a progressive DTD does, so such a mode's `source` becomes the
+  DTD's.
+- **The established 1024 × 768 @ 87 Hz timing is interlaced**: VESA DMT 0x0F
+  without a source (`EstablishedInterlaced::Progressive` restores the progressive mode). DMT
+  0x0F is 87 Hz in display-types 0.6, where it was 43 Hz.
+
 ### Added
 
 - **Options for the readings of interlaced timings.** `DecodeOptions` has three policies,
@@ -38,29 +68,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking: interlaced DTD and DisplayID modes have the frame's height, an exact field rate
-  and a field rule.** An interlaced 1080i DTD is 1920 × 1080 (it was 1920 × 540 with
-  `interlaced`), at 60 Hz exactly, with `Scan::Interlaced(FieldRule::SecondFieldLonger)`; a
-  DisplayID detailed timing reads by default as frame lines with front porch and sync per
-  field. `VideoMode::interlaced` is replaced by `scan` (display-types 0.6); read it with
-  `is_interlaced()`.
-- **Breaking: every DTD and DisplayID detailed timing's refresh rate is exact.** A progressive
-  DTD's rate is the pixel clock over its frame, as a reduced fraction (60.004 Hz, where it
-  was truncated to 60); consumers that compared a DTD mode's rate with an integer compare
-  `RefreshRate::rounded_hz()`. `RefreshRate`'s `Display` prints an exact rate as a reduced
-  fraction (`36007/250 Hz`): show it with `as_f64()` or `rounded_hz()` (the
-  `inspect_displays` example prints three decimals). A DTD whose rate exceeds 65 535 Hz in
-  whole hertz is still dropped with `DtdPixelClockOverflow`, as before.
-- **Breaking: modes merge by width, height, scan, rounded rate and frame total.** A DTD's
-  60.004 Hz merges with the established 60 Hz entry as before; VIC 20 and VIC 39, whose scans
-  and frame totals differ, stay apart, and so does a VIC 39 DTD the EDID does not list as VIC
-  39 (1251 lines) beside VIC 20 (1125), which it would otherwise replace; a mode with an
-  unknown field rule merges with the same mode with a known one; an interlaced DTD takes
-  over its VIC's SVD entry as a progressive DTD does, so such a mode's `source` becomes the
-  DTD's.
-- **Breaking: the established 1024 × 768 @ 87 Hz timing is interlaced**: VESA DMT 0x0F
-  without a source (`EstablishedInterlaced::Progressive` restores the progressive mode). DMT
-  0x0F is 87 Hz in display-types 0.6, where it was 43 Hz.
 - **An interlaced Type III timing is `Interlaced(Unknown)` with the field rate**; a stored
   frame rate is doubled under `TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame)`, and
   `TypeIiiInterlace::Ignore` reads the timing as progressive.
