@@ -340,16 +340,21 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     caps
 }
 
-/// The extension blocks with `tag`, in stream order, and the EDID block number of each.
-///
-/// Extension `n` (from 1) is block `n`. An EDID's extension count is one byte, so its blocks
-/// are numbered up to 255; a source yielding more extensions than that is cut off there.
 /// Gathers the facts decoders need before they reach the block that carries them.
 ///
-/// `cta_lists_vic_39` is true when any CTA-861 extension block (tag `0x02`) has, in its data
+/// The decoding functions call it themselves; a caller that drives handlers by hand
+/// ([`HandlerContext::with_facts`][crate::HandlerContext::with_facts],
+/// [`StaticContext::with_facts`][crate::StaticContext::with_facts]) calls it once on the
+/// whole EDID, as a context without facts reads every VIC 39 timing as unlisted.
+///
+/// `cta_lists_vic_39` is true when any CTA extension block (tag `0x02`) has, in its data
 /// block collection (byte 4 up to the DTD offset in byte 2), a Video Data Block (tag code
 /// 2) with an SVD byte equal to `0x27` or `0xA7`: VIC 39, with or without the native bit.
-pub(crate) fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
+/// A DTD offset of 0 leaves the collection running to the end of the block, as piaf's CTA
+/// decoder reads it; edid-decode scans nothing there (v4l-utils `d2e89246cefc`,
+/// `utils/edid-decode/parse-cta-block.cpp:3030`–`:3056`), so for such a block piaf can
+/// recognise VIC 39 where edid-decode does not.
+pub fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
     EdidFacts {
         cta_lists_vic_39: edid
             .extension_blocks()
@@ -389,6 +394,10 @@ fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
     false
 }
 
+/// The extension blocks with `tag`, in stream order, and the EDID block number of each.
+///
+/// Extension `n` (from 1) is block `n`. An EDID's extension count is one byte, so its blocks
+/// are numbered up to 255; a source yielding more extensions than that is cut off there.
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn blocks_with_tag<T: EdidSource>(edid: &T, tag: u8) -> (Vec<&[u8; 128]>, Vec<u8>) {
     edid.extension_blocks()
@@ -1547,8 +1556,8 @@ mod merge_tests {
     fn decode(
         dtd: &[u8; 18],
         env: crate::model::options::DecodeEnv,
-    ) -> (VideoMode, [Option<EdidWarning>; 4]) {
-        let mut warnings = [None; 4];
+    ) -> (VideoMode, [Option<EdidWarning>; 8]) {
+        let mut warnings = [None; 8];
         let mut n = 0;
         let mode = build_dtd_mode(dtd, env, &mut |w| {
             warnings[n] = Some(w);
@@ -1559,7 +1568,7 @@ mod merge_tests {
         (mode, warnings)
     }
 
-    fn no_warnings(w: &[Option<EdidWarning>; 4]) -> bool {
+    fn no_warnings(w: &[Option<EdidWarning>; 8]) -> bool {
         w.iter().all(Option::is_none)
     }
 
@@ -1672,18 +1681,107 @@ mod merge_tests {
         );
     }
 
-    #[test]
-    fn the_frame_line_reading_warns_of_dropped_half_lines_when_the_dtd_has_borders() {
-        let options = DecodeOptions::new().with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(
+    fn frame_line_options() -> DecodeOptions {
+        DecodeOptions::new().with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(
             DtdInterlaceReading::FieldLinesAtCeaSizes,
-        ));
-        // 1024 × 768i: va 384, vfp 0 and vsw 4 are even; the borders decide.
-        let (_, warnings) = decode(&DTD_1024X768I, env(options, false));
+        ))
+    }
+
+    #[test]
+    fn the_frame_line_reading_warns_when_the_dtd_has_borders() {
+        // 1024 × 768i: va 384, vfp 0 and vsw 4 are even, so only the borders can warn.
+        let (_, warnings) = decode(&DTD_1024X768I, env(frame_line_options(), false));
         assert!(no_warnings(&warnings));
-        let mut bordered = DTD_1024X768I;
-        bordered[16] = 1; // vertical border
-        let (_, warnings) = decode(&bordered, env(options, false));
-        assert!(warnings.contains(&Some(EdidWarning::InterlacedHalfLineDropped)));
+        for (h_border, v_border) in [(0, 1), (2, 0)] {
+            let mut bordered = DTD_1024X768I;
+            bordered[15] = h_border;
+            bordered[16] = v_border;
+            let (_, warnings) = decode(&bordered, env(frame_line_options(), false));
+            let expected =
+                Some(EdidWarning::InterlacedFrameLineDtdHasBorders { h_border, v_border });
+            assert!(warnings.contains(&expected), "{warnings:?}");
+            // No value was halved from an odd one.
+            assert!(!warnings.contains(&Some(EdidWarning::InterlacedHalfLineDropped)));
+        }
+    }
+
+    #[test]
+    fn the_frame_line_reading_warns_of_a_dropped_half_line_for_an_odd_value() {
+        // Every odd value on its own: active 385 (byte 5), front porch 1, sync 5 (byte 10).
+        for (index, value) in [(5, 0x81u8), (10, 0x14), (10, 0x05)] {
+            let mut odd = DTD_1024X768I;
+            odd[index] = value;
+            let (_, warnings) = decode(&odd, env(frame_line_options(), false));
+            assert!(
+                warnings.contains(&Some(EdidWarning::InterlacedHalfLineDropped)),
+                "byte {index} = {value:#04x}: {warnings:?}"
+            );
+            assert!(
+                !warnings
+                    .iter()
+                    .flatten()
+                    .any(|w| matches!(w, EdidWarning::InterlacedFrameLineDtdHasBorders { .. }))
+            );
+        }
+    }
+
+    #[test]
+    fn a_chosen_field_line_reading_at_a_non_cea_size_is_chosen_and_silent() {
+        let options = DecodeOptions::new()
+            .with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(DtdInterlaceReading::FieldLines));
+        let (mode, warnings) = decode(&DTD_1024X768I, env(options, false));
+        assert_eq!(mode.height, 768);
+        assert!(no_warnings(&warnings));
+        assert_eq!(
+            mode.interlace_reading,
+            Some(InterlaceReading::Chosen(InterlaceDecoding::Dtd(
+                DtdInterlaceReading::FieldLines
+            )))
+        );
+    }
+
+    /// The frame total of an interlaced mode reproduces the rate the decoder computed.
+    fn assert_total_reproduces_rate(mode: &VideoMode, clock_hz: u64, h_total: u64) {
+        let total = u64::from(mode.frame_total_lines().expect("a frame total"));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(2 * clock_hz, h_total * total),
+            "frame total {total}: {mode:?}"
+        );
+    }
+
+    #[test]
+    fn every_interlaced_reading_has_a_frame_total_that_reproduces_the_rate() {
+        use crate::model::options::{DtdBorderPolicy, DtdBorderReading};
+        for reading in [
+            DtdInterlaceReading::FieldLines,
+            DtdInterlaceReading::FieldLinesAtCeaSizes,
+        ] {
+            for border_reading in [DtdBorderReading::Edid13, DtdBorderReading::Edid14] {
+                for (dtd, clock_hz, h_total) in [
+                    (DTD_1024X768I, 44_900_000, 1264),
+                    (DTD_1080I60, 74_250_000, 2200),
+                ] {
+                    for (h_border, v_border) in [(0u8, 0u8), (0, 1), (2, 1)] {
+                        let mut dtd = dtd;
+                        dtd[15] = h_border;
+                        dtd[16] = v_border;
+                        let options = DecodeOptions::new()
+                            .with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(reading))
+                            .with_dtd_border_policy(DtdBorderPolicy::Fixed(border_reading));
+                        let (mode, _) = decode(&dtd, env(options, false));
+                        // The 1.4 reading adds the horizontal borders to the line.
+                        let h_total = h_total
+                            + if border_reading == DtdBorderReading::Edid14 {
+                                2 * u64::from(h_border)
+                            } else {
+                                0
+                            };
+                        assert_total_reproduces_rate(&mode, clock_hz, h_total);
+                    }
+                }
+            }
+        }
     }
 
     /// A base block and a CTA-861 extension whose data blocks are `vdb` (a Video Data Block
@@ -1782,5 +1880,119 @@ mod merge_tests {
                 [VideoMode::new(1024, 768, 87u32, false)]
             );
         }
+    }
+
+    #[test]
+    fn an_unlisted_vic_39_dtd_does_not_replace_the_sinks_vic_20() {
+        // VIC 20 is 1080i50 with 1125 lines; the DTD, read without VIC 39, has 1251.
+        let bytes = edid_with_cta_dtd(&[20], &DTD_VIC39);
+        for_each_pipeline(&bytes, |modes| {
+            let (mut vic_20, mut dtd) = (None, None);
+            let mut count = 0;
+            for mode in modes {
+                count += 1;
+                match mode.source {
+                    Some(ModeSource::Vic(20)) => vic_20 = mode.pixel_clock_khz,
+                    Some(ModeSource::Dtd { .. }) => dtd = mode.pixel_clock_khz,
+                    _ => {}
+                }
+            }
+            // The sink's VIC 20 keeps its 74.25 MHz timing; the DTD is a mode of its own.
+            assert_eq!((count, vic_20, dtd), (2, Some(74_250), Some(72_000)));
+        });
+    }
+
+    #[test]
+    fn a_vic_39_dtd_read_as_ordinary_stays_beside_vic_20_and_vic_39() {
+        let bytes = edid_with_cta_dtd(&[20, 39], &DTD_VIC39);
+        let options = DecodeOptions::new().with_vic39_dtd(Vic39Dtd::Never);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps = capabilities_from_edid_static_with_options::<16, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+        );
+        let (count, _) = matching(&mut caps.iter_modes(), |m| m.height == 1080);
+        assert_eq!(count, 3);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            assert_eq!(
+                caps.supported_modes
+                    .iter()
+                    .filter(|m| m.height == 1080)
+                    .count(),
+                3
+            );
+        }
+    }
+
+    #[test]
+    fn modes_with_an_unknown_field_rule_merge_with_the_same_mode() {
+        use crate::model::capabilities::same_mode;
+        let vic_5 = display_types::cea861::vic_to_mode(5).unwrap();
+        let unknown = VideoMode::new(1920, 1080, 60u32, true);
+        assert!(same_mode(&vic_5, &unknown));
+        assert!(same_mode(&unknown, &vic_5));
+        // A progressive mode is another mode; so are VIC 20 and VIC 39.
+        assert!(!same_mode(
+            &unknown,
+            &VideoMode::new(1920, 1080, 60u32, false)
+        ));
+        let vic_20 = display_types::cea861::vic_to_mode(20).unwrap();
+        let vic_39 = display_types::cea861::vic_to_mode(39).unwrap();
+        assert!(!same_mode(&vic_20, &vic_39));
+    }
+
+    #[test]
+    fn an_implausible_dtd_rate_is_rejected() {
+        // 1 × 1 active, 1 × 1 blanking, 655.35 MHz: 163 837 500 Hz.
+        let mut dtd = [0u8; 18];
+        dtd[..8].copy_from_slice(&[0xFF, 0xFF, 1, 1, 0, 1, 1, 0]);
+        dtd[17] = 0x1E;
+        let result = build_dtd_mode(&dtd, env(DecodeOptions::new(), false), &mut |_| {});
+        assert_eq!(result, Err(EdidWarning::DtdPixelClockOverflow));
+    }
+
+    #[test]
+    fn an_interlaced_dtd_with_inconsistent_blanking_has_an_unknown_field_rule() {
+        let mut dtd = DTD_1080I60;
+        dtd[6] = 5; // blanking 5 lines, front porch 2 and sync 5
+        let (mode, warnings) = decode(&dtd, env(DecodeOptions::new(), false));
+        assert_eq!(mode.v_blank, None);
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::Unknown));
+        assert_eq!(mode.frame_total_lines(), None);
+        assert!(
+            warnings.contains(&Some(EdidWarning::DtdVerticalBlankingInconsistent {
+                blanking: 5,
+                v_border: 0,
+                v_front_porch: 2,
+                v_sync_width: 5
+            }))
+        );
+    }
+
+    #[test]
+    fn omitting_the_half_line_applies_to_equal_fields_and_to_frame_lines() {
+        // VIC 39 with equal fields: 1250 lines, 625 per field.
+        let options =
+            DecodeOptions::new().with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit);
+        let (mode, _) = decode(&DTD_VIC39, env(options, true));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::FieldsEqual));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(72_000_000, 2304 * 625)
+        );
+        // The frame-line reading: 408 lines, 204 per field.
+        let options = options.with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(
+            DtdInterlaceReading::FieldLinesAtCeaSizes,
+        ));
+        let (mode, _) = decode(&DTD_1024X768I, env(options, false));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(44_900_000, 1264 * 204)
+        );
     }
 }

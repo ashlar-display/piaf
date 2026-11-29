@@ -218,10 +218,13 @@ to the field rate. A Type IX timing whose algorithm gives a computed timing has 
 `v_blank` from it. The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is
 VESA DMT 0x0F, without a source.
 
-**Merging.** Two modes are one mode when their width, height and scan are equal and their
-rates round to the same hertz, so a DTD's 60.004 Hz and the established 60 Hz entry merge,
-VIC 20 and VIC 39 (different field rules) stay apart, and an interlaced DTD takes over its
-VIC's entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule is
+**Merging.** Two modes are one mode when their width, height and scan are equal, their
+rates round to the same hertz, and their frame totals are equal where both are known. A
+DTD's 60.004 Hz and the established 60 Hz entry merge; VIC 20 (1125 lines) and VIC 39 (1250)
+stay apart, and so do VIC 20 and a VIC 39 DTD the EDID does not list as VIC 39 (1251 lines,
+49.96 Hz), whose scans and rounded rates are equal; an interlaced mode whose field rule is
+unknown merges with the same mode with a known rule. An interlaced DTD takes over its VIC's
+entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule is
 applied where DTDs upgrade entries in place, where CTA entries are added, and in the static
 pipeline's mode list. `DisplayCapabilities`'s own "equal in every field" rule is unchanged.
 
