@@ -79,7 +79,9 @@ impl<'a> HandlerContext<'a> {
     }
 
     /// Sets the facts known about the EDID before its base block was decoded, returning
-    /// the updated context.
+    /// the updated context. [`edid_facts`][crate::edid_facts] gathers them. A context without
+    /// facts (as [`HandlerContext::default`] and [`HandlerContext::new`] build it) reads
+    /// every Detailed Timing Descriptor with VIC 39's timing as unlisted, and warns.
     pub const fn with_facts(mut self, facts: EdidFacts) -> Self {
         self.facts = facts;
         self

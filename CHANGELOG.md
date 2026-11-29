@@ -20,11 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `FieldRule`, `InterlaceReading` and `InterlaceDecoding` are re-exported.
 - **Warnings for interlaced timings**: `InterlacedDtdOutsideCeaSizes`,
   `InterlacedDisplayIdTiming`, `InterlacedDisplayIdEvenTotal`, `InterlacedHalfLineDropped`,
-  `InterlacedTypeIiiRateAmbiguous` and `Vic39TimingWithoutVic39`; and
-  `DtdVerticalBlankingInconsistent`, the vertical twin of `DtdBlankingInconsistent`.
+  `InterlacedFrameLineDtdHasBorders`, `InterlacedTypeIiiRateAmbiguous` and
+  `Vic39TimingWithoutVic39`; and `DtdVerticalBlankingInconsistent` and
+  `DisplayIdVerticalBlankingInconsistent`, the vertical twins of `DtdBlankingInconsistent`:
+  the mode is kept with `v_blank` `None` (and, if interlaced, an unknown field rule).
 - **`EdidFacts`**, what decoders need to know before the block that carries it: whether a CTA
-  Video Data Block lists VIC 39. `HandlerContext` and `StaticContext` have `with_facts` and
-  `facts()`.
+  Video Data Block lists VIC 39. `edid_facts` gathers it; `HandlerContext` and
+  `StaticContext` have `with_facts` and `facts()`, for a caller that drives handlers itself
+  (a context without facts reads every VIC 39 DTD as unlisted).
 - **`VideoMode::v_blank` from DTDs and DisplayID**: every Detailed Timing Descriptor,
   DisplayID detailed timing (Types I, II, VI, VII and the CTA Type VII block) and computed
   Type IX timing has its vertical blanking, the first field's for an interlaced mode.
@@ -44,11 +47,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking: every DTD and DisplayID detailed timing's refresh rate is exact.** A progressive
   DTD's rate is the pixel clock over its frame, as a reduced fraction (60.004 Hz, where it
   was truncated to 60); consumers that compared a DTD mode's rate with an integer compare
-  `RefreshRate::rounded_hz()`.
-- **Breaking: modes merge by width, height, scan and rounded rate.** A DTD's 60.004 Hz merges
-  with the established 60 Hz entry as before; VIC 20 and VIC 39, whose scans differ, stay
-  apart; an interlaced DTD takes over its VIC's SVD entry as a progressive DTD does, so such
-  a mode's `source` becomes the DTD's.
+  `RefreshRate::rounded_hz()`. `RefreshRate`'s `Display` prints an exact rate as a reduced
+  fraction (`36007/250 Hz`): show it with `as_f64()` or `rounded_hz()` (the
+  `inspect_displays` example prints three decimals). A DTD whose rate exceeds 65 535 Hz in
+  whole hertz is still dropped with `DtdPixelClockOverflow`, as before.
+- **Breaking: modes merge by width, height, scan, rounded rate and frame total.** A DTD's
+  60.004 Hz merges with the established 60 Hz entry as before; VIC 20 and VIC 39, whose scans
+  and frame totals differ, stay apart, and so does a VIC 39 DTD the EDID does not list as VIC
+  39 (1251 lines) beside VIC 20 (1125), which it would otherwise replace; a mode with an
+  unknown field rule merges with the same mode with a known one; an interlaced DTD takes
+  over its VIC's SVD entry as a progressive DTD does, so such a mode's `source` becomes the
+  DTD's.
 - **Breaking: the established 1024 × 768 @ 87 Hz timing is interlaced**: VESA DMT 0x0F
   without a source (`EstablishedInterlaced::Progressive` restores the progressive mode). DMT
   0x0F is 87 Hz in display-types 0.6, where it was 43 Hz.

@@ -140,9 +140,9 @@ pub enum DtdBorderPolicy {
 
 /// How an interlaced Detailed Timing Descriptor's vertical values are read.
 ///
-/// The values are field lines in some decoders and frame lines in others (survey of
-/// edid-decode, Linux DRM, the X server, fbdev and NVIDIA), so the same descriptor gives a
-/// different mode.
+/// The values are field lines in some decoders and frame lines in others, and neither the
+/// standard's descriptor definition nor its examples settle it for every size, so the same
+/// descriptor gives a different mode. [`DtdInterlaceReading`] cites each decoder's reading.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DtdInterlacePolicy {
@@ -198,11 +198,15 @@ pub enum TypeIiiRatePolicy {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Vic39Dtd {
-    /// Recognise VIC 39's timing (edid-decode).
+    /// Recognise VIC 39's timing, as edid-decode does (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:1095`–`:1103`).
     #[default]
     Recognise,
     /// Never recognise it: the descriptor is an ordinary interlaced one with an odd frame
-    /// total (every other decoder).
+    /// total (every other decoder: Linux `4dce97c6c265` `drivers/gpu/drm/drm_edid.c:3516`–
+    /// `:3542`, fbdev `drivers/video/fbdev/core/fbmon.c:589`–`:596`, NVIDIA
+    /// open-gpu-kernel-modules `a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:596`–
+    /// `:600`).
     Never,
 }
 
@@ -230,7 +234,12 @@ pub enum InterlacedRateHalfLine {
     #[default]
     Include,
     /// The rate is `pixel clock / (h_total × (frame total / 2))`, the field total without
-    /// the half line (fbdev, L4T).
+    /// the half line, as fbdev computes it (Linux `4dce97c6c265`,
+    /// `drivers/video/fbdev/core/fbmon.c:589`–`:590`) and L4T for a DisplayID Type I timing
+    /// (OE4T linux-tegra-4.9 `ea4853708c52`,
+    /// `nvidia/drivers/video/tegra/dc/edid_disp_id_ext.c:80`–`:81`). `Include` is the rate
+    /// edid-decode (v4l-utils `d2e89246cefc`, `utils/edid-decode/edid-decode.cpp:669`–
+    /// `:674`) and NVIDIA (`a4b95f6a2db0`, `nvt_edid.c:596`–`:600`) print.
     Omit,
 }
 
