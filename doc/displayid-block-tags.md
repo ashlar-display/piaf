@@ -172,18 +172,15 @@ Per descriptor:
               Bits 3:0 = H-sync-width mantissa  (4-bit, 8-pixel granule)
   Byte  7:    V-active mantissa bits 7:0  (1-line granule; v_active = 1 + 12-bit-mantissa)
   Byte  8:    Bits 3:0 = V-active mantissa bits 11:8; bits 7:4 = reserved
-  Byte  9:    Full byte: V-blank mantissa (v_blank = 1 + byte)
-              Bits 7:4:  V-front-porch mantissa (v_fp = 1 + nibble)
+  Byte  9:    V-blank mantissa (v_blank = 1 + byte)
+  Byte  10:   Bits 7:4:  V-front-porch mantissa (v_fp = 1 + nibble)
               Bits 3:0:  V-sync-width mantissa  (v_sw = 1 + nibble)
-  Byte  10:   Reserved
 ```
 
 Refresh rate derived as `pixel_clock_hz / (h_total × v_total)` where
 `pixel_clock_hz = (raw + 1) × 10 000` and `h_total = h_active + h_blank`.
 
-Note: byte 9 is dual-role — the full 8-bit value gives the total vertical blanking interval
-while the upper/lower nibbles give the front-porch and sync-width sub-intervals. The implied
-back porch is `v_blank − v_front_porch − v_sync_width`.
+The implied back porch is `v_blank − v_front_porch − v_sync_width`.
 
 ### Detailed Timings Block — Type III (`0x05`)
 

@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!mode.interlaced);
+        assert!(!mode.is_interlaced());
         assert_eq!(mode.h_front_porch, 88);
         assert_eq!(mode.h_sync_width, 44);
         assert_eq!(mode.v_front_porch, 4);
@@ -163,15 +163,15 @@ mod tests {
 
     #[test]
     fn test_type_iv_dmt_interlaced() {
-        // DMT 0x0F = 1024×768i@43 Hz (interlaced)
+        // DMT 0x0F = 1024×768i@87 Hz (interlaced)
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[0x0F], 0, &mut caps);
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1024);
         assert_eq!(mode.height, 768);
-        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(43)));
-        assert!(mode.interlaced);
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(87)));
+        assert!(mode.is_interlaced());
     }
 
     #[test]

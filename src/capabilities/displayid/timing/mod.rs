@@ -10,7 +10,7 @@ use super::{
 };
 use crate::capabilities::cea861::cea861_collection_into_sink;
 use crate::model::capabilities::ModeSink;
-use crate::model::options::DecodeOptions;
+use crate::model::options::DecodeEnv;
 use coded::{
     decode_cta_video_timing_block, decode_type_iv_block, decode_type_viii_block,
     decode_vesa_video_timing_block,
@@ -36,7 +36,7 @@ pub(super) fn process_data_blocks(
     payload: &[u8],
     version: u8,
     sink: &mut dyn ModeSink,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) {
     let is_v2 = version == DISPLAYID_V2;
     for_each_data_block(payload, |tag, revision, block_payload| {
@@ -48,7 +48,7 @@ pub(super) fn process_data_blocks(
                         let descriptor: &[u8; 20] = block_payload[i..i + 20]
                             .try_into()
                             .expect("slice length guaranteed by loop condition");
-                        decode_type_vii_descriptor(descriptor, revision, sink);
+                        decode_type_vii_descriptor(descriptor, revision, sink, env);
                         i += 20;
                     }
                 }
@@ -69,7 +69,7 @@ pub(super) fn process_data_blocks(
                     // CTA DisplayID Block — payload is a CTA-861 data block collection.
                     // Mode-producing entries (VICs, VTB-EXT, T7/T8/T10VTDB, Y420) are
                     // emitted; CTA metadata is dropped on the static path.
-                    cea861_collection_into_sink(block_payload, sink, options);
+                    cea861_collection_into_sink(block_payload, sink, env);
                 }
                 _ => {}
             }
@@ -81,7 +81,7 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 20] = block_payload[i..i + 20]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_i_descriptor(descriptor, sink);
+                decode_type_i_descriptor(descriptor, sink, env);
                 i += 20;
             }
         } else if tag == TAG_TYPE_II_TIMING {
@@ -90,7 +90,7 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 11] = block_payload[i..i + 11]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_ii_descriptor(descriptor, sink);
+                decode_type_ii_descriptor(descriptor, sink, env);
                 i += 11;
             }
         } else if tag == TAG_TYPE_III_TIMING {
@@ -99,7 +99,7 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 3] = block_payload[i..i + 3]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_iii_descriptor(descriptor, sink);
+                decode_type_iii_descriptor(descriptor, sink, env);
                 i += 3;
             }
         } else if tag == TAG_TYPE_IV_TIMING {
@@ -122,7 +122,7 @@ pub(super) fn process_data_blocks(
         } else if tag == TAG_TYPE_VI_TIMING {
             let mut i = 0;
             while i + 14 <= block_payload.len() {
-                let consumed = decode_type_vi_descriptor(&block_payload[i..], sink);
+                let consumed = decode_type_vi_descriptor(&block_payload[i..], sink, env);
                 if consumed == 0 {
                     break;
                 }
@@ -186,7 +186,7 @@ mod tests {
         payload.extend_from_slice(&desc1);
         payload.extend_from_slice(&desc2);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 2);
         assert!(
             caps.supported_modes
@@ -205,7 +205,7 @@ mod tests {
         // A data block that claims a length extending past the payload boundary.
         let payload = [TAG_TYPE_I_TIMING, 0x00, 50]; // claims 50 bytes; 0 remain
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -220,7 +220,7 @@ mod tests {
         payload.extend_from_slice(&[TAG_TYPE_I_TIMING, 0x00, 20]);
         payload.extend_from_slice(&desc2);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
     }
@@ -234,7 +234,7 @@ mod tests {
         payload.extend_from_slice(&[TAG_TYPE_I_TIMING, 0x00, 20]);
         payload.extend_from_slice(&desc);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
     }
@@ -245,7 +245,7 @@ mod tests {
         let mut payload = vec![TAG_TYPE_II_TIMING, 0x00, 10];
         payload.extend_from_slice(&[0u8; 10]);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -260,7 +260,7 @@ mod tests {
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -292,7 +292,7 @@ mod tests {
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -307,7 +307,7 @@ mod tests {
         let payload = vec![TAG_TYPE_III_TIMING, 0x00, 3, byte0, 239, 59];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -321,7 +321,7 @@ mod tests {
         let payload = vec![TAG_TYPE_IV_TIMING, 0x00, 1, 0x09];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 800);
@@ -335,7 +335,7 @@ mod tests {
         let payload = vec![TAG_VESA_VIDEO_TIMING, 0x00, 2, 0x00, 0x01];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 800);
@@ -349,7 +349,7 @@ mod tests {
         let payload = vec![TAG_CTA_VIDEO_TIMING, 0x00, 1, 0x01];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         assert_eq!(caps.supported_modes[0].as_ref().unwrap().width, 640);
     }
@@ -366,7 +366,7 @@ mod tests {
         payload.push(0x00); // reserved
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -400,7 +400,7 @@ mod tests {
         let mut payload = vec![TAG_V2_TYPE_VII_TIMING, 0x00, 20];
         payload.extend_from_slice(&descriptor);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
@@ -426,7 +426,7 @@ mod tests {
         payload.extend_from_slice(&desc_1080p60);
         payload.extend_from_slice(&desc_720p60);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 2);
         assert!(
             caps.supported_modes
@@ -447,7 +447,7 @@ mod tests {
         let mut payload = vec![TAG_V2_TYPE_VII_TIMING, 0x00, 20];
         payload.extend_from_slice(&descriptor);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -458,7 +458,7 @@ mod tests {
         let mut payload = vec![TAG_TYPE_I_TIMING, 0x00, 20];
         payload.extend_from_slice(&desc);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -467,7 +467,7 @@ mod tests {
         // revision: code_type=DMT(0), TCS=0; payload [0x52] → 1920×1080@60.
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x00, 1, 0x52];
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
         assert_eq!(caps.supported_modes[0].height, 1080);
@@ -478,7 +478,7 @@ mod tests {
         // revision: code_type=DMT(0), TCS=1 (bit 3); payload [0x52, 0x00].
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x08, 2, 0x52, 0x00];
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
     }
@@ -487,7 +487,7 @@ mod tests {
     fn test_type_viii_not_decoded_on_v1_section() {
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x00, 1, 0x52];
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -496,7 +496,7 @@ mod tests {
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x40, 1, 0x01]; // VIC 1 = 640×480@60
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 640);
@@ -514,7 +514,7 @@ mod tests {
         d[5] = 59;
         payload.extend_from_slice(&d);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
@@ -532,7 +532,7 @@ mod tests {
         d[5] = 59;
         payload.extend_from_slice(&d);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -547,7 +547,7 @@ mod tests {
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -562,7 +562,7 @@ mod tests {
         payload.extend_from_slice(&descriptor);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -591,7 +591,7 @@ mod tests {
         payload.extend_from_slice(&descriptor);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -612,7 +612,7 @@ mod tests {
 
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, &DecodeOptions::new());
+        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 640);

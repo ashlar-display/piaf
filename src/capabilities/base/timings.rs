@@ -1,17 +1,31 @@
+#[cfg(any(feature = "alloc", feature = "std"))]
+use crate::model::capabilities::same_mode;
 use crate::model::capabilities::{
-    DisplayCapabilities, ModeSink, ModeSource, StereoMode, SyncDefinition, VideoMode,
+    DisplayCapabilities, ModeSink, ModeSource, RefreshRate, StereoMode, SyncDefinition, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
-use crate::model::options::{DecodeOptions, DtdBorderPolicy, DtdBorderReading};
+use crate::model::options::{
+    DecodeEnv, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading,
+    EstablishedInterlaced, FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
+    Scan, Vic39Dtd,
+};
+use display_types::cea861::dmt_to_mode;
 
 /// Decodes the established timings bitmap (bytes 0x23–0x25, 17 predefined modes).
 ///
 /// Each bit maps to a fixed resolution and refresh rate. Byte 0x25 bits 6–0 are
 /// manufacturer-specific and are not decoded here.
-pub(super) fn decode_established_timings(base: &[u8; 128], sink: &mut dyn ModeSink) {
+///
+/// The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is interlaced as the
+/// standard defines it: it is VESA DMT 0x0F, without a source, unless
+/// `env.options.established_interlaced` is `Progressive`, which reads it as a progressive
+/// 1024 × 768 @ 87 Hz mode.
+pub(super) fn decode_established_timings(
+    base: &[u8; 128],
+    sink: &mut dyn ModeSink,
+    env: DecodeEnv,
+) {
     // (byte offset, bit mask, width, height, refresh_rate)
-    // Note: 1024x768@87 is interlaced in EDID; stored as-is since VideoMode
-    // has no interlace field.
     const TIMINGS: &[(usize, u8, u16, u16, u16)] = &[
         (0x23, 0x80, 720, 400, 70),
         (0x23, 0x40, 720, 400, 88),
@@ -33,8 +47,18 @@ pub(super) fn decode_established_timings(base: &[u8; 128], sink: &mut dyn ModeSi
     ];
 
     for &(byte_off, mask, w, h, rate) in TIMINGS {
-        if base[byte_off] & mask != 0 {
-            sink.push_mode(VideoMode::new(w, h, rate, false));
+        if base[byte_off] & mask == 0 {
+            continue;
+        }
+        let interlaced_87 = (byte_off, mask) == (0x24, 0x10)
+            && env.options.established_interlaced == EstablishedInterlaced::Interlaced;
+        match dmt_to_mode(0x0F).filter(|_| interlaced_87) {
+            Some(mut mode) => {
+                // An established timing is not a DMT ID reference.
+                mode.source = None;
+                sink.push_mode(mode);
+            }
+            None => sink.push_mode(VideoMode::new(w, h, rate, false)),
         }
     }
 }
@@ -66,9 +90,194 @@ pub(super) fn decode_standard_timings(base: &[u8; 128], sink: &mut dyn ModeSink)
     }
 }
 
+/// The sizes (horizontal active, vertical active as stored) of the seven CEA interlaced
+/// formats, whose Detailed Timing Descriptors store field lines in every decoder.
+const CEA_INTERLACED_SIZES: [(u16, u16); 7] = [
+    (1920, 540),
+    (720, 240),
+    (1440, 240),
+    (2880, 240),
+    (720, 288),
+    (1440, 288),
+    (2880, 288),
+];
+
+/// What a Detailed Timing Descriptor's vertical values and pixel clock decode to.
+struct Vertical {
+    /// The frame's active lines.
+    height: u16,
+    v_front_porch: u16,
+    v_sync_width: u16,
+    /// The refresh rate: `None` when the reduced fraction does not fit `u32`.
+    rate: Option<RefreshRate>,
+    /// The vertical blanking before it is checked against the porch and sync.
+    v_blank_candidate: Option<u16>,
+    scan: Scan,
+    interlace_reading: Option<InterlaceReading>,
+}
+
+/// An interlaced descriptor's stored values.
+struct InterlacedStored {
+    h_active: u16,
+    /// Vertical active as stored.
+    v_active: u16,
+    /// Vertical blanking as stored.
+    v_blank: u16,
+    /// The vertical blanking less the borders under EDID 1.3, the blanking under 1.4;
+    /// `None` when the borders exceed it.
+    stored_blank: Option<u16>,
+    /// The border lines the reading adds to each field's total: 0 under 1.3.
+    v_borders: u32,
+    v_front_porch: u16,
+    v_sync_width: u16,
+    h_front_porch: u16,
+    h_sync_width: u16,
+    h_blank: u16,
+    /// The horizontal total in pixels, with the borders under EDID 1.4.
+    h_total: u64,
+    /// The pixel clock in 10 kHz units.
+    pixel_clock: u32,
+    h_border: u8,
+    v_border: u8,
+}
+
+/// Decodes the vertical values and the rate of an interlaced descriptor.
+///
+/// The reading (`env.options.dtd_interlace_policy`) says whether the stored vertical values
+/// are field lines (the default) or, outside the seven CEA interlaced sizes, frame lines.
+fn decode_interlaced_vertical(
+    dtd: &[u8],
+    env: DecodeEnv,
+    d: &InterlacedStored,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Vertical {
+    let at_cea_size = CEA_INTERLACED_SIZES.contains(&(d.h_active, d.v_active));
+    let policy = env.options.dtd_interlace_policy;
+    // The reading taken, and how it is recorded; an unsettled reading that would give a
+    // different mode is an assumption: say so.
+    let (reading, recorded) = match policy {
+        DtdInterlacePolicy::Unsettled if at_cea_size => (
+            DtdInterlaceReading::FieldLines,
+            InterlaceReading::Agreed(InterlaceDecoding::Dtd(DtdInterlaceReading::FieldLines)),
+        ),
+        DtdInterlacePolicy::Unsettled => {
+            warn(EdidWarning::InterlacedDtdOutsideCeaSizes {
+                width: d.h_active,
+                field_height: d.v_active,
+            });
+            (
+                DtdInterlaceReading::FieldLines,
+                InterlaceReading::Assumed(InterlaceDecoding::Dtd(DtdInterlaceReading::FieldLines)),
+            )
+        }
+        DtdInterlacePolicy::Fixed(reading) => (
+            reading,
+            InterlaceReading::Chosen(InterlaceDecoding::Dtd(reading)),
+        ),
+    };
+    let clock_hz = u64::from(d.pixel_clock) * 10_000;
+    let h_total = d.h_total;
+    let v_borders = u64::from(d.v_borders);
+    let (v_active, v_blank) = (u64::from(d.v_active), u64::from(d.v_blank));
+
+    // The rate from the frame total `t` in lines.
+    let rate = |t: u64| {
+        match env.options.interlaced_rate_half_line {
+            InterlacedRateHalfLine::Omit => RefreshRate::from_ratio(clock_hz, h_total * (t / 2)),
+            // Two fields per frame, the half line counted.
+            InterlacedRateHalfLine::Include => RefreshRate::from_ratio(2 * clock_hz, h_total * t),
+        }
+    };
+
+    // Frame lines: the seven sizes keep field lines under every reading.
+    let frame_lines = reading == DtdInterlaceReading::FieldLinesAtCeaSizes && !at_cea_size;
+    if frame_lines {
+        // The stored values are frame values; the mode is the frame mode halved as Linux
+        // halves it for field hardware (Linux `4dce97c6c265`,
+        // `drivers/gpu/drm/drm_modes.c:1364`–`:1371`).
+        let (va, vfp, vsw) = (d.v_active, d.v_front_porch, d.v_sync_width);
+        if va % 2 != 0 || vfp % 2 != 0 || vsw % 2 != 0 {
+            warn(EdidWarning::InterlacedHalfLineDropped);
+        }
+        // Linux reads no DTD borders, so the mode reproduces Linux's only without them.
+        if d.h_border != 0 || d.v_border != 0 {
+            warn(EdidWarning::InterlacedFrameLineDtdHasBorders {
+                h_border: d.h_border,
+                v_border: d.v_border,
+            });
+        }
+        let v_front_porch = (va + vfp) / 2 - va / 2;
+        let v_sync_width = (va + vfp + vsw) / 2 - (va + vfp) / 2;
+        let rule = if d.v_blank % 2 == 1 {
+            FieldRule::SecondFieldLonger
+        } else {
+            FieldRule::FieldsEqual
+        };
+        return Vertical {
+            height: va,
+            v_front_porch,
+            v_sync_width,
+            rate: rate(v_active + v_blank + 2 * v_borders),
+            // Half the frame's blanking, less the borders under EDID 1.3 (`v_borders` is 0
+            // there): the frame total, 4 × the border lines + 2 × `v_blank` (+ 1), is then
+            // the total the rate came from.
+            v_blank_candidate: if d.v_borders == 0 {
+                (d.v_blank / 2).checked_sub(2 * u16::from(d.v_border))
+            } else {
+                Some(d.v_blank / 2)
+            },
+            scan: Scan::Interlaced(rule),
+            interlace_reading: Some(recorded),
+        };
+    }
+
+    // Field lines. VIC 39's timing, when the EDID lists VIC 39, has equal fields.
+    let rule = if env.options.vic39_dtd == Vic39Dtd::Recognise && is_vic39_timing(dtd, d) {
+        if env.facts.cta_lists_vic_39 {
+            FieldRule::FieldsEqual
+        } else {
+            warn(EdidWarning::Vic39TimingWithoutVic39);
+            FieldRule::SecondFieldLonger
+        }
+    } else {
+        FieldRule::SecondFieldLonger
+    };
+    let t = 2 * (v_active + v_blank + v_borders) + u64::from(rule == FieldRule::SecondFieldLonger);
+    Vertical {
+        height: 2 * d.v_active,
+        v_front_porch: d.v_front_porch,
+        v_sync_width: d.v_sync_width,
+        rate: rate(t),
+        v_blank_candidate: d.stored_blank,
+        scan: Scan::Interlaced(rule),
+        interlace_reading: Some(recorded),
+    }
+}
+
+/// Whether the descriptor has VIC 39's timing (1080i50 with 1250 lines): after edid-decode
+/// (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:1095`–`:1103`), a
+/// 1920 × 540 field, 72.00 MHz, 384 blanking pixels with front porch 32 and sync 168, 85
+/// blanking lines with front porch 23 and sync 5, no borders, and digital separate sync with
+/// positive horizontal and negative vertical polarity. edid-decode also excludes an SPWG
+/// notebook layout, which piaf does not decode.
+fn is_vic39_timing(dtd: &[u8], d: &InterlacedStored) -> bool {
+    d.h_active == 1920
+        && d.v_active == 540
+        && d.pixel_clock == 7200
+        && d.h_blank == 384
+        && d.h_front_porch == 32
+        && d.h_sync_width == 168
+        && d.v_blank == 85
+        && d.v_front_porch == 23
+        && d.v_sync_width == 5
+        && d.h_border == 0
+        && d.v_border == 0
+        && dtd[17] & 0x1E == 0x1A
+}
+
 /// Parses a single 18-byte DTD slice into a `VideoMode`.
 ///
-/// The blanking is read with respect to the borders as `policy` says.
+/// The blanking is read with respect to the borders as `env.options.dtd_border_policy` says.
 ///
 /// Non-fatal findings about a decoded mode ([`EdidWarning::DtdBordersAmbiguous`],
 /// [`EdidWarning::DtdBlankingInconsistent`]) go to `warn`; the mode is still returned.
@@ -76,11 +285,12 @@ pub(super) fn decode_standard_timings(base: &[u8; 128], sink: &mut dyn ModeSink)
 /// Returns:
 /// - `Ok(None)` — monitor descriptor (zero pixel clock)
 /// - `Ok(Some(mode))` — valid timing
-/// - `Err(w)` — [`EdidWarning::DtdSlotTooShort`], [`EdidWarning::DtdPixelClockOverflow`] or
-///   [`EdidWarning::DtdGeometryInvalid`]
+/// - `Err(w)` — [`EdidWarning::DtdSlotTooShort`], [`EdidWarning::DtdPixelClockOverflow`]
+///   (the refresh rate, in whole hertz, exceeds 65 535, or does not fit a [`RefreshRate`])
+///   or [`EdidWarning::DtdGeometryInvalid`]
 pub(crate) fn build_dtd_mode(
     dtd: &[u8],
-    policy: DtdBorderPolicy,
+    env: DecodeEnv,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Result<Option<VideoMode>, EdidWarning> {
     if dtd.len() < 18 {
@@ -114,6 +324,7 @@ pub(crate) fn build_dtd_mode(
 
     // EDID 1.3 §3.12 counts the borders in the blanking, EDID 1.4 §3.12 does not. Unless the
     // caller settled it, piaf reads 1.3, as EDIDs in practice do (warned below).
+    let policy = env.options.dtd_border_policy;
     let reading = match policy {
         DtdBorderPolicy::Unsettled => DtdBorderReading::Edid13,
         DtdBorderPolicy::Fixed(reading) => reading,
@@ -123,26 +334,17 @@ pub(crate) fn build_dtd_mode(
         DtdBorderReading::Edid13 => (0, 0),
         DtdBorderReading::Edid14 => (2 * u32::from(h_border), 2 * u32::from(v_border)),
     };
-    let total_pixels = (u32::from(hactive) + u32::from(hblank) + h_borders)
-        * (u32::from(vactive) + u32::from(vblank) + v_borders);
-    if total_pixels == 0 {
-        return Ok(None);
-    }
-    let Some(refresh_rate) = pixel_clock
-        .checked_mul(10_000)
-        .and_then(|scaled| u16::try_from(scaled / total_pixels).ok())
-    else {
-        return Err(EdidWarning::DtdPixelClockOverflow);
-    };
-
+    let h_total = u64::from(hactive) + u64::from(hblank) + u64::from(h_borders);
+    let clock_hz = u64::from(pixel_clock) * 10_000;
     let interlaced = dtd[17] & 0x80 != 0;
 
     // Sync timing (bytes 8–11).
     // H values are 10-bit; V values are 6-bit. Byte 11 holds all four MSB pairs.
     let h_front_porch = (((dtd[11] as u16) >> 6) << 8) | (dtd[8] as u16);
     let h_sync_width = ((((dtd[11] as u16) >> 4) & 0x03) << 8) | (dtd[9] as u16);
-    let v_front_porch = ((((dtd[11] as u16) >> 2) & 0x03) << 4) | (((dtd[10] as u16) >> 4) & 0x0F);
-    let v_sync_width = (((dtd[11] as u16) & 0x03) << 4) | ((dtd[10] as u16) & 0x0F);
+    let stored_v_front_porch =
+        ((((dtd[11] as u16) >> 2) & 0x03) << 4) | (((dtd[10] as u16) >> 4) & 0x0F);
+    let stored_v_sync_width = (((dtd[11] as u16) & 0x03) << 4) | ((dtd[10] as u16) & 0x0F);
 
     // An unsettled reading is an assumption when there are borders: say so.
     if policy == DtdBorderPolicy::Unsettled && (h_border != 0 || v_border != 0) {
@@ -164,6 +366,76 @@ pub(crate) fn build_dtd_mode(
             h_sync_width,
         });
     }
+
+    // The vertical blanking as stored, less the borders under 1.3: what the field (or, for a
+    // progressive timing, the frame) holds besides its active lines and borders.
+    let stored_blank = match reading {
+        DtdBorderReading::Edid13 => vblank.checked_sub(2 * u16::from(v_border)),
+        DtdBorderReading::Edid14 => Some(vblank),
+    };
+
+    let vertical = if interlaced {
+        decode_interlaced_vertical(
+            dtd,
+            env,
+            &InterlacedStored {
+                h_active: hactive,
+                v_active: vactive,
+                v_blank: vblank,
+                stored_blank,
+                v_borders,
+                v_front_porch: stored_v_front_porch,
+                v_sync_width: stored_v_sync_width,
+                h_front_porch,
+                h_sync_width,
+                h_blank: hblank,
+                h_total,
+                pixel_clock,
+                h_border,
+                v_border,
+            },
+            warn,
+        )
+    } else {
+        let v_total = u64::from(vactive) + u64::from(vblank) + u64::from(v_borders);
+        Vertical {
+            height: vactive,
+            v_front_porch: stored_v_front_porch,
+            v_sync_width: stored_v_sync_width,
+            // A progressive timing's rate is exact: the pixel clock over the frame's pixels.
+            rate: RefreshRate::from_ratio(clock_hz, h_total * v_total),
+            v_blank_candidate: stored_blank,
+            scan: Scan::Progressive,
+            interlace_reading: None,
+        }
+    };
+    // `from_ratio` fails when the reduced fraction does not fit `u32`. A rate above 65 535
+    // whole hertz is implausible whatever its geometry (a 1 × 1 timing at 655.35 MHz):
+    // the descriptor is dropped, as it always was.
+    let refresh_rate = match vertical.rate {
+        Some(rate) if rate.numer() / rate.denom() <= u32::from(u16::MAX) => rate,
+        _ => return Err(EdidWarning::DtdPixelClockOverflow),
+    };
+    let (v_front_porch, v_sync_width) = (vertical.v_front_porch, vertical.v_sync_width);
+
+    // `VideoMode::v_blank`: the blanking less the borders under 1.3, the blanking under 1.4,
+    // and it must hold the front porch and sync.
+    let v_blank = vertical
+        .v_blank_candidate
+        .filter(|&b| b >= v_front_porch + v_sync_width);
+    if v_blank.is_none() {
+        warn(EdidWarning::DtdVerticalBlankingInconsistent {
+            blanking: vblank,
+            v_border,
+            v_front_porch,
+            v_sync_width,
+        });
+    }
+    // An interlaced mode without a vertical blanking has no known field rule.
+    let scan = match (vertical.scan, v_blank) {
+        (Scan::Interlaced(_), None) => Scan::Interlaced(FieldRule::Unknown),
+        (scan, _) => scan,
+    };
 
     // Stereo (byte 17 bits 6, 5, and 0 — non-contiguous three-bit code).
     let stereo = match ((dtd[17] >> 5) & 0x03, dtd[17] & 0x01) {
@@ -206,19 +478,29 @@ pub(crate) fn build_dtd_mode(
         }
     });
 
-    let mode = VideoMode::new(hactive, vactive, refresh_rate, interlaced).with_detailed_timing(
-        pixel_clock * 10,
-        h_front_porch,
-        h_sync_width,
-        v_front_porch,
-        v_sync_width,
-        h_border,
-        v_border,
-        stereo,
-        sync,
-    );
+    let mode = VideoMode::new(hactive, vertical.height, refresh_rate, false)
+        .with_scan(scan)
+        .with_detailed_timing(
+            pixel_clock * 10,
+            h_front_porch,
+            h_sync_width,
+            v_front_porch,
+            v_sync_width,
+            h_border,
+            v_border,
+            stereo,
+            sync,
+        );
+    let mode = match vertical.interlace_reading {
+        Some(reading) => mode.with_interlace_reading(reading),
+        None => mode,
+    };
     let mode = match h_blank {
         Some(h_blank) => mode.with_h_blank(h_blank),
+        None => mode,
+    };
+    let mode = match v_blank {
+        Some(v_blank) => mode.with_v_blank(v_blank),
         None => mode,
     };
     Ok(Some(match policy {
@@ -248,11 +530,9 @@ pub(crate) fn decode_dtd_slot(
     caps: &mut DisplayCapabilities,
     block: Option<u8>,
     dtd_index: u8,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) -> Option<VideoMode> {
-    let mode = match build_dtd_mode(dtd, options.dtd_border_policy, &mut |w| {
-        caps.push_warning(w)
-    }) {
+    let mode = match build_dtd_mode(dtd, env, &mut |w| caps.push_warning(w)) {
         Err(w) => {
             caps.push_warning(w);
             return None;
@@ -262,16 +542,15 @@ pub(crate) fn decode_dtd_slot(
     };
     let decoded = mode.clone();
 
-    // If a mode with matching identity (w/h/rate/interlaced) was already added from a
+    // If a mode with matching identity (see `same_mode`) was already added from a
     // non-DTD source (which has zero sync fields), upgrade it in place. An earlier DTD's
     // declaration is kept, so an extension DTD repeating the preferred timing does not take
     // over its entry. Otherwise append.
-    if let Some(existing) = caps.supported_modes.iter_mut().find(|m| {
-        m.width == mode.width
-            && m.height == mode.height
-            && m.refresh_rate == mode.refresh_rate
-            && m.interlaced == mode.interlaced
-    }) {
+    if let Some(existing) = caps
+        .supported_modes
+        .iter_mut()
+        .find(|m| same_mode(m, &mode))
+    {
         if !matches!(existing.source, Some(ModeSource::Dtd { .. })) {
             *existing = mode;
         }
@@ -293,11 +572,9 @@ pub(crate) fn decode_dtd_slot_into_sink(
     sink: &mut dyn ModeSink,
     block: Option<u8>,
     dtd_index: u8,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) -> Option<VideoMode> {
-    match build_dtd_mode(dtd, options.dtd_border_policy, &mut |w| {
-        sink.push_warning(w)
-    }) {
+    match build_dtd_mode(dtd, env, &mut |w| sink.push_warning(w)) {
         Err(w) => {
             sink.push_warning(w);
             None
@@ -348,7 +625,7 @@ pub(super) fn preferred_timing_warnings(base: &[u8; 128], warn: &mut dyn FnMut(E
 /// [`EdidWarning::PreferredImageSizeShapeMismatch`] when the preferred timing's image size
 /// does not have the shape of its pixels, as edid-decode checks it: sizes under
 /// 100 × 100 mm are skipped, the expected size keeps one side and derives the other from
-/// the active pixels (frame lines for an interlaced timing), and a difference over 10 mm
+/// the active pixels (an interlaced timing's height is its frame lines too), and a difference over 10 mm
 /// is reported.
 pub(super) fn preferred_image_shape_warning(
     mode: &VideoMode,
@@ -359,7 +636,7 @@ pub(super) fn preferred_image_shape_warning(
         return None;
     }
     let h_act = u32::from(mode.width);
-    let v_act = u32::from(mode.height) * if mode.interlaced { 2 } else { 1 };
+    let v_act = u32::from(mode.height);
     let d = gcd(h_act, v_act);
     if d == 0 {
         return None;
@@ -407,11 +684,11 @@ pub(super) fn preferred_timing_slot(base: &[u8; 128]) -> Option<&[u8]> {
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 pub(super) fn decode_preferred_timing(
     base: &[u8; 128],
-    options: &DecodeOptions,
+    env: DecodeEnv,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<VideoMode> {
     let slot = preferred_timing_slot(base)?;
-    match build_dtd_mode(slot, options.dtd_border_policy, warn) {
+    match build_dtd_mode(slot, env, warn) {
         Ok(mode) => mode.map(|m| with_dtd_source(m, Some(0), 0)),
         Err(w) => {
             warn(w);
@@ -444,13 +721,13 @@ pub(super) fn preferred_image_size_mm(base: &[u8; 128]) -> Option<(u16, u16)> {
 pub(super) fn decode_detailed_timings(
     base: &[u8; 128],
     sink: &mut dyn ModeSink,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) -> Option<VideoMode> {
     let has_preferred = has_preferred_timing(base);
     let mut preferred = None;
     let mut index = 0u8;
     for slot in base[0x36..0x7E].chunks_exact(18) {
-        let decoded = decode_dtd_slot_into_sink(slot, sink, Some(0), index, options);
+        let decoded = decode_dtd_slot_into_sink(slot, sink, Some(0), index, env);
         if is_timing_descriptor(slot) {
             if index == 0 && has_preferred {
                 preferred = decoded;
@@ -480,7 +757,7 @@ mod tests {
     use crate::model::capabilities::{DisplayCapabilities, ModeSource, RefreshRate, VideoMode};
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionHandler;
-    use crate::model::options::{DecodeOptions, DtdBorderPolicy, DtdBorderReading};
+    use crate::model::options::{DtdBorderPolicy, DtdBorderReading};
     use crate::model::prelude::Vec;
 
     #[test]
@@ -716,7 +993,7 @@ mod tests {
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
         assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].interlaced);
+        assert!(caps.supported_modes[0].is_interlaced());
         assert_eq!(caps.preferred_image_size_mm, Some((527, 296)));
     }
 
@@ -740,7 +1017,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert!(!caps.supported_modes[0].interlaced);
+        assert!(!caps.supported_modes[0].is_interlaced());
         assert_eq!(caps.preferred_image_size_mm, None);
     }
 
@@ -888,8 +1165,8 @@ mod tests {
     fn test_image_shape_matches_the_pixels() {
         assert_eq!(shape_warning(1920, 1080, false, (527, 296)), None);
         assert_eq!(shape_warning(3840, 2160, false, (941, 529)), None);
-        // Interlaced: the frame (2 × 540 lines) has the shape, not the field.
-        assert_eq!(shape_warning(1920, 540, true, (527, 296)), None);
+        // Interlaced: the height is the frame's lines, which have the shape.
+        assert_eq!(shape_warning(1920, 1080, true, (527, 296)), None);
     }
 
     #[test]
@@ -1066,7 +1343,7 @@ mod tests {
             &mut sink,
             Some(0),
             0,
-            &DecodeOptions::new(),
+            crate::model::options::DecodeEnv::default(),
         );
         assert_eq!(sink.1.len(), 1);
         assert_eq!(sink.1[0].h_blank, None);
@@ -1082,7 +1359,11 @@ mod tests {
     /// Decodes the DTD of `base_with_bordered_1080p` under `policy`.
     fn decode_dtd(base: &[u8; 128], policy: DtdBorderPolicy) -> (VideoMode, Vec<EdidWarning>) {
         let mut warnings = Vec::new();
-        let mode = super::build_dtd_mode(&base[0x36..0x48], policy, &mut |w| warnings.push(w))
+        let env = crate::model::options::DecodeEnv::new(
+            crate::model::options::DecodeOptions::new().with_dtd_border_policy(policy),
+            Default::default(),
+        );
+        let mode = super::build_dtd_mode(&base[0x36..0x48], env, &mut |w| warnings.push(w))
             .unwrap()
             .unwrap();
         (mode, warnings)
@@ -1094,8 +1375,8 @@ mod tests {
         let (mode, warnings) = decode_dtd(&base_with_bordered_1080p(8, 2), policy);
         // The 280 of blanking exclude the borders.
         assert_eq!(mode.h_blank, Some(280));
-        // 148.5 MHz / ((1920 + 280 + 16) × (1080 + 45 + 4)) = 59.35 Hz, in whole hertz.
-        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(59)));
+        // 148.5 MHz / ((1920 + 280 + 16) × (1080 + 45 + 4)) = 59.36 Hz exactly.
+        assert_eq!(mode.refresh_rate.map(RefreshRate::rounded_hz), Some(59));
         assert_eq!(mode.dtd_border_reading, Some(DtdBorderReading::Edid14));
         // Settled, so not ambiguous.
         assert!(warnings.is_empty());

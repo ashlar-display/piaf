@@ -176,7 +176,7 @@ impl ExtensionHandler for DisplayIdHandler {
         warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
-        let options = ctx.options();
+        let env = ctx.env();
         let Some(first) = blocks.first() else { return };
 
         let (version, _section_byte_count, product_type, extension_count) =
@@ -211,8 +211,8 @@ impl ExtensionHandler for DisplayIdHandler {
                 warnings.push(Arc::new(w));
             }
             let payload = fragment_payload(block);
-            process_data_blocks(payload, version, caps, options);
-            scan_all_metadata_blocks(payload, version, caps, &mut did, warnings, options);
+            process_data_blocks(payload, version, caps, env);
+            scan_all_metadata_blocks(payload, version, caps, &mut did, warnings, env);
         }
 
         caps.set_extension_data(0x70, did);
@@ -252,12 +252,12 @@ impl StaticExtensionHandler for DisplayIdHandler {
         }
 
         // Process data blocks from all fragments.
-        let options = *ctx.options();
+        let env = ctx.env();
         for block in blocks {
             if let Some(w) = check_displayid_section(block) {
                 ctx.push_warning(w);
             }
-            process_data_blocks(fragment_payload(block), version, ctx, &options);
+            process_data_blocks(fragment_payload(block), version, ctx, env);
         }
     }
 }

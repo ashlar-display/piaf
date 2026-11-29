@@ -58,17 +58,21 @@ pub use model::{
     ColorBitDepth, ColorManagementData, CustomColorSpaceEotfCombo, CvtAlgorithm, CvtAspectRatio,
     CvtAspectRatios, CvtScaling, CvtSupportParams, DcmChannel, DecodeOptions, DigitalColorEncoding,
     DisplayCapabilities, DisplayFeatureFlags, DisplayGamma, DisplayIdInterface,
-    DisplayIdStereoInterface, DisplayIdStereoInterfaceV2, DisplayIdTiledTopology,
-    DisplayInterfaceFeatures, DisplayInterfaceType, DisplayTechnology, DtdBorderPolicy,
-    DtdBorderReading, EdidError, EdidSource, EdidVersion, EdidWarning, ExtensionLibrary,
-    ExtensionMetadata, ExtensionTagRegistry, GtfSecondaryParams, InterfaceContentProtection,
-    KnownExtensions, MAX_STATIC_WARNINGS, ManufactureDate, ManufacturerId, ModeSink, ModeSource,
-    MonitorString, OperatingMode, ParsedEdidRef, PhysicalOrientation, PowerSequencing, RefreshRate,
-    RotationCapability, ScanDirection, ScreenSize, StaticContext, StaticDisplayCapabilities,
-    StaticExtensionHandler, StereoMode, StereoSyncInterface, StereoTimingCode,
-    StereoTimingCodeType, StereoTimingScopeV2, StereoViewingMode, SubpixelLayout, SyncDefinition,
-    TileBezelInfo, TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIxStereoMode,
-    VideoInputFlags, VideoInterface, VideoMode, WhitePoint, ZeroPixelLocation,
+    DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DisplayIdStereoInterface,
+    DisplayIdStereoInterfaceV2, DisplayIdTiledTopology, DisplayInterfaceFeatures,
+    DisplayInterfaceType, DisplayTechnology, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy,
+    DtdInterlaceReading, EdidError, EdidFacts, EdidSource, EdidVersion, EdidWarning,
+    EstablishedInterlaced, ExtensionLibrary, ExtensionMetadata, ExtensionTagRegistry, FieldRule,
+    GtfSecondaryParams, InterfaceContentProtection, InterlaceDecoding, InterlaceReading,
+    InterlacedRateHalfLine, KnownExtensions, MAX_STATIC_WARNINGS, ManufactureDate, ManufacturerId,
+    ModeSink, ModeSource, MonitorString, OperatingMode, ParsedEdidRef, PhysicalOrientation,
+    PowerSequencing, RefreshRate, RotationCapability, Scan, ScanDirection, ScreenSize,
+    StaticContext, StaticDisplayCapabilities, StaticExtensionHandler, StereoMode,
+    StereoSyncInterface, StereoTimingCode, StereoTimingCodeType, StereoTimingScopeV2,
+    StereoViewingMode, SubpixelLayout, SyncDefinition, TileBezelInfo, TileTopologyBehavior,
+    TimingFormula, TransferPointEncoding, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy,
+    TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface, VideoMode, WhitePoint,
+    ZeroPixelLocation,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::{DisplayIdTransferCharacteristic, TransferCurve};
@@ -104,7 +108,7 @@ pub use capabilities::{
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use capabilities::{DisplayIdCapabilities, DisplayIdImageSize, ImageSizeUnit};
-pub use capabilities::{capabilities_from_edid, capabilities_from_edid_with_options};
+pub use capabilities::{capabilities_from_edid, capabilities_from_edid_with_options, edid_facts};
 pub use capabilities::{capabilities_from_edid_static, capabilities_from_edid_static_with_options};
 
 // Compiles and runs the README's examples as doctests.

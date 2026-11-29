@@ -13,7 +13,7 @@ use std::path::Path;
 fn rate(r: Option<piaf::RefreshRate>) -> String {
     match r {
         Some(r) if r.denom() == 1 => r.numer().to_string(),
-        Some(r) => format!("{}/{}", r.numer(), r.denom()),
+        Some(r) => format!("{:.3}", r.as_f64()),
         None => "?".to_string(),
     }
 }
@@ -770,7 +770,7 @@ fn main() {
                                                 mode.width,
                                                 mode.height,
                                                 rate(mode.refresh_rate),
-                                                if mode.interlaced { "i" } else { "" },
+                                                if mode.is_interlaced() { "i" } else { "" },
                                                 if t8.y420 { " (Y420)" } else { "" }
                                             );
                                         }
@@ -933,7 +933,7 @@ fn main() {
                             if !caps.supported_modes.is_empty() {
                                 println!("  Supported Modes ({}):", caps.supported_modes.len());
                                 for mode in caps.supported_modes.iter() {
-                                    let interlaced = if mode.interlaced { "i" } else { "" };
+                                    let interlaced = if mode.is_interlaced() { "i" } else { "" };
                                     let sync = match mode.sync {
                                         Some(piaf::SyncDefinition::DigitalSeparate {
                                             h_sync_positive,

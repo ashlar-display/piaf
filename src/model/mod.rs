@@ -22,7 +22,12 @@ pub use diagnostics::{EdidError, EdidWarning};
 
 /// Decoding options.
 pub mod options;
-pub use options::{DecodeOptions, DtdBorderPolicy, DtdBorderReading};
+pub use options::{
+    DecodeOptions, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DtdBorderPolicy,
+    DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts, EstablishedInterlaced,
+    FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, TypeIiiInterlace,
+    TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
+};
 
 /// Private warning storage.
 pub(crate) mod warnings;

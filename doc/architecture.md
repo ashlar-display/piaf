@@ -144,6 +144,135 @@ reach every handler, so one setting covers the whole EDID.
 Normalization does not invent data. If a field cannot be reliably determined, it is left absent
 rather than filled with a default.
 
+### Interlaced timings
+
+An interlaced mode follows the convention documented on `display_types::VideoMode`:
+`height` is the frame's active lines (1080 for 1080i), `refresh_rate` is the field rate,
+`scan` is `Scan::Interlaced(FieldRule)`, and the porches, sync and `v_blank` are the first
+field's. A mode decoded from a descriptor with a pixel clock and totals has its rate
+computed exactly, half line included; a progressive Detailed Timing Descriptor or
+DisplayID detailed timing has an exact rate too (60.004 Hz, not 60), and every one of them
+has `v_blank`.
+
+**Readings.** Decoders disagree on what an interlaced descriptor's vertical values mean, so
+the decoder takes a reading and records it in `VideoMode::interlace_reading`: `Agreed`
+where every reading gives the same mode, `Assumed` where they give different modes (and a
+warning follows), `Chosen` where the caller settled it. A policy option is `Unsettled`
+(the default) or `Fixed(reading)`; `Fixed` applies the reading, records `Chosen` and does
+not warn.
+
+| Option | Default reading | Other readings |
+|---|---|---|
+| `dtd_interlace_policy` | `FieldLines`: the vertical values are field lines (edid-decode, fbdev, NVIDIA) | `FieldLinesAtCeaSizes`: field lines only at the seven CEA interlaced sizes, frame lines otherwise (Linux DRM, the X server) |
+| `displayid_interlace_policy` | `FrameActive`: active and blanking in frame lines, front porch and sync per field | `FieldLines`: every value in field lines (NVIDIA, L4T); `FrameHalved`: front porch, sync and back porch halved (edid-decode) |
+| `type_iii_rate_policy` | `Field`: the stored rate is the field rate (NVIDIA) | `Frame`: the stored rate is the frame rate, CVT's input (libdisplay-info's tool) |
+
+Where each reading comes from (file and line at the commits listed below; paths are
+relative to each repository):
+
+- DTD `FieldLines`: edid-decode doubles the active lines
+  (`utils/edid-decode/parse-base-block.cpp:1092`–`:1094`); fbdev doubles active lines,
+  porches and sync (`drivers/video/fbdev/core/fbmon.c:591`–`:596`); NVIDIA keeps the stored
+  values as field lines (`src/common/modeset/timing/nvt_edid.c:558`–`:562`).
+- DTD `FieldLinesAtCeaSizes`: Linux converts only the seven sizes and takes any other
+  interlaced DTD as frame lines (`drivers/gpu/drm/drm_edid.c:3516`–`:3542`); the X server
+  does the same (`hw/xfree86/modes/xf86EdidModes.c:536`–`:557`).
+- DisplayID `FieldLines`: NVIDIA (`src/common/modeset/timing/nvt_edidext_displayid.c:519`–
+  `:533`, the rate from `VTotal * 2 + 1` at `nvt_util.c:326`–`:348`) and L4T
+  (`nvidia/drivers/video/tegra/dc/edid_disp_id_ext.c:103`–`:108`). `FrameHalved`:
+  edid-decode (`utils/edid-decode/parse-displayid-block.cpp:359`–`:364`).
+- Type III `Field`: NVIDIA (`nvt_edidext_displayid.c:704`–`:741`); `Frame`: libdisplay-info's
+  tool (`di-edid-decode/displayid.c:280`–`:282`).
+- `Omit`: fbdev (`fbmon.c:589`–`:590`) and L4T (`edid_disp_id_ext.c:80`–`:81`); `Include`:
+  edid-decode (`utils/edid-decode/edid-decode.cpp:669`–`:674`) and NVIDIA
+  (`nvt_edid.c:596`–`:600`).
+
+An unsettled DTD whose size is one of the seven CEA interlaced sizes — (1920, 540),
+(720, 240), (1440, 240), (2880, 240), (720, 288), (1440, 288), (2880, 288) — is `Agreed`:
+every reading gives the same mode there. Every interlaced DisplayID detailed timing (Types
+I, II, VI and VII, and a CTA Type VII video timing block) is `Assumed` when unsettled.
+Under `FieldLines` the frame total is `2 × (active + blanking + borders) + 1`, the second
+field one line longer; under `FieldLinesAtCeaSizes` outside the seven sizes the stored
+values are frame values, halved as Linux halves a frame mode for field hardware
+(`drivers/gpu/drm/drm_modes.c:1364`–`:1371`, commit `4dce97c6c265`). That reading
+reproduces Linux's mode exactly when the active lines, front porch and sync are even and
+the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes.c:626` in
+the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
+value, `InterlacedFrameLineDtdHasBorders` the borders.
+
+**Settings.** Four options choose between behaviours that are all legitimate; they never
+warn.
+
+| Option | Default | Other |
+|---|---|---|
+| `vic39_dtd` | `Recognise` | `Never` |
+| `established_interlaced` | `Interlaced`: the standard (VESA E-EDID A.2) | `Progressive`: piaf's earlier reading |
+| `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
+| `type_iii_interlace` | `Honour`: the standard (DisplayID 1.3) | `Ignore`: the timing is progressive |
+
+**VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
+384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no
+borders, digital separate sync with positive horizontal and negative vertical polarity) is
+the one interlaced format whose fields have equal blanking. A DTD with that timing is read
+as `FieldsEqual` (1250 lines, exactly 50 Hz) when a CTA Video Data Block of the EDID lists
+VIC 39, as edid-decode does (v4l-utils `d2e89246cefc`,
+`utils/edid-decode/parse-base-block.cpp:1095`–`:1103`; piaf leaves out its SPWG notebook
+exclusion, as it does not decode that layout). Without VIC 39 in the EDID it is an ordinary
+interlaced timing with 1251 lines (about 49.96 Hz) and `Vic39TimingWithoutVic39` follows.
+`vic39_dtd: Never` always reads it as ordinary. The check covers base-block, CTA and VTB-EXT
+DTDs against every CTA block's Video Data Blocks; CTA data inside DisplayID is not scanned.
+A CTA block whose DTD offset (byte 2) is 0 is scanned to its end, as piaf's CTA decoder reads
+it; edid-decode scans nothing there (`utils/edid-decode/parse-cta-block.cpp:3030`–`:3056`),
+so piaf can recognise VIC 39 in such a block where edid-decode does not. `edid_facts` gathers
+the facts for a caller that drives handlers itself.
+
+**Facts.** What a decoder needs to know before it reaches the block that carries it is
+gathered once, before the base block is decoded, in `EdidFacts` (`cta_lists_vic_39`: an SVD
+byte `0x27` or `0xA7` in a Video Data Block of any CTA extension block). Handlers see
+the facts through `HandlerContext::facts()` and `StaticContext::facts()`.
+
+**Rates and blanking.** A DTD's or DisplayID detailed timing's rate is exact. A DTD whose
+exact rate is above 65 535 Hz (in whole hertz) or does not fit a `RefreshRate` is dropped
+with `DtdPixelClockOverflow`. A blanking that cannot hold the front porch and sync leaves
+`v_blank` `None` (`DtdVerticalBlankingInconsistent` for a DTD,
+`DisplayIdVerticalBlankingInconsistent` for a DisplayID timing, where a stored blanking too
+small for the halved reading counts too), and an interlaced mode's field rule is then
+`Unknown`.
+
+**Warnings.** `InterlacedDtdOutsideCeaSizes`, `InterlacedDisplayIdTiming`,
+`InterlacedTypeIiiRateAmbiguous` and `Vic39TimingWithoutVic39` report an assumed reading
+(the first three under an unsettled policy). `InterlacedDisplayIdEvenTotal` reports an
+interlaced Type I or II timing whose stored active plus blanking is even, where DisplayID 1.3
+§4.4.1.1 requires an odd total, and `InterlacedHalfLineDropped` a reading that halved an odd
+stored value. `DtdVerticalBlankingInconsistent` is the vertical twin of
+`DtdBlankingInconsistent`: the blanking, less the borders under the border reading, cannot
+hold the front porch and sync, and `v_blank` stays `None`.
+
+**Type III, V and IX.** An interlaced DisplayID Type III timing carries a rate and no timing:
+it is `Interlaced(FieldRule::Unknown)` with no `v_blank`, and a stored frame rate is doubled
+to the field rate. A Type IX timing whose algorithm gives a computed timing has its
+`v_blank` from it. The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is
+VESA DMT 0x0F, without a source.
+
+**Merging.** Two modes are one mode when their width, height and scan are equal, their
+rates round to the same hertz, and their frame totals are equal where both are known. A
+DTD's 60.004 Hz and the established 60 Hz entry merge; VIC 20 (1125 lines) and VIC 39 (1250)
+stay apart, and so do VIC 20 and a VIC 39 DTD the EDID does not list as VIC 39 (1251 lines,
+49.96 Hz), whose scans and rounded rates are equal; an interlaced mode whose field rule is
+unknown merges with the same mode with a known rule. An interlaced DTD takes over its VIC's
+entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule is
+applied where DTDs upgrade entries in place, where CTA entries are added, and in the static
+pipeline's mode list. `DisplayCapabilities`'s own "equal in every field" rule is unchanged.
+
+**DisplayID Type II.** The vertical blanking is byte 9 plus one, and the front porch and
+sync width are the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode
+`utils/edid-decode/parse-displayid-block.cpp:426`–`:428` and NVIDIA open-gpu-kernel-modules
+`src/common/modeset/timing/nvt_edidext_displayid.c:648`–`:650`).
+
+Sources (repository, commit): edid-decode in v4l-utils `d2e89246cefc`; libdisplay-info
+`548330bca9bd`; Linux `4dce97c6c265`; the X server `3e446104fe60`; NVIDIA
+open-gpu-kernel-modules `a4b95f6a2db0`; NVIDIA L4T (OE4T linux-tegra-4.9) `ea4853708c52`.
+
 ### Diagnostics
 
 Diagnostics should distinguish between:

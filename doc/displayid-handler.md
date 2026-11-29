@@ -211,7 +211,7 @@ pipelines. Each 20-byte descriptor maps to a `VideoMode` with full timing detail
 | `width`, `height`               | Horizontal/Vertical Active (exact pixel/line counts) |
 | `refresh_rate`                  | Derived: `pixel_clock_hz / (h_total × v_total)`      |
 | `pixel_clock_khz`               | Bytes 1–2 × 10 (10 kHz units converted to kHz)       |
-| `interlaced`                    | Byte 19 bit 0                                        |
+| `scan`                          | Byte 19 bit 0                                        |
 | `h_front_porch`, `h_sync_width` | Bytes 7–10                                           |
 | `v_front_porch`, `v_sync_width` | Bytes 15–18                                          |
 | `sync`                          | `DigitalSeparate`; polarities from byte 19 bits 3–4  |
@@ -226,7 +226,7 @@ pipelines. Each 11-byte descriptor maps to a `VideoMode`:
 | `width`, `height`               | Horizontal/Vertical Active (8-pixel and 1-line granules respectively) |
 | `refresh_rate`                  | Derived: `(raw_clock + 1) × 10 000 / (h_total × v_total)`             |
 | `pixel_clock_khz`               | Bytes 0–2 `(raw + 1) × 10` (10 kHz units converted to kHz)            |
-| `interlaced`                    | Byte 3 bit 4                                                          |
+| `scan`                          | Byte 3 bit 4                                                          |
 | `h_front_porch`, `h_sync_width` | Byte 6 nibbles (8-pixel granule)                                      |
 | `v_front_porch`, `v_sync_width` | Byte 9 nibbles (1-line granule)                                       |
 | `sync`                          | `DigitalSeparate`; polarities from byte 3 bits 3–2                    |
@@ -244,7 +244,7 @@ rate; vertical active is derived from the aspect ratio:
 | `width`                                                          | `(byte 1 + 1) × 8` pixels (8-pixel granule, max 2048)    |
 | `height`                                                         | `width × height_factor / width_factor` from aspect ratio |
 | `refresh_rate`                                                   | Byte 2 bits 6:0, plus 1 Hz                               |
-| `interlaced`                                                     | Byte 2 bit 7                                             |
+| `scan`                                                           | Byte 2 bit 7                                             |
 | `h_front_porch`, `h_sync_width`, `v_front_porch`, `v_sync_width` | 0 (not encoded)                                          |
 | `sync`                                                           | `None` (not encoded)                                     |
 
@@ -275,7 +275,7 @@ ignored.
 
 | `VideoMode` field                                                | Source                                                   |
 |------------------------------------------------------------------|----------------------------------------------------------|
-| `width`, `height`, `refresh_rate`, `interlaced`                  | DMT v1.13 table entry                                    |
+| `width`, `height`, `refresh_rate`, `scan`                        | DMT v1.13 table entry                                    |
 | `h_front_porch`, `h_sync_width`, `v_front_porch`, `v_sync_width` | DMT v1.13 table entry                                    |
 | `sync`                                                           | `DigitalSeparate`; polarities from DMT v1.13 table entry |
 
@@ -286,7 +286,7 @@ resolved via the CTA-861 VIC table with full timing detail; payload bytes beyond
 
 | `VideoMode` field                                                | Source                                                     |
 |------------------------------------------------------------------|------------------------------------------------------------|
-| `width`, `height`, `refresh_rate`, `interlaced`                  | CTA-861 VIC table entry                                    |
+| `width`, `height`, `refresh_rate`, `scan`                        | CTA-861 VIC table entry                                    |
 | `h_front_porch`, `h_sync_width`, `v_front_porch`, `v_sync_width` | CTA-861 VIC table entry                                    |
 | `sync`                                                           | `DigitalSeparate`; polarities from CTA-861 VIC table entry |
 
@@ -299,7 +299,7 @@ detail or pixel clock is stored. Type V is always progressive.
 | `width`                                                          | Bytes 1–2 exact pixel count (LE uint16)                  |
 | `height`                                                         | Bytes 3–4 exact line count (LE uint16)                   |
 | `refresh_rate`                                                   | Byte 5 + 1 Hz (range 1–256, clamped to 255)              |
-| `interlaced`                                                     | Always `false` — Type V defines progressive-only timings |
+| `scan`                                                           | Always `Scan::Progressive` — Type V defines progressive-only timings |
 | `pixel_clock_khz`                                                | Not populated — not encoded in the descriptor            |
 | `h_front_porch`, `h_sync_width`, `v_front_porch`, `v_sync_width` | 0 (not encoded)                                          |
 | `sync`                                                           | `None` (not encoded)                                     |
@@ -317,7 +317,7 @@ Types I and II), allowing higher precision up to ~4194 MHz.
 | `height`          | Bytes 5–6 bits 14:0 (15-bit, exact line count)                                          |
 | `refresh_rate`    | Derived: `pixel_clock_hz / (h_total × v_total)`                                         |
 | `pixel_clock_khz` | Bytes 0–2 bits 21:0 (1 kHz steps, stored directly)                                      |
-| `interlaced`      | Byte 13 bit 7                                                                           |
+| `scan`            | Byte 13 bit 7                                                                           |
 | `h_front_porch`   | Bytes 7–9 (H-fp, 12-bit packed across byte 8 and byte 9 bits 7:4)                       |
 | `h_sync_width`    | Byte 10 (8-bit)                                                                         |
 | `v_front_porch`   | Byte 12 (8-bit)                                                                         |

@@ -22,7 +22,7 @@ use crate::model::diagnostics::ParseWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::manufacture::{ManufactureDate, ManufacturerId, MonitorString};
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::options::DecodeOptions;
+use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::panel::{
     BacklightType, DisplayIdInterface, DisplayIdStereoInterface, DisplayIdTiledTopology,
@@ -693,7 +693,7 @@ pub(super) fn decode_v2_cta_displayid_block(
     revision: u8,
     caps: &mut DisplayCapabilities,
     warnings: &mut Vec<ParseWarning>,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) {
     if revision != 0 {
         warnings.push(Arc::new(EdidWarning::UnsupportedV2BlockRevision {
@@ -714,7 +714,7 @@ pub(super) fn decode_v2_cta_displayid_block(
         caps,
         &mut cea_caps,
         warnings,
-        options,
+        env,
     );
     caps.set_extension_data(0x02, cea_caps);
 }
@@ -1432,7 +1432,7 @@ pub(super) fn scan_all_metadata_blocks(
     caps: &mut DisplayCapabilities,
     did: &mut DisplayIdCapabilities,
     warnings: &mut Vec<ParseWarning>,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) {
     if version == DISPLAYID_V2 {
         let mut found_v2_product_id = false;
@@ -1475,7 +1475,7 @@ pub(super) fn scan_all_metadata_blocks(
                 decode_v2_vendor_specific_block(block_payload, did);
             }
             TAG_V2_CTA_DISPLAYID => {
-                decode_v2_cta_displayid_block(block_payload, revision, caps, warnings, options);
+                decode_v2_cta_displayid_block(block_payload, revision, caps, warnings, env);
             }
             _ => {}
         });
@@ -1873,7 +1873,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert_eq!(did_v1.manufacturer_oui, None);
         assert_eq!(caps_v1.product_code, None);
@@ -1887,7 +1887,7 @@ mod tests {
             &mut caps_v2,
             &mut did_v2,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert_eq!(did_v2.manufacturer_oui, Some([0x00, 0x1A, 0x7E]));
         assert_eq!(caps_v2.product_code, Some(0xAAAA));
@@ -2341,7 +2341,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(did_v1.display_params_v2.is_none());
 
@@ -2354,7 +2354,7 @@ mod tests {
             &mut caps_v2,
             &mut did_v2,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(did_v2.display_params_v2.is_some());
         let size = DisplayIdImageSize::new(597, 336, ImageSizeUnit::Millimetre);
@@ -2481,7 +2481,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(did_v1.dynamic_timing_range.is_none());
 
@@ -2494,7 +2494,7 @@ mod tests {
             &mut caps_v2,
             &mut did_v2,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         let r = did_v2.dynamic_timing_range.unwrap();
         assert_eq!(r.max_pixel_clock_khz, 600_000);
@@ -2630,7 +2630,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(did_v1.interface_features.is_none());
 
@@ -2643,7 +2643,7 @@ mod tests {
             &mut caps_v2,
             &mut did_v2,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         let f = did_v2.interface_features.unwrap();
         assert_eq!(f.color_depth_rgb.bits(), 0x3E);
@@ -2670,7 +2670,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         let f = did.interface_features.unwrap();
         assert_eq!(f.color_depth_rgb.bits(), 0x3E);
@@ -3731,7 +3731,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         let t = caps
             .tiled_topology
@@ -3758,7 +3758,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(caps.tiled_topology.is_none());
     }
@@ -3781,7 +3781,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(caps.tiled_topology.is_none());
     }
@@ -3805,7 +3805,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         let t = caps
             .tiled_topology
@@ -4007,7 +4007,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(did_v1.stereo_interface_v2.is_none());
 
@@ -4020,7 +4020,7 @@ mod tests {
             &mut caps_v2,
             &mut did_v2,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         let r = did_v2.stereo_interface_v2.unwrap();
         assert_eq!(
@@ -4050,7 +4050,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         let r = did.stereo_interface_v2.unwrap();
         assert!(matches!(r.method, StereoViewingMethodV2::SideBySide { .. }));
@@ -4159,7 +4159,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(did_v1.container_id.is_none());
 
@@ -4172,7 +4172,7 @@ mod tests {
             &mut caps_v2,
             &mut did_v2,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert_eq!(did_v2.container_id, Some(SAMPLE_UUID));
     }
@@ -4195,7 +4195,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert_eq!(did.container_id, Some(SAMPLE_UUID));
     }
@@ -4260,7 +4260,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(did_v1.vendor_specific.is_empty());
 
@@ -4273,7 +4273,7 @@ mod tests {
             &mut caps_v2,
             &mut did_v2,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert_eq!(did_v2.vendor_specific.len(), 1);
         assert_eq!(did_v2.vendor_specific[0].oui, DOLBY_OUI);
@@ -4306,7 +4306,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert_eq!(did.vendor_specific.len(), 2);
         assert_eq!(did.vendor_specific[0].oui, DOLBY_OUI);
@@ -4536,7 +4536,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut warnings,
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(warnings.iter().any(|w| {
             (**w).downcast_ref::<EdidWarning>()
@@ -4562,7 +4562,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut warnings,
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
 
         let cea = caps
@@ -4592,7 +4592,7 @@ mod tests {
             &mut caps_v1,
             &mut did_v1,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
         assert!(
             caps_v1
@@ -4621,7 +4621,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
 
         let cea = caps
@@ -4651,7 +4651,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
 
         let count_640x480 = caps
@@ -4675,7 +4675,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut warnings,
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
 
         assert_eq!(warnings.len(), 1);
@@ -4704,7 +4704,7 @@ mod tests {
             &mut caps,
             &mut did,
             &mut Vec::new(),
-            &DecodeOptions::new(),
+            DecodeEnv::default(),
         );
 
         let cea = caps

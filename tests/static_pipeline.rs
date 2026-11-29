@@ -93,7 +93,7 @@ fn test_static_cea861_svds() {
         caps.iter_modes().any(|m| m.width == 1920
             && m.height == 1080
             && m.refresh_rate == Some(RefreshRate::integral(60))
-            && !m.interlaced),
+            && !m.is_interlaced()),
         "expected VIC 16 (1080p60) in static caps"
     );
 }
@@ -288,8 +288,8 @@ fn test_static_same_modes_as_alloc() {
     let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
 
     // Sort both by (width, height, refresh_rate, interlaced) for stable comparison
-    alloc_modes.sort_by_key(|m| (m.width, m.height, m.refresh_rate, m.interlaced));
-    static_modes.sort_by_key(|m| (m.width, m.height, m.refresh_rate, m.interlaced));
+    alloc_modes.sort_by_key(|m| (m.width, m.height, m.refresh_rate, m.is_interlaced()));
+    static_modes.sort_by_key(|m| (m.width, m.height, m.refresh_rate, m.is_interlaced()));
 
     assert_eq!(
         alloc_modes, static_modes,
@@ -420,7 +420,7 @@ fn assert_same_modes_as_alloc(bytes: &[u8]) {
     let parsed = parse_edid(bytes, &ExtensionTagRegistry::new()).unwrap();
     let static_caps: StaticDisplayCapabilities<16> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
-    let key = |m: &&piaf::VideoMode| (m.width, m.height, m.refresh_rate, m.interlaced);
+    let key = |m: &&piaf::VideoMode| (m.width, m.height, m.refresh_rate, m.is_interlaced());
     let mut alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
     let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
     alloc_modes.sort_by_key(key);
