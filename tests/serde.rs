@@ -54,6 +54,21 @@ fn edid_warning_struct_variants() {
         expected: 384,
         actual: 256,
     });
+    assert_round_trips(EdidWarning::InterlacedDtdOutsideCeaSizes {
+        width: 1024,
+        field_height: 384,
+    });
+    assert_round_trips(EdidWarning::InterlacedDisplayIdTiming { timing_type: 1 });
+    assert_round_trips(EdidWarning::InterlacedDisplayIdEvenTotal { timing_type: 2 });
+    assert_round_trips(EdidWarning::InterlacedHalfLineDropped);
+    assert_round_trips(EdidWarning::InterlacedTypeIiiRateAmbiguous);
+    assert_round_trips(EdidWarning::Vic39TimingWithoutVic39);
+    assert_round_trips(EdidWarning::DtdVerticalBlankingInconsistent {
+        blanking: 10,
+        v_border: 2,
+        v_front_porch: 5,
+        v_sync_width: 6,
+    });
 }
 
 #[test]

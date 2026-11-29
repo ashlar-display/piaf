@@ -285,6 +285,73 @@ pub enum EdidWarning {
         /// The extension blocks the input holds, all parsed.
         present: u8,
     },
+    /// An interlaced Detailed Timing Descriptor is not one of the seven CEA interlaced
+    /// sizes, so decoders disagree on whether its vertical values are field or frame lines.
+    ///
+    /// The seven sizes are (hactive, vactive) of (1920, 540), (720, 240), (1440, 240),
+    /// (2880, 240), (720, 288), (1440, 288) and (2880, 288). piaf reads field lines
+    /// ([`DtdInterlaceReading::FieldLines`][crate::DtdInterlaceReading::FieldLines]);
+    /// Linux's DRM and the X server read frame lines outside those sizes. Emitted under
+    /// [`DtdInterlacePolicy::Unsettled`][crate::DtdInterlacePolicy::Unsettled].
+    #[error(
+        "interlaced DTD {width} x {field_height} is not a CEA interlaced size; its vertical values are read as field lines"
+    )]
+    InterlacedDtdOutsideCeaSizes {
+        /// Horizontal active pixels.
+        width: u16,
+        /// Vertical active lines as stored (the field's under the reading taken).
+        field_height: u16,
+    },
+    /// An interlaced DisplayID detailed timing: decoders disagree on whether its vertical
+    /// values are frame or field lines.
+    ///
+    /// Emitted under
+    /// [`DisplayIdInterlacePolicy::Unsettled`][crate::DisplayIdInterlacePolicy::Unsettled].
+    #[error(
+        "interlaced DisplayID type {timing_type} timing; active and blanking are read as frame lines, porch and sync per field"
+    )]
+    InterlacedDisplayIdTiming {
+        /// The timing type: 1, 2, 6 or 7 (a CTA Type VII video timing block reports 7).
+        timing_type: u8,
+    },
+    /// An interlaced DisplayID Type I or II timing whose stored active plus blanking is
+    /// even; DisplayID 1.3 §4.4.1.1 requires an odd total.
+    #[error("interlaced DisplayID type {timing_type} timing has an even frame total")]
+    InterlacedDisplayIdEvenTotal {
+        /// The timing type: 1 or 2.
+        timing_type: u8,
+    },
+    /// An interlaced reading halved an odd stored value, so a half line was dropped.
+    #[error("an odd vertical value of an interlaced timing was halved; the half line is dropped")]
+    InterlacedHalfLineDropped,
+    /// An interlaced DisplayID Type III timing: its stored rate may be the field or the
+    /// frame rate.
+    ///
+    /// Emitted under
+    /// [`TypeIiiRatePolicy::Unsettled`][crate::TypeIiiRatePolicy::Unsettled].
+    #[error("interlaced DisplayID type III timing; its stored rate is read as the field rate")]
+    InterlacedTypeIiiRateAmbiguous,
+    /// A Detailed Timing Descriptor has VIC 39's timing, but no CTA Video Data Block lists
+    /// VIC 39, so it is read as an ordinary interlaced timing with 1251 lines (about
+    /// 49.96 Hz).
+    #[error("DTD has VIC 39's timing but no Video Data Block lists VIC 39")]
+    Vic39TimingWithoutVic39,
+    /// A Detailed Timing Descriptor's vertical blanking, less its borders under the border
+    /// reading taken, cannot hold its front porch and sync width. The mode is kept with
+    /// [`VideoMode::v_blank`][crate::VideoMode::v_blank] left `None`.
+    #[error(
+        "DTD vertical blanking {blanking} with borders {v_border} cannot hold front porch {v_front_porch} and sync {v_sync_width} under the reading taken; v_blank left unset"
+    )]
+    DtdVerticalBlankingInconsistent {
+        /// Vertical blanking as stored in the descriptor, in lines.
+        blanking: u16,
+        /// Vertical border on each side, in lines.
+        v_border: u8,
+        /// Vertical front porch, in lines.
+        v_front_porch: u16,
+        /// Vertical sync width, in lines.
+        v_sync_width: u16,
+    },
 }
 
 /// Where a misplaced HF-EEODB was found, for [`EdidWarning::HfEeodbMisplaced`]'s message.

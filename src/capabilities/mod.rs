@@ -45,7 +45,9 @@ use crate::model::edid::EdidSource;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::HandlerContext;
 use crate::model::extension::{ExtensionLibrary, StaticExtensionHandler};
-use crate::model::options::DecodeOptions;
+#[cfg(not(any(feature = "alloc", feature = "std")))]
+use crate::model::options::DecodeEnv;
+use crate::model::options::{DecodeOptions, EdidFacts};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::{Box, Vec};
 
@@ -117,7 +119,8 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
         // 1. Process Base Block through all registered base handlers, in order.
         // Each handler receives a single-element slice containing the base block.
         let base = edid.base_block();
-        let base_ctx = HandlerContext::new(options, &[0]);
+        let facts = edid_facts(edid);
+        let base_ctx = HandlerContext::new(options, &[0]).with_facts(facts);
         for handler in &library.base_handlers {
             handler.process_in_context(&[base], &mut caps, &mut warnings, &base_ctx);
         }
@@ -129,7 +132,7 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
             if let Some(handler) = &metadata.handler {
                 let (blocks, numbers) = blocks_with_tag(edid, metadata.tag);
                 if !blocks.is_empty() {
-                    let ctx = HandlerContext::new(options, &numbers);
+                    let ctx = HandlerContext::new(options, &numbers).with_facts(facts);
                     handler.process_in_context(&blocks, &mut caps, &mut warnings, &ctx);
                 }
             }
@@ -145,8 +148,9 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
         // reach the preferred timing, the one decoded mode this output holds.
         let _ = library;
         base::decode_base_block(edid.base_block(), &mut caps, &mut NullSink);
+        let env = DecodeEnv::new(options, edid_facts(edid));
         caps.preferred_timing =
-            base::decode_preferred_timing(edid.base_block(), &options, &mut NullSink);
+            base::decode_preferred_timing(edid.base_block(), env, &mut NullSink);
     }
 
     caps
@@ -199,6 +203,8 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     // Initialised early so it can serve as the warning sink in bare no_std builds.
     let mut caps = StaticDisplayCapabilities::<N>::default();
 
+    let facts = edid_facts(parsed);
+
     // The parser's warnings first: they occurred before any block was decoded.
     for &warning in parsed.parse_warnings() {
         caps.push_warning(warning);
@@ -213,7 +219,7 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
             &[parsed.base_block()],
             &mut base_caps,
             &mut w,
-            &HandlerContext::new(options, &[0]),
+            &HandlerContext::new(options, &[0]).with_facts(facts),
         );
         // base_caps now holds scalar fields, preferred_image_size_mm, and supported_modes.
         // The base block's warnings are `EdidWarning`s behind `Arc<dyn Error>`; copy them
@@ -279,7 +285,11 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     {
         // No supported_modes in bare no_std DisplayCapabilities; call ungated functions directly.
-        caps.preferred_timing = base::decode_base_modes(parsed.base_block(), &mut caps, &options);
+        caps.preferred_timing = base::decode_base_modes(
+            parsed.base_block(),
+            &mut caps,
+            DecodeEnv::new(options, facts),
+        );
         // After the DTDs' warnings, as BaseBlockHandler reports it with `alloc`.
         if let (Some(mode), Some(size)) = (&caps.preferred_timing, caps.preferred_image_size_mm) {
             if let Some(w) = base::preferred_image_shape_warning(mode, size) {
@@ -305,6 +315,7 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
             if !blocks.is_empty() {
                 let mut ctx = StaticContext::new(&mut caps)
                     .with_options(options)
+                    .with_facts(facts)
                     .with_block_numbers(&numbers);
                 handler.process(&blocks, &mut ctx);
             }
@@ -319,6 +330,7 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
                 let numbers = [number];
                 let mut ctx = StaticContext::new(&mut caps)
                     .with_options(options)
+                    .with_facts(facts)
                     .with_block_numbers(&numbers);
                 handler.process(&[ext], &mut ctx);
             }
@@ -332,6 +344,51 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 ///
 /// Extension `n` (from 1) is block `n`. An EDID's extension count is one byte, so its blocks
 /// are numbered up to 255; a source yielding more extensions than that is cut off there.
+/// Gathers the facts decoders need before they reach the block that carries them.
+///
+/// `cta_lists_vic_39` is true when any CTA-861 extension block (tag `0x02`) has, in its data
+/// block collection (byte 4 up to the DTD offset in byte 2), a Video Data Block (tag code
+/// 2) with an SVD byte equal to `0x27` or `0xA7`: VIC 39, with or without the native bit.
+pub(crate) fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
+    EdidFacts {
+        cta_lists_vic_39: edid
+            .extension_blocks()
+            .any(|ext| ext[0] == 0x02 && collection_lists_vic_39(ext)),
+    }
+}
+
+fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
+    // As the CTA decoder reads it: an offset of 0 leaves the collection running to the
+    // end of the block, any other offset ends it.
+    let end = match ext[2] as usize {
+        0 => 128,
+        offset => offset.min(128),
+    };
+    let mut i = 4;
+    while i < end {
+        let header = ext[i];
+        // A zero header byte is padding — stop scanning.
+        if header == 0 {
+            break;
+        }
+        let tag = (header >> 5) & 0x07;
+        let length = (header & 0x1F) as usize;
+        i += 1;
+        if i + length > end {
+            break;
+        }
+        if tag == 0x02
+            && ext[i..i + length]
+                .iter()
+                .any(|&svd| svd == 0x27 || svd == 0xA7)
+        {
+            return true;
+        }
+        i += length;
+    }
+    false
+}
+
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn blocks_with_tag<T: EdidSource>(edid: &T, tag: u8) -> (Vec<&[u8; 128]>, Vec<u8>) {
     edid.extension_blocks()
@@ -1260,5 +1317,456 @@ mod static_tests {
         let mode_1440 = caps.iter_modes().find(|m| m.height == 1440).unwrap();
         assert_eq!(mode_1440.h_blank, Some(160));
         assert_eq!(ambiguous_warnings(&caps), 0);
+    }
+}
+
+#[cfg(test)]
+mod facts_tests {
+    use super::*;
+    use crate::parser::parse_edid;
+
+    /// A base block and one CTA-861 extension whose data block collection holds a Video
+    /// Data Block (tag 2) with `svds`.
+    fn edid_with_vdb(svds: &[u8]) -> [u8; 256] {
+        let mut bytes = [0u8; 256];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 1;
+        let ext = &mut bytes[128..];
+        let end = 5 + svds.len();
+        ext[..4].copy_from_slice(&[0x02, 0x03, end as u8, 0]);
+        ext[4] = 0x40 | svds.len() as u8; // tag 2: Video Data Block
+        ext[5..end].copy_from_slice(svds);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        bytes
+    }
+
+    fn lists_vic_39(svds: &[u8]) -> bool {
+        let bytes = edid_with_vdb(svds);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        edid_facts(&parsed).cta_lists_vic_39
+    }
+
+    #[test]
+    fn vic_39_is_found_with_and_without_the_native_bit() {
+        assert!(lists_vic_39(&[0x10, 0x27]));
+        assert!(lists_vic_39(&[0xA7]));
+    }
+
+    #[test]
+    fn vic_39_is_not_found_in_other_svds() {
+        assert!(!lists_vic_39(&[0x14]));
+        assert!(!lists_vic_39(&[0x10, 0x05]));
+    }
+
+    #[test]
+    fn an_edid_without_extensions_has_no_facts() {
+        let mut bytes = [0u8; 128];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        let sum = bytes[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        bytes[127] = 0u8.wrapping_sub(sum);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        assert_eq!(edid_facts(&parsed), EdidFacts::default());
+    }
+}
+
+// Builds in every configuration, so the bare no_std path is covered too.
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use crate::model::capabilities::{ModeSource, VideoMode};
+    use crate::parser::parse_edid;
+
+    /// 1920×1080 progressive, 148.5 MHz, 2200 × 1125 total, front porch 4, sync 5.
+    const DTD_1080P60: [u8; 18] = [
+        0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40, 0x58, 0x2C, 0x45, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x1E,
+    ];
+    /// 1024×768, 65 MHz, 1344 × 806 total (60.004 Hz).
+    const DTD_1024X768: [u8; 18] = [
+        0x64, 0x19, 0x00, 0x40, 0x41, 0x00, 0x26, 0x30, 0x18, 0x88, 0x36, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x18,
+    ];
+
+    fn seal(bytes: &mut [u8]) {
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+    }
+
+    fn base_block_with_dtd(dtd: &[u8; 18]) -> [u8; 128] {
+        let mut base = [0u8; 128];
+        base[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        base[0x12] = 1;
+        base[0x36..0x48].copy_from_slice(dtd);
+        base
+    }
+
+    /// Runs `check` on the modes each pipeline decodes from `bytes`: the static one in every
+    /// build, the alloc one where it exists.
+    fn for_each_pipeline(bytes: &[u8], check: impl Fn(&mut dyn Iterator<Item = &VideoMode>)) {
+        let parsed = parse_edid(bytes, STANDARD_HANDLERS).unwrap();
+        let static_caps = capabilities_from_edid_static::<32, _>(&parsed, STANDARD_HANDLERS);
+        check(&mut static_caps.iter_modes());
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let parsed = parse_edid(bytes, &library).unwrap();
+            let caps = capabilities_from_edid(&parsed, &library);
+            check(&mut caps.supported_modes.iter());
+        }
+    }
+
+    /// The number of modes matching `keep`, and the first of them.
+    fn matching<'a>(
+        modes: &mut dyn Iterator<Item = &'a VideoMode>,
+        keep: impl Fn(&VideoMode) -> bool,
+    ) -> (usize, Option<&'a VideoMode>) {
+        let (mut count, mut first) = (0, None);
+        for mode in modes {
+            if keep(mode) {
+                count += 1;
+                first = first.or(Some(mode));
+            }
+        }
+        (count, first)
+    }
+
+    #[test]
+    fn a_progressive_dtd_has_an_exact_rate_and_v_blank() {
+        let mut bytes = base_block_with_dtd(&DTD_1080P60);
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let mode = matching(modes, |m| m.height == 1080).1.unwrap();
+            assert_eq!(mode.refresh_rate, Some(crate::RefreshRate::integral(60)));
+            assert_eq!(mode.v_blank, Some(45));
+            assert_eq!(mode.frame_total_lines(), Some(1125));
+        });
+    }
+
+    #[test]
+    fn a_dtd_and_its_established_timing_merge_into_one_mode() {
+        let mut bytes = base_block_with_dtd(&DTD_1024X768);
+        bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (count, mode) = matching(modes, |m| m.width == 1024);
+            assert_eq!(count, 1, "the DTD and the established timing merge");
+            let mode = mode.unwrap();
+            // The DTD's mode, with its exact rate.
+            assert!(matches!(mode.source, Some(ModeSource::Dtd { .. })));
+            assert_eq!(
+                mode.refresh_rate.map(crate::RefreshRate::rounded_hz),
+                Some(60)
+            );
+            assert_ne!(mode.refresh_rate, Some(crate::RefreshRate::integral(60)));
+        });
+    }
+
+    #[test]
+    fn vic_20_and_vic_39_stay_apart() {
+        let mut bytes = [0u8; 256];
+        bytes[..128].copy_from_slice(&base_block_with_dtd(&[0u8; 18]));
+        bytes[126] = 1;
+        let ext = &mut bytes[128..];
+        ext[..4].copy_from_slice(&[0x02, 0x03, 7, 0]);
+        ext[4..7].copy_from_slice(&[0x40 | 2, 20, 39]); // Video Data Block: VIC 20, VIC 39
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (mut vic_20, mut vic_39) = (0, 0);
+            for mode in modes {
+                match mode.source {
+                    Some(ModeSource::Vic(20)) => vic_20 += 1,
+                    Some(ModeSource::Vic(39)) => vic_39 += 1,
+                    _ => {}
+                }
+            }
+            assert_eq!((vic_20, vic_39), (1, 1));
+        });
+    }
+
+    #[test]
+    fn a_dtd_whose_vertical_blanking_cannot_hold_its_porch_leaves_v_blank_unset() {
+        use crate::model::diagnostics::EdidWarning;
+        // 1080p60 with a vertical blanking of 8 lines but a front porch of 4 and sync of 5.
+        let mut dtd = DTD_1080P60;
+        dtd[6] = 8;
+        let mut bytes = base_block_with_dtd(&dtd);
+        seal(&mut bytes);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps = capabilities_from_edid_static::<8, _>(&parsed, STANDARD_HANDLERS);
+        let mode = caps.iter_modes().find(|m| m.height == 1080).unwrap();
+        assert_eq!(mode.v_blank, None);
+        assert!(caps.iter_warnings().any(|w| matches!(
+            w,
+            EdidWarning::DtdVerticalBlankingInconsistent {
+                blanking: 8,
+                v_border: 0,
+                v_front_porch: 4,
+                v_sync_width: 5
+            }
+        )));
+    }
+
+    // ---- Interlaced DTDs ----
+
+    use crate::capabilities::base::timings::build_dtd_mode;
+    use crate::model::diagnostics::EdidWarning;
+    use crate::model::options::{
+        DtdInterlacePolicy, DtdInterlaceReading, InterlacedRateHalfLine, Vic39Dtd,
+    };
+    use crate::{FieldRule, InterlaceDecoding, InterlaceReading, RefreshRate, Scan};
+
+    /// 1080i60: 1920 × 1080, 74.25 MHz, 2200 × 1125 total, field lines 540 + 22 + 2 + 5.
+    const DTD_1080I60: [u8; 18] = [
+        0x01, 0x1D, 0x80, 0x18, 0x71, 0x1C, 0x16, 0x20, 0x58, 0x2C, 0x25, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x9E,
+    ];
+    /// VIC 39: 1080i50 with 1250 lines, 72 MHz, 2304 × 1250 total.
+    const DTD_VIC39: [u8; 18] = [
+        0x20, 0x1C, 0x80, 0x80, 0x71, 0x1C, 0x55, 0x20, 0x20, 0xA8, 0x75, 0x04, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x9A,
+    ];
+    /// 1024 × 768i coded in field lines: 44.9 MHz, 1264 total pixels.
+    const DTD_1024X768I: [u8; 18] = [
+        0x8A, 0x11, 0x00, 0xF0, 0x40, 0x80, 0x18, 0x10, 0x08, 0xB0, 0x04, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x9E,
+    ];
+
+    fn env(options: DecodeOptions, cta_lists_vic_39: bool) -> crate::model::options::DecodeEnv {
+        crate::model::options::DecodeEnv::new(options, EdidFacts { cta_lists_vic_39 })
+    }
+
+    /// Decodes `dtd`, returning the mode and the warnings, which are collected in a fixed
+    /// array so the test builds without `alloc`.
+    fn decode(
+        dtd: &[u8; 18],
+        env: crate::model::options::DecodeEnv,
+    ) -> (VideoMode, [Option<EdidWarning>; 4]) {
+        let mut warnings = [None; 4];
+        let mut n = 0;
+        let mode = build_dtd_mode(dtd, env, &mut |w| {
+            warnings[n] = Some(w);
+            n += 1;
+        })
+        .unwrap()
+        .unwrap();
+        (mode, warnings)
+    }
+
+    fn no_warnings(w: &[Option<EdidWarning>; 4]) -> bool {
+        w.iter().all(Option::is_none)
+    }
+
+    #[test]
+    fn a_1080i60_dtd_is_a_frame_of_1080_lines_at_the_field_rate() {
+        let (mode, warnings) = decode(&DTD_1080I60, env(DecodeOptions::new(), false));
+        assert_eq!((mode.width, mode.height), (1920, 1080));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(148_500_000, 2_475_000)
+        );
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (2, 5));
+        assert_eq!(mode.v_blank, Some(22));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::SecondFieldLonger));
+        assert_eq!(mode.frame_total_lines(), Some(1125));
+        assert!(no_warnings(&warnings));
+        assert_eq!(
+            mode.interlace_reading,
+            Some(InterlaceReading::Agreed(InterlaceDecoding::Dtd(
+                DtdInterlaceReading::FieldLines
+            )))
+        );
+    }
+
+    #[test]
+    fn omitting_the_half_line_gives_fbdevs_rate() {
+        let options =
+            DecodeOptions::new().with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit);
+        let (mode, _) = decode(&DTD_1080I60, env(options, false));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(74_250_000, 2200 * 562)
+        );
+    }
+
+    #[test]
+    fn vic_39_timing_has_equal_fields_when_the_edid_lists_vic_39() {
+        let (mode, warnings) = decode(&DTD_VIC39, env(DecodeOptions::new(), true));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::FieldsEqual));
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(50)));
+        assert_eq!(mode.frame_total_lines(), Some(1250));
+        assert!(no_warnings(&warnings));
+    }
+
+    #[test]
+    fn vic_39_timing_without_vic_39_has_1251_lines_and_warns() {
+        let (mode, warnings) = decode(&DTD_VIC39, env(DecodeOptions::new(), false));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::SecondFieldLonger));
+        assert_eq!(mode.frame_total_lines(), Some(1251));
+        assert_eq!(warnings[0], Some(EdidWarning::Vic39TimingWithoutVic39));
+        assert_eq!(warnings[1], None);
+    }
+
+    #[test]
+    fn never_recognising_vic_39_reads_it_as_any_interlaced_timing() {
+        let options = DecodeOptions::new().with_vic39_dtd(Vic39Dtd::Never);
+        let (mode, warnings) = decode(&DTD_VIC39, env(options, true));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::SecondFieldLonger));
+        assert_eq!(mode.frame_total_lines(), Some(1251));
+        assert!(no_warnings(&warnings));
+    }
+
+    #[test]
+    fn an_interlaced_dtd_outside_the_cea_sizes_is_assumed_to_hold_field_lines() {
+        let (mode, warnings) = decode(&DTD_1024X768I, env(DecodeOptions::new(), false));
+        assert_eq!(mode.height, 768);
+        assert_eq!(mode.v_blank, Some(24));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::SecondFieldLonger));
+        assert_eq!(mode.frame_total_lines(), Some(817));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(89_800_000, 1264 * 817)
+        );
+        assert_eq!(
+            warnings[0],
+            Some(EdidWarning::InterlacedDtdOutsideCeaSizes {
+                width: 1024,
+                field_height: 384
+            })
+        );
+        assert_eq!(
+            mode.interlace_reading,
+            Some(InterlaceReading::Assumed(InterlaceDecoding::Dtd(
+                DtdInterlaceReading::FieldLines
+            )))
+        );
+    }
+
+    #[test]
+    fn a_chosen_frame_line_reading_halves_the_values() {
+        let options = DecodeOptions::new().with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(
+            DtdInterlaceReading::FieldLinesAtCeaSizes,
+        ));
+        let (mode, warnings) = decode(&DTD_1024X768I, env(options, false));
+        assert_eq!(mode.height, 384);
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::FieldsEqual));
+        assert_eq!(mode.v_blank, Some(12));
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (0, 2));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(89_800_000, 1264 * 408)
+        );
+        assert!(no_warnings(&warnings));
+        assert_eq!(
+            mode.interlace_reading,
+            Some(InterlaceReading::Chosen(InterlaceDecoding::Dtd(
+                DtdInterlaceReading::FieldLinesAtCeaSizes
+            )))
+        );
+    }
+
+    /// A base block and a CTA-861 extension whose data blocks are `vdb` (a Video Data Block
+    /// when not empty) and whose DTD area holds `dtd`.
+    fn edid_with_cta_dtd(vdb: &[u8], dtd: &[u8; 18]) -> [u8; 256] {
+        let mut bytes = [0u8; 256];
+        bytes[..128].copy_from_slice(&base_block_with_dtd(&[0u8; 18]));
+        bytes[126] = 1;
+        let ext = &mut bytes[128..];
+        let mut end = 4;
+        if !vdb.is_empty() {
+            ext[4] = 0x40 | vdb.len() as u8;
+            ext[5..5 + vdb.len()].copy_from_slice(vdb);
+            end = 5 + vdb.len();
+        }
+        ext[..4].copy_from_slice(&[0x02, 0x03, end as u8, 0]);
+        ext[end..end + 18].copy_from_slice(dtd);
+        seal(&mut bytes);
+        bytes
+    }
+
+    #[test]
+    fn a_vic_39_dtd_in_a_cta_block_follows_the_same_rule_in_every_pipeline() {
+        let with = edid_with_cta_dtd(&[0xA7], &DTD_VIC39);
+        for_each_pipeline(&with, |modes| {
+            let (count, mode) = matching(modes, |m| m.pixel_clock_khz == Some(72_000));
+            assert_eq!(count, 1);
+            assert_eq!(mode.unwrap().scan, Scan::Interlaced(FieldRule::FieldsEqual));
+        });
+        let without = edid_with_cta_dtd(&[0x10], &DTD_VIC39);
+        for_each_pipeline(&without, |modes| {
+            let (count, mode) = matching(modes, |m| m.pixel_clock_khz == Some(72_000));
+            assert_eq!(count, 1);
+            assert_eq!(
+                mode.unwrap().scan,
+                Scan::Interlaced(FieldRule::SecondFieldLonger)
+            );
+        });
+    }
+
+    #[test]
+    fn a_1080i_dtd_takes_over_its_vics_entry() {
+        let bytes = edid_with_cta_dtd(&[5], &DTD_1080I60); // VIC 5: 1080i60
+        for_each_pipeline(&bytes, |modes| {
+            let (count, mode) = matching(modes, |m| m.height == 1080);
+            assert_eq!(count, 1);
+            assert!(matches!(
+                mode.unwrap().source,
+                Some(ModeSource::Dtd { block: 1, index: 0 })
+            ));
+        });
+    }
+
+    #[test]
+    fn the_established_87_hz_timing_is_dmt_0x0f_without_a_source() {
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x24] = 0x10; // established: 1024 × 768 @ 87 Hz interlaced
+        seal(&mut bytes);
+        let expected = display_types::cea861::dmt_to_mode(0x0F).map(|mut mode| {
+            mode.source = None;
+            mode
+        });
+        for_each_pipeline(&bytes, |modes| {
+            let (count, mode) = matching(modes, |m| m.width == 1024);
+            assert_eq!(count, 1);
+            assert_eq!(mode, expected.as_ref());
+            assert_eq!(mode.unwrap().refresh_rate, Some(RefreshRate::integral(87)));
+            assert_eq!(
+                mode.unwrap().scan,
+                Scan::Interlaced(FieldRule::SecondFieldLonger)
+            );
+        });
+    }
+
+    #[test]
+    fn the_established_87_hz_timing_can_be_read_as_progressive() {
+        use crate::model::options::EstablishedInterlaced;
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x24] = 0x10;
+        seal(&mut bytes);
+        let options =
+            DecodeOptions::new().with_established_interlaced(EstablishedInterlaced::Progressive);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps =
+            capabilities_from_edid_static_with_options::<8, _>(&parsed, STANDARD_HANDLERS, options);
+        let (count, mode) = matching(&mut caps.iter_modes(), |m| m.width == 1024);
+        assert_eq!(count, 1);
+        assert_eq!(mode, Some(&VideoMode::new(1024, 768, 87u32, false)));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            assert_eq!(
+                caps.supported_modes,
+                [VideoMode::new(1024, 768, 87u32, false)]
+            );
+        }
     }
 }

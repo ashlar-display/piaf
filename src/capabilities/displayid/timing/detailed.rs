@@ -1,4 +1,200 @@
 use crate::model::capabilities::{ModeSink, RefreshRate, StereoMode, SyncDefinition, VideoMode};
+use crate::model::diagnostics::EdidWarning;
+use crate::model::options::{
+    DecodeEnv, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, FieldRule, InterlaceDecoding,
+    InterlaceReading, InterlacedRateHalfLine, Scan,
+};
+
+/// An interlaced DisplayID detailed timing's vertical values, as one reading of the stored
+/// ones gives them.
+struct InterlacedTiming {
+    /// The frame's active lines.
+    height: u16,
+    /// The first field's front porch and sync width.
+    v_front_porch: u16,
+    v_sync_width: u16,
+    /// The first field's blanking.
+    v_blank: u16,
+    rule: FieldRule,
+    /// The frame total in lines.
+    frame_total: u64,
+    reading: InterlaceReading,
+}
+
+/// Reads an interlaced timing's stored vertical active `sa`, blanking `sb`, front porch
+/// `sfp` and sync width `ssw` (each as decoded, before any reading) as
+/// `env.options.displayid_interlace_policy` says.
+///
+/// `timing_type` is the DisplayID timing type (1, 2, 6 or 7), for the warnings.
+///
+/// Returns `None` when a value the reading doubles does not fit `u16`.
+fn interlaced_timing(
+    timing_type: u8,
+    (sa, sb, sfp, ssw): (u16, u16, u16, u16),
+    env: DecodeEnv,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Option<InterlacedTiming> {
+    let (reading, recorded) = match env.options.displayid_interlace_policy {
+        DisplayIdInterlacePolicy::Unsettled => {
+            warn(EdidWarning::InterlacedDisplayIdTiming { timing_type });
+            (
+                DisplayIdInterlaceReading::FrameActive,
+                InterlaceReading::Assumed(InterlaceDecoding::DisplayId(
+                    DisplayIdInterlaceReading::FrameActive,
+                )),
+            )
+        }
+        DisplayIdInterlacePolicy::Fixed(reading) => (
+            reading,
+            InterlaceReading::Chosen(InterlaceDecoding::DisplayId(reading)),
+        ),
+    };
+    // DisplayID 1.3 §4.4.1.1 requires an odd total for Type I and II.
+    if matches!(timing_type, 1 | 2) && (u32::from(sa) + u32::from(sb)) % 2 == 0 {
+        warn(EdidWarning::InterlacedDisplayIdEvenTotal { timing_type });
+    }
+    let (sa32, sb32) = (u32::from(sa), u32::from(sb));
+    let timing = match reading {
+        // Every vertical value in field lines (NVIDIA, L4T).
+        DisplayIdInterlaceReading::FieldLines => InterlacedTiming {
+            height: sa.checked_mul(2)?,
+            v_front_porch: sfp,
+            v_sync_width: ssw,
+            v_blank: sb,
+            rule: FieldRule::SecondFieldLonger,
+            frame_total: u64::from(2 * (sa32 + sb32) + 1),
+            reading: recorded,
+        },
+        // Active and blanking in frame lines; front porch, sync and back porch each halved
+        // (edid-decode).
+        DisplayIdInterlaceReading::FrameHalved => {
+            let sbp = sb.saturating_sub(sfp).saturating_sub(ssw);
+            if sfp % 2 != 0 || ssw % 2 != 0 || sbp % 2 != 0 {
+                warn(EdidWarning::InterlacedHalfLineDropped);
+            }
+            let v_blank = sfp / 2 + ssw / 2 + sbp / 2;
+            InterlacedTiming {
+                height: sa,
+                v_front_porch: sfp / 2,
+                v_sync_width: ssw / 2,
+                v_blank,
+                rule: FieldRule::SecondFieldLonger,
+                frame_total: u64::from(sa32 + 2 * u32::from(v_blank) + 1),
+                reading: recorded,
+            }
+        }
+        // Active and blanking in frame lines, front porch and sync per field (the default,
+        // and any reading added later).
+        _ => InterlacedTiming {
+            height: sa,
+            v_front_porch: sfp,
+            v_sync_width: ssw,
+            v_blank: sb / 2,
+            rule: if sb % 2 == 1 {
+                FieldRule::SecondFieldLonger
+            } else {
+                FieldRule::FieldsEqual
+            },
+            frame_total: u64::from(sa32 + sb32),
+            reading: recorded,
+        },
+    };
+    Some(timing)
+}
+
+/// The field rate of an interlaced timing with `frame_total` lines: two fields per frame
+/// with the half line counted, or without it (`InterlacedRateHalfLine::Omit`, fbdev and L4T).
+fn interlaced_rate(
+    env: DecodeEnv,
+    clock_hz: u64,
+    h_total: u64,
+    frame_total: u64,
+) -> Option<RefreshRate> {
+    match env.options.interlaced_rate_half_line {
+        InterlacedRateHalfLine::Omit => {
+            RefreshRate::from_ratio(clock_hz, h_total * (frame_total / 2))
+        }
+        // `Include` and any setting added later.
+        _ => RefreshRate::from_ratio(2 * clock_hz, h_total * frame_total),
+    }
+}
+
+/// The vertical half of a decoded detailed timing: the fields the interlace reading
+/// settles, and the refresh rate that follows from them.
+struct Vertical {
+    /// The frame's active lines.
+    height: u16,
+    v_front_porch: u16,
+    v_sync_width: u16,
+    v_blank: u16,
+    scan: Scan,
+    refresh_rate: RefreshRate,
+    interlace_reading: Option<InterlaceReading>,
+}
+
+impl Vertical {
+    /// A mode with the identity fields (the scan and rate are set; porches and sync follow
+    /// with `with_detailed_timing`).
+    fn mode(&self, width: u16) -> VideoMode {
+        VideoMode::new(width, self.height, self.refresh_rate, false).with_scan(self.scan)
+    }
+}
+
+/// What a decoded vertical timing adds to a [`VideoMode`] after `with_detailed_timing`.
+trait WithVerticalTiming {
+    fn with_vertical_timing(self, vertical: &Vertical) -> Self;
+}
+
+impl WithVerticalTiming for VideoMode {
+    fn with_vertical_timing(self, vertical: &Vertical) -> Self {
+        let mode = self.with_v_blank(vertical.v_blank);
+        match vertical.interlace_reading {
+            Some(reading) => mode.with_interlace_reading(reading),
+            None => mode,
+        }
+    }
+}
+
+/// Decodes the vertical values of a detailed timing: `stored` is the active lines,
+/// blanking, front porch and sync width as decoded from the descriptor.
+///
+/// `interlaced` is `Some(timing_type)` (1, 2, 6 or 7) for an interlaced timing, which the
+/// interlace reading settles; a progressive timing's values are the frame's. Returns `None`
+/// when the refresh rate does not fit [`RefreshRate`] or a doubled value does not fit `u16`.
+fn decode_vertical(
+    interlaced: Option<u8>,
+    stored: (u16, u16, u16, u16),
+    clock_hz: u64,
+    h_total: u64,
+    env: DecodeEnv,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Option<Vertical> {
+    let (sa, sb, sfp, ssw) = stored;
+    let Some(timing_type) = interlaced else {
+        return Some(Vertical {
+            height: sa,
+            v_front_porch: sfp,
+            v_sync_width: ssw,
+            v_blank: sb,
+            scan: Scan::Progressive,
+            refresh_rate: RefreshRate::from_ratio(
+                clock_hz,
+                h_total * (u64::from(sa) + u64::from(sb)),
+            )?,
+            interlace_reading: None,
+        });
+    };
+    let timing = interlaced_timing(timing_type, stored, env, warn)?;
+    Some(Vertical {
+        height: timing.height,
+        v_front_porch: timing.v_front_porch,
+        v_sync_width: timing.v_sync_width,
+        v_blank: timing.v_blank,
+        scan: Scan::Interlaced(timing.rule),
+        refresh_rate: interlaced_rate(env, clock_hz, h_total, timing.frame_total)?,
+        interlace_reading: Some(timing.reading),
+    })
+}
 
 /// Decodes one 20-byte Type I Video Timing descriptor and pushes a mode to `sink`.
 ///
@@ -29,8 +225,9 @@ use crate::model::capabilities::{ModeSink, RefreshRate, StereoMode, SyncDefiniti
 /// Null descriptors (pixel clock = 0 raw, i.e. encoded value 1) are silently skipped;
 /// degenerate total sizes (h_active = 0 after the −1 offset, etc.) are skipped.
 /// Stereo, aspect ratio, and preferred bits (byte 3) are not yet surfaced.
-pub(super) fn decode_type_i_descriptor(d: &[u8; 20], sink: &mut dyn ModeSink) {
-    if let Some(mode) = decode_type_1_7_descriptor_body(d, 10) {
+pub(super) fn decode_type_i_descriptor(d: &[u8; 20], sink: &mut dyn ModeSink, env: DecodeEnv) {
+    let mode = decode_type_1_7_descriptor_body(d, 10, 1, env, &mut |w| sink.push_warning(w));
+    if let Some(mode) = mode {
         sink.push_mode(mode);
     }
 }
@@ -39,11 +236,18 @@ pub(super) fn decode_type_i_descriptor(d: &[u8; 20], sink: &mut dyn ModeSink) {
 ///
 /// `pixel_clock_unit_khz` multiplies the 24-bit raw value (after the `+1` decode) to
 /// produce the final `pixel_clock_khz`. Pass `10` for Type I, `1` for Type VII.
+/// `timing_type` (1 or 7) names the type in warnings.
 ///
 /// Returns `None` for null descriptors (raw pixel clock = 0, before the +1 decode),
 /// for descriptors with zero active dimensions or zero blanking, or when the reduced
 /// refresh rate doesn't fit in [`RefreshRate`].
-fn decode_type_1_7_descriptor_body(d: &[u8; 20], pixel_clock_unit_khz: u32) -> Option<VideoMode> {
+fn decode_type_1_7_descriptor_body(
+    d: &[u8; 20],
+    pixel_clock_unit_khz: u32,
+    timing_type: u8,
+    env: DecodeEnv,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Option<VideoMode> {
     let pixel_clock_raw = u32::from(d[0]) | (u32::from(d[1]) << 8) | (u32::from(d[2]) << 16);
     if pixel_clock_raw == 0 {
         return None; // null descriptor
@@ -75,16 +279,24 @@ fn decode_type_1_7_descriptor_body(d: &[u8; 20], pixel_clock_unit_khz: u32) -> O
     }
 
     let pixel_clock_hz = u64::from(pixel_clock_khz) * 1000;
-    let refresh_rate = RefreshRate::from_ratio(pixel_clock_hz, total_pixels)?;
+    let vertical = decode_vertical(
+        interlaced.then_some(timing_type),
+        (v_active, v_blank, v_front_porch, v_sync_width),
+        pixel_clock_hz,
+        h_total,
+        env,
+        warn,
+    )?;
 
     Some(
-        VideoMode::new(h_active, v_active, refresh_rate, interlaced)
+        vertical
+            .mode(h_active)
             .with_detailed_timing(
                 pixel_clock_khz,
                 h_front_porch,
                 h_sync_width,
-                v_front_porch,
-                v_sync_width,
+                vertical.v_front_porch,
+                vertical.v_sync_width,
                 0,
                 0,
                 StereoMode::None,
@@ -93,7 +305,8 @@ fn decode_type_1_7_descriptor_body(d: &[u8; 20], pixel_clock_unit_khz: u32) -> O
                     h_sync_positive,
                 }),
             )
-            .with_h_blank(h_blank),
+            .with_h_blank(h_blank)
+            .with_vertical_timing(&vertical),
     )
 }
 
@@ -107,12 +320,15 @@ fn decode_type_1_7_descriptor_body(d: &[u8; 20], pixel_clock_unit_khz: u32) -> O
 /// - Byte 6:    Bits 7:4 = H-offset mantissa (4-bit); bits 3:0 = H-sync-width mantissa (4-bit)
 /// - Byte 7:    V-active bits 7:0  (12-bit mantissa; `v = 1 + mantissa`)
 /// - Byte 8:    Bits 3:0 = V-active bits 11:8; bits 7:4 = reserved
-/// - Byte 9:    Bits 7:4 = V-front-porch mantissa (`v_fp = 1 + nibble`, range 1–16);
+/// - Byte 9:    V-blank mantissa (`v_blank = 1 + byte`)
+/// - Byte 10:   Bits 7:4 = V-front-porch mantissa (`v_fp = 1 + nibble`, range 1–16);
 ///   bits 3:0 = V-sync-width mantissa (`v_sw = 1 + nibble`, range 1–16).
-///   The full byte read as `1 + byte` gives `v_blank` for the timing calculation;
-///   the implied back porch is `v_blank − v_fp − v_sw = 15 × (v_fp − 1) − 1`.
-/// - Byte 10:   Reserved
-pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink) {
+///
+/// The vertical blanking, front porch and sync width follow DisplayID 1.3 §4.4.2 (Type II
+/// descriptor, bytes 9 and 10), as edid-decode (v4l-utils `d2e89246cefc`,
+/// `utils/edid-decode/parse-displayid-block.cpp:426`–`:428`) and NVIDIA's open kernel modules
+/// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_displayid.c:648`–`:650`) read them.
+pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink, env: DecodeEnv) {
     let raw_pixel_clock = (d[0] as u32) | ((d[1] as u32) << 8) | ((d[2] as u32) << 16);
     let pixel_clock_10khz = 1u64 + raw_pixel_clock as u64;
 
@@ -135,12 +351,11 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink) {
     let va_raw = (d[7] as u16) | (((d[8] & 0x0F) as u16) << 8);
     let v_active = 1u16 + va_raw;
 
-    // Byte 9: upper nibble = v_fp − 1 (range 1–16); lower nibble = v_sw − 1 (range 1–16).
-    // The full byte, read as 1 + byte, gives v_blank for the refresh-rate calculation;
-    // back porch is implicit: v_blank − v_fp − v_sw = 15 × (v_fp − 1) − 1.
+    // Byte 9 = v_blank − 1. Byte 10: upper nibble = v_fp − 1, lower nibble = v_sw − 1
+    // (each 1–16 lines).
     let v_blank = 1u16 + d[9] as u16;
-    let v_front_porch = 1u16 + ((d[9] >> 4) as u16);
-    let v_sync_width = 1u16 + ((d[9] & 0x0F) as u16);
+    let v_front_porch = 1u16 + ((d[10] >> 4) as u16);
+    let v_sync_width = 1u16 + ((d[10] & 0x0F) as u16);
 
     let h_total = h_active as u64 + h_blank as u64;
     let v_total = v_active as u64 + v_blank as u64;
@@ -149,18 +364,26 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink) {
     }
 
     let pixel_clock_hz = pixel_clock_10khz * 10_000;
-    let Some(refresh_rate) = RefreshRate::from_ratio(pixel_clock_hz, h_total * v_total) else {
+    let Some(vertical) = decode_vertical(
+        interlaced.then_some(2),
+        (v_active, v_blank, v_front_porch, v_sync_width),
+        pixel_clock_hz,
+        h_total,
+        env,
+        &mut |w| sink.push_warning(w),
+    ) else {
         return;
     };
 
     sink.push_mode(
-        VideoMode::new(h_active, v_active, refresh_rate, interlaced)
+        vertical
+            .mode(h_active)
             .with_detailed_timing(
                 (pixel_clock_10khz * 10) as u32,
                 h_front_porch,
                 h_sync_width,
-                v_front_porch,
-                v_sync_width,
+                vertical.v_front_porch,
+                vertical.v_sync_width,
                 0,
                 0,
                 StereoMode::None,
@@ -169,7 +392,8 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink) {
                     h_sync_positive,
                 }),
             )
-            .with_h_blank(h_blank),
+            .with_h_blank(h_blank)
+            .with_vertical_timing(&vertical),
     );
 }
 
@@ -191,8 +415,13 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink) {
 /// `revision` is the DisplayID block revision byte. When `revision >= 2`, byte 3 bit 7
 /// is decoded as `y420` (YCbCr 4:2:0 only). Pass `0` for CTA T7VTDB contexts where
 /// Y420 is carried at the block level rather than in the descriptor.
-pub(crate) fn decode_type_vii_descriptor_to_mode(d: &[u8; 20], revision: u8) -> Option<VideoMode> {
-    let mode = decode_type_1_7_descriptor_body(d, 1)?;
+pub(crate) fn decode_type_vii_descriptor_to_mode(
+    d: &[u8; 20],
+    revision: u8,
+    env: DecodeEnv,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Option<VideoMode> {
+    let mode = decode_type_1_7_descriptor_body(d, 1, 7, env, warn)?;
     if revision >= 2 && (d[3] & 0x80) != 0 {
         Some(mode.with_y420(true))
     } else {
@@ -205,8 +434,15 @@ pub(crate) fn decode_type_vii_descriptor_to_mode(d: &[u8; 20], revision: u8) -> 
 /// `revision` is the DisplayID 2.x block revision byte (from the block header).
 /// Thin wrapper around [`decode_type_vii_descriptor_to_mode`]; null/degenerate
 /// descriptors are silently dropped.
-pub(super) fn decode_type_vii_descriptor(d: &[u8; 20], revision: u8, sink: &mut dyn ModeSink) {
-    if let Some(mode) = decode_type_vii_descriptor_to_mode(d, revision) {
+pub(super) fn decode_type_vii_descriptor(
+    d: &[u8; 20],
+    revision: u8,
+    sink: &mut dyn ModeSink,
+    env: DecodeEnv,
+) {
+    if let Some(mode) =
+        decode_type_vii_descriptor_to_mode(d, revision, env, &mut |w| sink.push_warning(w))
+    {
         sink.push_mode(mode);
     }
 }
@@ -229,7 +465,11 @@ pub(super) fn decode_type_vii_descriptor(d: &[u8; 20], revision: u8, sink: &mut 
 /// Returns the number of bytes consumed (14 or 17).
 /// Returns 0 if `d` is too short for a minimal descriptor.
 /// Null descriptors (pixel clock = 0) advance the cursor without emitting a mode.
-pub(super) fn decode_type_vi_descriptor(d: &[u8], sink: &mut dyn ModeSink) -> usize {
+pub(super) fn decode_type_vi_descriptor(
+    d: &[u8],
+    sink: &mut dyn ModeSink,
+    env: DecodeEnv,
+) -> usize {
     if d.len() < 14 {
         return 0;
     }
@@ -268,18 +508,26 @@ pub(super) fn decode_type_vi_descriptor(d: &[u8], sink: &mut dyn ModeSink) -> us
     }
 
     let pixel_clock_hz = pixel_clock_khz as u64 * 1000;
-    let Some(refresh_rate) = RefreshRate::from_ratio(pixel_clock_hz, h_total * v_total) else {
+    let Some(vertical) = decode_vertical(
+        interlaced.then_some(6),
+        (v_active, v_blank, v_fp, v_sync_width),
+        pixel_clock_hz,
+        h_total,
+        env,
+        &mut |w| sink.push_warning(w),
+    ) else {
         return descriptor_size;
     };
 
     sink.push_mode(
-        VideoMode::new(h_active, v_active, refresh_rate, interlaced)
+        vertical
+            .mode(h_active)
             .with_detailed_timing(
                 pixel_clock_khz,
                 h_fp,
                 h_sync_width,
-                v_fp,
-                v_sync_width,
+                vertical.v_front_porch,
+                vertical.v_sync_width,
                 0,
                 0,
                 StereoMode::None,
@@ -288,7 +536,8 @@ pub(super) fn decode_type_vi_descriptor(d: &[u8], sink: &mut dyn ModeSink) -> us
                     v_sync_positive,
                 }),
             )
-            .with_h_blank(h_blank),
+            .with_h_blank(h_blank)
+            .with_vertical_timing(&vertical),
     );
 
     descriptor_size
@@ -347,6 +596,7 @@ mod tests {
         hsw_raw: u8,
         va_raw: u16,
         v_blank_byte: u8,
+        porch_sync_byte: u8,
         flags: u8,
     ) -> [u8; 11] {
         let mut d = [0u8; 11];
@@ -360,7 +610,7 @@ mod tests {
         d[7] = (va_raw & 0xFF) as u8;
         d[8] = ((va_raw >> 8) & 0x0F) as u8;
         d[9] = v_blank_byte;
-        d[10] = 0x00;
+        d[10] = porch_sync_byte;
         d
     }
 
@@ -374,13 +624,13 @@ mod tests {
         // h_total = 2200, v_total = 1125 → 148500000 / (2200 * 1125) ≈ 60 Hz
         let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps);
+        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!mode.interlaced);
+        assert!(!mode.is_interlaced());
         assert_eq!(mode.h_blank, Some(280));
     }
 
@@ -388,18 +638,8 @@ mod tests {
     fn test_type_i_null_descriptor_skipped() {
         let null_descriptor = [0u8; 20];
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&null_descriptor, &mut caps);
+        decode_type_i_descriptor(&null_descriptor, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
-    }
-
-    #[test]
-    fn test_type_i_interlaced_flag_decoded() {
-        // byte 3 bit 4 = interlaced
-        let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x10);
-        let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].interlaced);
     }
 
     #[test]
@@ -410,7 +650,7 @@ mod tests {
         d[9] |= 0x80; // HSP = positive (H FP word bit 15)
         d[17] |= 0x80; // VSP = positive (V FP word bit 15)
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps);
+        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(
             caps.supported_modes[0].sync,
@@ -429,7 +669,7 @@ mod tests {
         // Polarity bits clear → both negative.
         let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps);
+        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(
             caps.supported_modes[0].sync,
             Some(SyncDefinition::DigitalSeparate {
@@ -445,12 +685,11 @@ mod tests {
 
     #[test]
     fn test_type_ii_timing_decoded() {
-        // 1920×1080@60 Hz via Type II encoding. The Type II vertical encoding constrains
-        // v_blank = 16·v_fp + v_sw − 16 (back porch is implicit). Byte 9 = 0x2C → v_fp=3,
-        // v_sw=13, v_blank=45, v_total=1125; pc=14850×10kHz → exact 60 Hz.
-        let d = make_type_ii_descriptor(14849, 239, 34, 10, 5, 1079, 0x2C, 0x0C);
+        // 1920×1080@60 Hz via Type II encoding. Byte 9 = 0x2C → v_blank=45, v_total=1125;
+        // byte 10 = 0x14 → v_fp=2, v_sw=5; pc=14850×10kHz → exact 60 Hz.
+        let d = make_type_ii_descriptor(14849, 239, 34, 10, 5, 1079, 0x2C, 0x14, 0x0C);
         let mut caps = DisplayCapabilities::default();
-        decode_type_ii_descriptor(&d, &mut caps);
+        decode_type_ii_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
@@ -459,9 +698,9 @@ mod tests {
         assert_eq!(mode.h_front_porch, 88);
         assert_eq!(mode.h_sync_width, 48);
         assert_eq!(mode.h_blank, Some(280)); // 8 + 8 × 34
-        assert_eq!(mode.v_front_porch, 3);
-        assert_eq!(mode.v_sync_width, 13);
-        assert!(!mode.interlaced);
+        assert_eq!(mode.v_front_porch, 2);
+        assert_eq!(mode.v_sync_width, 5);
+        assert!(!mode.is_interlaced());
         assert_eq!(
             mode.sync,
             Some(SyncDefinition::DigitalSeparate {
@@ -472,13 +711,18 @@ mod tests {
     }
 
     #[test]
-    fn test_type_ii_interlaced_flag() {
-        // flags byte 3 bit 4 = interlaced
-        let d = make_type_ii_descriptor(14849, 239, 34, 10, 5, 1079, 0x2C, 0x10);
+    fn test_type_ii_1080p60_from_wire_bytes() {
+        // 148.50 MHz, 2200 × 1125 total, front porch 2, sync 5, both syncs positive.
+        let d = [
+            0x01u8, 0x3A, 0x00, 0x0C, 0xEF, 0x44, 0xA4, 0x37, 0x04, 0x2C, 0x14,
+        ];
         let mut caps = DisplayCapabilities::default();
-        decode_type_ii_descriptor(&d, &mut caps);
+        decode_type_ii_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].interlaced);
+        let mode = &caps.supported_modes[0];
+        assert_eq!(mode.v_front_porch, 2);
+        assert_eq!(mode.v_sync_width, 5);
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
     }
 
     #[test]
@@ -486,11 +730,11 @@ mod tests {
         // Two descriptors decoded in sequence.
         // 2560×1440@60: ha_raw=(2560-8)/8=319, hb_raw=(440-8)/8=54 → h_total=3000
         // va_raw=1440-1=1439=0x59F, v_blank_byte=0x31→v_blank=50 → v_total=1490
-        let desc1 = make_type_ii_descriptor(14849, 239, 34, 10, 5, 1079, 0x2C, 0x0C);
-        let desc2 = make_type_ii_descriptor(26819, 319, 54, 10, 4, 1439, 0x31, 0x0C);
+        let desc1 = make_type_ii_descriptor(14849, 239, 34, 10, 5, 1079, 0x2C, 0x14, 0x0C);
+        let desc2 = make_type_ii_descriptor(26819, 319, 54, 10, 4, 1439, 0x31, 0x14, 0x0C);
         let mut caps = DisplayCapabilities::default();
-        decode_type_ii_descriptor(&desc1, &mut caps);
-        decode_type_ii_descriptor(&desc2, &mut caps);
+        decode_type_ii_descriptor(&desc1, &mut caps, DecodeEnv::default());
+        decode_type_ii_descriptor(&desc2, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 2);
         assert!(
             caps.supported_modes
@@ -557,14 +801,14 @@ mod tests {
             148_500, 1920, true, 1080, true, 280, 88, 44, 45, 4, 5, false,
         );
         let mut caps = DisplayCapabilities::default();
-        let consumed = decode_type_vi_descriptor(&d, &mut caps);
+        let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 14);
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!mode.interlaced);
+        assert!(!mode.is_interlaced());
         assert_eq!(mode.h_blank, Some(280));
         assert_eq!(mode.h_front_porch, 88);
         assert_eq!(mode.h_sync_width, 44);
@@ -580,21 +824,11 @@ mod tests {
     }
 
     #[test]
-    fn test_type_vi_interlaced_flag() {
-        let d =
-            make_type_vi_descriptor(148_500, 1920, true, 1080, true, 280, 88, 44, 45, 4, 5, true);
-        let mut caps = DisplayCapabilities::default();
-        decode_type_vi_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].interlaced);
-    }
-
-    #[test]
     fn test_type_vi_null_descriptor_skipped() {
         // pixel_clock_khz = 0 → null; returns descriptor_size without pushing a mode.
         let d = [0u8; 14];
         let mut caps = DisplayCapabilities::default();
-        let consumed = decode_type_vi_descriptor(&d, &mut caps);
+        let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 14);
         assert!(caps.supported_modes.is_empty());
     }
@@ -616,7 +850,7 @@ mod tests {
         d[9] = ((280u16 >> 8) & 0x0F) as u8;
         d[11] = 45; // v_blank
         let mut caps = DisplayCapabilities::default();
-        let consumed = decode_type_vi_descriptor(&d, &mut caps);
+        let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 17);
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
@@ -626,7 +860,7 @@ mod tests {
     fn test_type_vi_too_short_returns_zero() {
         let d = [0u8; 13]; // one byte short
         let mut caps = DisplayCapabilities::default();
-        let consumed = decode_type_vi_descriptor(&d, &mut caps);
+        let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 0);
         assert!(caps.supported_modes.is_empty());
     }
@@ -679,13 +913,13 @@ mod tests {
             148_500, 1920, 280, 88, true, 44, 1080, 45, 4, true, 5, false,
         );
         let mut caps = DisplayCapabilities::default();
-        decode_type_vii_descriptor(&d, 0, &mut caps);
+        decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!mode.interlaced);
+        assert!(!mode.is_interlaced());
         assert_eq!(mode.h_blank, Some(280));
         assert_eq!(mode.h_front_porch, 88);
         assert_eq!(mode.h_sync_width, 44);
@@ -709,7 +943,7 @@ mod tests {
         // to the refresh derivation; pass `1` (the minimum representable on the wire).
         let d = make_type_vii_descriptor(120_120, 1000, 1, 1, false, 1, 1, 1, 1, false, 1, false);
         let mut caps = DisplayCapabilities::default();
-        decode_type_vii_descriptor(&d, 0, &mut caps);
+        decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(
             caps.supported_modes[0].refresh_rate,
@@ -723,7 +957,7 @@ mod tests {
             148_500, 1920, 280, 88, false, 44, 1080, 45, 4, false, 5, false,
         );
         let mut caps = DisplayCapabilities::default();
-        decode_type_vii_descriptor(&d, 0, &mut caps);
+        decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(
             caps.supported_modes[0].sync,
@@ -735,20 +969,10 @@ mod tests {
     }
 
     #[test]
-    fn test_type_vii_interlaced_flag() {
-        let d =
-            make_type_vii_descriptor(148_500, 1920, 280, 88, true, 44, 1080, 45, 4, true, 5, true);
-        let mut caps = DisplayCapabilities::default();
-        decode_type_vii_descriptor(&d, 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].interlaced);
-    }
-
-    #[test]
     fn test_type_vii_null_descriptor_skipped() {
         let d = [0u8; 20];
         let mut caps = DisplayCapabilities::default();
-        decode_type_vii_descriptor(&d, 0, &mut caps);
+        decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -763,7 +987,204 @@ mod tests {
         d[4] = 0xFF;
         d[5] = 0xFF;
         let mut caps = DisplayCapabilities::default();
-        decode_type_vii_descriptor(&d, 0, &mut caps);
+        decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
+    }
+
+    // -----------------------------------------------------------------------
+    // Interlaced detailed timings (Types I, II, VI and VII)
+    // -----------------------------------------------------------------------
+
+    use crate::model::capabilities::ModeSink;
+    use crate::model::options::{
+        DecodeOptions, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, InterlacedRateHalfLine,
+    };
+    use crate::model::prelude::Vec;
+    use crate::{FieldRule, InterlaceDecoding, InterlaceReading, Scan};
+
+    #[derive(Default)]
+    struct Collect {
+        modes: Vec<VideoMode>,
+        warnings: Vec<EdidWarning>,
+    }
+
+    impl ModeSink for Collect {
+        fn push_mode(&mut self, mode: VideoMode) {
+            self.modes.push(mode);
+        }
+        fn push_warning(&mut self, w: EdidWarning) {
+            self.warnings.push(w);
+        }
+    }
+
+    fn env_with(policy: DisplayIdInterlacePolicy) -> DecodeEnv {
+        DecodeEnv::new(
+            DecodeOptions::new().with_displayid_interlace_policy(policy),
+            Default::default(),
+        )
+    }
+
+    fn fixed(reading: DisplayIdInterlaceReading) -> DecodeEnv {
+        env_with(DisplayIdInterlacePolicy::Fixed(reading))
+    }
+
+    fn assumed() -> InterlaceReading {
+        InterlaceReading::Assumed(InterlaceDecoding::DisplayId(
+            DisplayIdInterlaceReading::FrameActive,
+        ))
+    }
+
+    /// 1080i60: 74.25 MHz, 2200 × 1125 total in frame lines, front porch 2, sync 5.
+    const TYPE_I_1080I: [u8; 20] = [
+        0x00, 0x1D, 0x00, 0x10, 0x7F, 0x07, 0x17, 0x01, 0x57, 0x80, 0x2B, 0x00, 0x37, 0x04, 0x2C,
+        0x00, 0x01, 0x80, 0x04, 0x00,
+    ];
+    const TYPE_II_1080I: [u8; 11] = [
+        0x00, 0x1D, 0x00, 0x1C, 0xEF, 0x44, 0xA4, 0x37, 0x04, 0x2C, 0x14,
+    ];
+
+    fn type_i(d: &[u8; 20], env: DecodeEnv) -> (VideoMode, Vec<EdidWarning>) {
+        let mut sink = Collect::default();
+        decode_type_i_descriptor(d, &mut sink, env);
+        (sink.modes.remove(0), sink.warnings)
+    }
+
+    #[test]
+    fn type_i_interlaced_is_read_as_frame_active_by_default() {
+        let (mode, warnings) = type_i(&TYPE_I_1080I, DecodeEnv::default());
+        assert_eq!((mode.width, mode.height), (1920, 1080));
+        assert_eq!(mode.v_blank, Some(22));
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (2, 5));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::SecondFieldLonger));
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert_eq!(mode.frame_total_lines(), Some(1125));
+        assert_eq!(
+            warnings,
+            [EdidWarning::InterlacedDisplayIdTiming { timing_type: 1 }]
+        );
+        assert_eq!(mode.interlace_reading, Some(assumed()));
+    }
+
+    #[test]
+    fn type_i_interlaced_in_field_lines_doubles_the_height() {
+        let env = fixed(DisplayIdInterlaceReading::FieldLines);
+        let (mode, warnings) = type_i(&TYPE_I_1080I, env);
+        assert_eq!(mode.height, 2160);
+        assert_eq!(mode.v_blank, Some(45));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::SecondFieldLonger));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(148_500_000, 2200 * 2251)
+        );
+        assert!(warnings.is_empty());
+        assert_eq!(
+            mode.interlace_reading,
+            Some(InterlaceReading::Chosen(InterlaceDecoding::DisplayId(
+                DisplayIdInterlaceReading::FieldLines
+            )))
+        );
+    }
+
+    #[test]
+    fn type_i_interlaced_frame_halved_halves_porches_and_drops_an_odd_line() {
+        let env = fixed(DisplayIdInterlaceReading::FrameHalved);
+        let (mode, warnings) = type_i(&TYPE_I_1080I, env);
+        assert_eq!(mode.height, 1080);
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (1, 2));
+        // The back porch is 38 / 2 = 19.
+        assert_eq!(mode.v_blank, Some(22));
+        assert_eq!(warnings, [EdidWarning::InterlacedHalfLineDropped]);
+    }
+
+    #[test]
+    fn type_i_interlaced_with_an_even_total_has_equal_fields_and_warns() {
+        let mut d = TYPE_I_1080I;
+        d[14] = 0x2D; // blanking 46
+        let (mode, warnings) = type_i(&d, DecodeEnv::default());
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::FieldsEqual));
+        assert_eq!(mode.v_blank, Some(23));
+        assert_eq!(
+            warnings,
+            [
+                EdidWarning::InterlacedDisplayIdTiming { timing_type: 1 },
+                EdidWarning::InterlacedDisplayIdEvenTotal { timing_type: 1 }
+            ]
+        );
+    }
+
+    #[test]
+    fn type_i_interlaced_omitting_the_half_line_gives_l4ts_rate() {
+        let options = DecodeOptions::new()
+            .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
+            .with_displayid_interlace_policy(DisplayIdInterlacePolicy::Fixed(
+                DisplayIdInterlaceReading::FieldLines,
+            ));
+        let (mode, _) = type_i(&TYPE_I_1080I, DecodeEnv::new(options, Default::default()));
+        assert_eq!(
+            mode.refresh_rate,
+            RefreshRate::from_ratio(74_250_000, 2200 * 1125)
+        );
+    }
+
+    #[test]
+    fn type_ii_interlaced_reads_like_type_i() {
+        let mut sink = Collect::default();
+        decode_type_ii_descriptor(&TYPE_II_1080I, &mut sink, DecodeEnv::default());
+        let mode = &sink.modes[0];
+        assert_eq!(mode.height, 1080);
+        assert_eq!(mode.v_blank, Some(22));
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (2, 5));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::SecondFieldLonger));
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert_eq!(
+            sink.warnings,
+            [EdidWarning::InterlacedDisplayIdTiming { timing_type: 2 }]
+        );
+    }
+
+    #[test]
+    fn type_vi_interlaced_reads_like_type_i() {
+        let d =
+            make_type_vi_descriptor(74_250, 1920, true, 1080, true, 280, 88, 44, 45, 2, 5, true);
+        let mut sink = Collect::default();
+        decode_type_vi_descriptor(&d, &mut sink, DecodeEnv::default());
+        let mode = &sink.modes[0];
+        assert_eq!(mode.height, 1080);
+        assert_eq!(mode.v_blank, Some(22));
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (2, 5));
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert_eq!(
+            sink.warnings,
+            [EdidWarning::InterlacedDisplayIdTiming { timing_type: 6 }]
+        );
+    }
+
+    #[test]
+    fn type_vii_interlaced_reads_like_type_i() {
+        let d =
+            make_type_vii_descriptor(74_250, 1920, 280, 88, true, 44, 1080, 45, 2, true, 5, true);
+        let mut sink = Collect::default();
+        decode_type_vii_descriptor(&d, 0, &mut sink, DecodeEnv::default());
+        let mode = &sink.modes[0];
+        assert_eq!(mode.height, 1080);
+        assert_eq!(mode.v_blank, Some(22));
+        assert_eq!((mode.v_front_porch, mode.v_sync_width), (2, 5));
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert_eq!(
+            sink.warnings,
+            [EdidWarning::InterlacedDisplayIdTiming { timing_type: 7 }]
+        );
+    }
+
+    #[test]
+    fn a_progressive_detailed_timing_has_its_v_blank_and_no_reading() {
+        let (mode, warnings) = type_i(
+            &make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00),
+            DecodeEnv::default(),
+        );
+        assert_eq!(mode.scan, Scan::Progressive);
+        assert_eq!(mode.v_blank, Some(45));
+        assert_eq!(mode.interlace_reading, None);
+        assert!(warnings.is_empty());
     }
 }

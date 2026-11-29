@@ -9,7 +9,7 @@ use crate::model::diagnostics::ParseWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
 #[cfg(not(any(feature = "alloc", feature = "std")))]
-use crate::model::options::DecodeOptions;
+use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::{Arc, Vec};
 
@@ -39,11 +39,11 @@ pub(crate) use header::{decode_color_bit_depth, decode_manufacture_date};
 pub(super) fn decode_base_modes(
     base: &[u8; 128],
     sink: &mut dyn ModeSink,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) -> Option<VideoMode> {
-    timings::decode_established_timings(base, sink);
+    timings::decode_established_timings(base, sink, env);
     timings::decode_standard_timings(base, sink);
-    let preferred = timings::decode_detailed_timings(base, sink, options);
+    let preferred = timings::decode_detailed_timings(base, sink, env);
     descriptors::decode_descriptors_modes(base, sink);
     preferred
 }
@@ -64,10 +64,10 @@ pub(super) fn preferred_image_shape_warning(
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 pub(super) fn decode_preferred_timing(
     base: &[u8; 128],
-    options: &DecodeOptions,
+    env: DecodeEnv,
     warn: &mut dyn ModeSink,
 ) -> Option<VideoMode> {
-    timings::decode_preferred_timing(base, options, &mut |w| warn.push_warning(w))
+    timings::decode_preferred_timing(base, env, &mut |w| warn.push_warning(w))
 }
 
 #[cfg(not(any(feature = "alloc", feature = "std")))]
@@ -113,7 +113,7 @@ impl ExtensionHandler for BaseBlockHandler {
         warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
-        let options = ctx.options();
+        let env = ctx.env();
         // Base handlers are always called with a single-element slice containing the
         // base block. Guard against an empty slice from a misconfigured call site.
         let Some(base) = blocks.first() else { return };
@@ -122,7 +122,7 @@ impl ExtensionHandler for BaseBlockHandler {
         }
         descriptors::decode_descriptors_meta(base, caps);
         descriptors::decode_descriptors_modes(base, caps);
-        timings::decode_established_timings(base, caps);
+        timings::decode_established_timings(base, caps, env);
         timings::decode_standard_timings(base, caps);
         caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
         timings::preferred_timing_warnings(base, &mut |w| warnings.push(Arc::new(w)));
@@ -134,7 +134,7 @@ impl ExtensionHandler for BaseBlockHandler {
         // semantics.
         let mut index = 0u8;
         for slot in base[0x36..0x7E].chunks_exact(18) {
-            let decoded = timings::decode_dtd_slot(slot, caps, Some(0), index, options);
+            let decoded = timings::decode_dtd_slot(slot, caps, Some(0), index, env);
             if timings::is_timing_descriptor(slot) {
                 if index == 0 && has_preferred {
                     caps.preferred_timing = decoded;

@@ -195,6 +195,14 @@ with `DtdBorderPolicy::Fixed`: the mode's refresh rate and `h_blank` follow that
 `None` means it was not settled; for a DTD with borders, piaf then read EDID 1.3 and emitted
 `DtdBordersAmbiguous`, and a consumer may need to consider the 1.4 reading as well.
 
+`scan` is `Scan::Progressive` or `Scan::Interlaced(FieldRule)`. For an interlaced mode `height`
+is the frame's active lines, `refresh_rate` is the field rate, and the porches and `v_blank`
+are the first field's; `VideoMode::frame_total_lines` gives the frame total. `v_blank` is set
+from every DTD and DisplayID detailed timing, and `None` where the source gives no vertical
+blanking. `interlace_reading` records how the decoder settled an ambiguous interlaced
+descriptor (`Chosen`, `Assumed` or `Agreed`); `None` for progressive modes and modes from
+tables. See the Interlaced timings section of the architecture document.
+
 Modes beyond capacity are not stored but counted in `modes_dropped()`. Warnings beyond
 `MAX_STATIC_WARNINGS` are not stored but counted in `warnings_dropped()`. 64 is a reasonable default for `MAX_MODES`.
 

@@ -1,6 +1,6 @@
 use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::{ManufacturerId, MonitorString};
-use crate::model::options::DecodeOptions;
+use crate::model::options::{DecodeEnv, DecodeOptions, EdidFacts};
 use crate::model::warnings::InlineWarnings;
 
 pub use display_types::{
@@ -45,6 +45,7 @@ pub trait ModeSink {
 pub struct StaticContext<'a> {
     modes: &'a mut dyn ModeSink,
     options: DecodeOptions,
+    facts: EdidFacts,
     block_numbers: &'a [u8],
 }
 
@@ -55,6 +56,7 @@ impl<'a> StaticContext<'a> {
         Self {
             modes,
             options: DecodeOptions::new(),
+            facts: EdidFacts::default(),
             block_numbers: &[],
         }
     }
@@ -62,6 +64,13 @@ impl<'a> StaticContext<'a> {
     /// Sets the decode options, returning the updated context.
     pub fn with_options(mut self, options: DecodeOptions) -> Self {
         self.options = options;
+        self
+    }
+
+    /// Sets the facts known about the EDID before its base block was decoded, returning
+    /// the updated context.
+    pub const fn with_facts(mut self, facts: EdidFacts) -> Self {
+        self.facts = facts;
         self
     }
 
@@ -84,6 +93,16 @@ impl<'a> StaticContext<'a> {
     /// Descriptor in its blocks.
     pub fn options(&self) -> &DecodeOptions {
         &self.options
+    }
+
+    /// The facts known about the EDID before its base block was decoded.
+    pub fn facts(&self) -> EdidFacts {
+        self.facts
+    }
+
+    /// The options and facts the decoders take.
+    pub(crate) fn env(&self) -> DecodeEnv {
+        DecodeEnv::new(self.options, self.facts)
     }
 
     /// Pushes a decoded video mode. Duplicate modes are silently ignored.
@@ -406,20 +425,28 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
     }
 }
 
+/// Whether two modes are one mode for the purpose of merging: equal width, height and scan,
+/// and refresh rates that round to the same hertz (both `None` counts as equal).
+///
+/// A DTD's exact rate (60.004 Hz) and the table rate of the same mode (60 Hz) are one mode.
+pub(crate) fn same_mode(a: &VideoMode, b: &VideoMode) -> bool {
+    a.width == b.width
+        && a.height == b.height
+        && a.scan == b.scan
+        && a.refresh_rate.map(RefreshRate::rounded_hz)
+            == b.refresh_rate.map(RefreshRate::rounded_hz)
+}
+
 impl<const MAX_MODES: usize> ModeSink for StaticDisplayCapabilities<MAX_MODES> {
     fn push_mode(&mut self, mode: VideoMode) {
-        // Dedup by (width, height, refresh_rate, interlaced). The first entry for a
+        // Dedup by `same_mode` (width, height, scan, rate to the hertz). The first entry for a
         // resolution/rate is kept, except that a DTD takes over an entry from any other
         // source (an established, standard or VIC mode), as the alloc pipeline's
         // `decode_dtd_slot` does: the DTD carries the full timing, and DTDs often come
         // after those entries (base block, CTA block). An earlier DTD's entry is kept.
         let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));
         for existing in self.supported_modes[..self.num_modes].iter_mut().flatten() {
-            if existing.width == mode.width
-                && existing.height == mode.height
-                && existing.refresh_rate == mode.refresh_rate
-                && existing.interlaced == mode.interlaced
-            {
+            if same_mode(existing, &mode) {
                 if is_dtd(&mode) && !is_dtd(existing) {
                     *existing = mode;
                 }

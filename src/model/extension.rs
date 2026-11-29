@@ -4,7 +4,7 @@ use crate::model::capabilities::StaticContext;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::options::DecodeOptions;
+use crate::model::options::{DecodeEnv, DecodeOptions, EdidFacts};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::{Box, String, Vec};
 
@@ -54,13 +54,15 @@ pub trait ExtensionHandler: core::fmt::Debug {
 
 /// What the dispatch passes to [`ExtensionHandler::process_in_context`] besides the blocks.
 ///
-/// Holds the run's [`DecodeOptions`] and the EDID block number of each block in the
-/// handler's slice (0 for the base block, `n` for the `n`th block after it). Fields are
-/// private so the context can grow without changing the handler trait.
+/// Holds the run's [`DecodeOptions`], the [`EdidFacts`] gathered before the base block was
+/// decoded, and the EDID block number of each block in the handler's slice (0 for the base
+/// block, `n` for the `n`th block after it). Fields are private so the context can grow
+/// without changing the handler trait.
 #[cfg(any(feature = "alloc", feature = "std"))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HandlerContext<'a> {
     options: DecodeOptions,
+    facts: EdidFacts,
     block_numbers: &'a [u8],
 }
 
@@ -71,13 +73,31 @@ impl<'a> HandlerContext<'a> {
     pub const fn new(options: DecodeOptions, block_numbers: &'a [u8]) -> Self {
         Self {
             options,
+            facts: EdidFacts::new(),
             block_numbers,
         }
+    }
+
+    /// Sets the facts known about the EDID before its base block was decoded, returning
+    /// the updated context.
+    pub const fn with_facts(mut self, facts: EdidFacts) -> Self {
+        self.facts = facts;
+        self
     }
 
     /// The options the caller decodes with.
     pub fn options(&self) -> &DecodeOptions {
         &self.options
+    }
+
+    /// The facts known about the EDID before its base block was decoded.
+    pub fn facts(&self) -> EdidFacts {
+        self.facts
+    }
+
+    /// The options and facts the decoders take.
+    pub(crate) fn env(&self) -> DecodeEnv {
+        DecodeEnv::new(self.options, self.facts)
     }
 
     /// The EDID block number of the handler's `blocks[i]`; `None` when the context was

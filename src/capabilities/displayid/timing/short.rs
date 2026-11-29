@@ -1,6 +1,11 @@
 use crate::model::capabilities::{
     CvtAlgorithm, ModeSink, RefreshRate, StereoMode, TypeIxStereoMode, VideoMode,
 };
+use crate::model::diagnostics::EdidWarning;
+use crate::model::options::{
+    DecodeEnv, InterlaceDecoding, InterlaceReading, TypeIiiInterlace, TypeIiiRate,
+    TypeIiiRatePolicy,
+};
 use display_types::compute_type_ix_timing;
 
 fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
@@ -26,11 +31,14 @@ fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
 /// Vertical active is derived from horizontal active and the aspect ratio. Descriptors
 /// with reserved or undefined aspect ratios (code > 7) are silently skipped, as are
 /// descriptors where the height calculation does not yield a whole number of lines.
-pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink) {
+pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, env: DecodeEnv) {
     let aspect_code = d[0] & 0x0F;
     let h_active = ((d[1] as u16) + 1) * 8;
-    let interlaced = (d[2] & 0x80) != 0;
+    let flagged_interlaced = (d[2] & 0x80) != 0;
     let refresh_rate = (d[2] & 0x7F) as u16 + 1;
+    // `type_iii_interlace: Ignore` reads the timing as progressive.
+    let interlaced =
+        flagged_interlaced && env.options.type_iii_interlace != TypeIiiInterlace::Ignore;
 
     // Compute v_active from the aspect ratio (width:height → v = h × height / width).
     // Aspect code 8 = undefined; codes 9–15 = reserved; both are skipped.
@@ -54,7 +62,35 @@ pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink) {
         return;
     }
 
-    sink.push_mode(VideoMode::new(h_active, v_active, refresh_rate, interlaced));
+    if !interlaced {
+        sink.push_mode(VideoMode::new(h_active, v_active, refresh_rate, false));
+        return;
+    }
+
+    // An interlaced Type III timing carries a rate, not a timing: whether it is the field
+    // or the frame rate is ambiguous, and the mode's field rule is unknown.
+    let (rate_reading, recorded) = match env.options.type_iii_rate_policy {
+        TypeIiiRatePolicy::Unsettled => {
+            sink.push_warning(EdidWarning::InterlacedTypeIiiRateAmbiguous);
+            (
+                TypeIiiRate::Field,
+                InterlaceReading::Assumed(InterlaceDecoding::TypeIiiRate(TypeIiiRate::Field)),
+            )
+        }
+        TypeIiiRatePolicy::Fixed(reading) => (
+            reading,
+            InterlaceReading::Chosen(InterlaceDecoding::TypeIiiRate(reading)),
+        ),
+    };
+    // The mode's rate is the field rate: a stored frame rate is doubled.
+    let field_rate = match rate_reading {
+        TypeIiiRate::Frame => 2 * u32::from(refresh_rate),
+        // `Field` and any reading added later.
+        _ => u32::from(refresh_rate),
+    };
+    sink.push_mode(
+        VideoMode::new(h_active, v_active, field_rate, true).with_interlace_reading(recorded),
+    );
 }
 
 /// Decodes one 7-byte Type V Short Video Timing descriptor and pushes a mode to `sink`.
@@ -150,6 +186,9 @@ pub(super) fn decode_type_ix_descriptor(d: &[u8; 6], sink: &mut dyn ModeSink) {
         if let Some(h_blank) = t.h_total.checked_sub(h_active) {
             mode = mode.with_h_blank(h_blank);
         }
+        if let Some(v_blank) = t.v_total.checked_sub(v_active) {
+            mode = mode.with_v_blank(v_blank);
+        }
     }
 
     sink.push_mode(mode);
@@ -179,13 +218,13 @@ mod tests {
         // 1920×1080@60 Hz: aspect=16:9(0x04), h_raw=239→h=1920, refresh_raw=59→60 Hz
         let d = make_type_iii_descriptor(false, 0, 0x04, 239, false, 59);
         let mut caps = DisplayCapabilities::default();
-        decode_type_iii_descriptor(&d, &mut caps);
+        decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!mode.interlaced);
+        assert!(!mode.is_interlaced());
     }
 
     #[test]
@@ -193,7 +232,7 @@ mod tests {
         // 1024×768@75 Hz: aspect=4:3(0x02), h_raw=127→h=1024, refresh_raw=74→75 Hz
         let d = make_type_iii_descriptor(false, 0, 0x02, 127, false, 74);
         let mut caps = DisplayCapabilities::default();
-        decode_type_iii_descriptor(&d, &mut caps);
+        decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1024);
         assert_eq!(caps.supported_modes[0].height, 768);
@@ -203,13 +242,70 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_type_iii_interlaced_flag() {
+    use crate::model::options::{DecodeOptions, TypeIiiInterlace, TypeIiiRatePolicy};
+    use crate::{FieldRule, InterlaceDecoding, InterlaceReading, Scan};
+
+    fn type_iii_env(options: DecodeOptions) -> DecodeEnv {
+        DecodeEnv::new(options, Default::default())
+    }
+
+    /// Decodes an interlaced 16:9 Type III timing with stored rate 60 and returns the mode
+    /// and whether a warning was pushed.
+    fn interlaced_type_iii(
+        options: DecodeOptions,
+    ) -> (crate::model::capabilities::VideoMode, bool) {
         let d = make_type_iii_descriptor(false, 0, 0x04, 239, true, 59);
         let mut caps = DisplayCapabilities::default();
-        decode_type_iii_descriptor(&d, &mut caps);
+        decode_type_iii_descriptor(&d, &mut caps, type_iii_env(options));
         assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].interlaced);
+        (caps.supported_modes[0].clone(), !caps.warnings.is_empty())
+    }
+
+    #[test]
+    fn test_type_iii_interlaced_is_read_as_the_field_rate_by_default() {
+        let (mode, warned) = interlaced_type_iii(DecodeOptions::new());
+        assert_eq!((mode.width, mode.height), (1920, 1080));
+        assert_eq!(mode.scan, Scan::Interlaced(FieldRule::Unknown));
+        assert_eq!(mode.v_blank, None);
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert!(warned);
+        assert_eq!(
+            mode.interlace_reading,
+            Some(InterlaceReading::Assumed(InterlaceDecoding::TypeIiiRate(
+                TypeIiiRate::Field
+            )))
+        );
+    }
+
+    #[test]
+    fn test_type_iii_interlaced_frame_rate_is_doubled_to_the_field_rate() {
+        let options = DecodeOptions::new()
+            .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame));
+        let (mode, warned) = interlaced_type_iii(options);
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(120)));
+        assert!(!warned);
+        assert_eq!(
+            mode.interlace_reading,
+            Some(InterlaceReading::Chosen(InterlaceDecoding::TypeIiiRate(
+                TypeIiiRate::Frame
+            )))
+        );
+    }
+
+    #[test]
+    fn test_type_iii_interlace_flag_can_be_ignored() {
+        let options = DecodeOptions::new().with_type_iii_interlace(TypeIiiInterlace::Ignore);
+        let (mode, warned) = interlaced_type_iii(options);
+        assert_eq!(mode.scan, Scan::Progressive);
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert_eq!(mode.interlace_reading, None);
+        assert!(!warned);
+        // Whatever the rate policy says.
+        let options =
+            options.with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame));
+        let (mode, _) = interlaced_type_iii(options);
+        assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
+        assert_eq!(mode.interlace_reading, None);
     }
 
     #[test]
@@ -217,7 +313,7 @@ mod tests {
         // Aspect code 0x08 = undefined; descriptor must be skipped.
         let d = make_type_iii_descriptor(false, 0, 0x08, 239, false, 59);
         let mut caps = DisplayCapabilities::default();
-        decode_type_iii_descriptor(&d, &mut caps);
+        decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -226,7 +322,7 @@ mod tests {
         // 16:9 requires h_active divisible by 16. h_raw=0→h=8, 8*9/16=4.5 — not integer; skip.
         let d = make_type_iii_descriptor(false, 0, 0x04, 0, false, 59);
         let mut caps = DisplayCapabilities::default();
-        decode_type_iii_descriptor(&d, &mut caps);
+        decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -236,9 +332,9 @@ mod tests {
         let d2 = make_type_iii_descriptor(false, 0, 0x02, 159, false, 59); // 1280×960@60
         let d3 = make_type_iii_descriptor(false, 0, 0x05, 159, false, 59); // 1280×800@60
         let mut caps = DisplayCapabilities::default();
-        decode_type_iii_descriptor(&d1, &mut caps);
-        decode_type_iii_descriptor(&d2, &mut caps);
-        decode_type_iii_descriptor(&d3, &mut caps);
+        decode_type_iii_descriptor(&d1, &mut caps, DecodeEnv::default());
+        decode_type_iii_descriptor(&d2, &mut caps, DecodeEnv::default());
+        decode_type_iii_descriptor(&d3, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 3);
         assert!(
             caps.supported_modes
@@ -283,7 +379,7 @@ mod tests {
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!mode.interlaced);
+        assert!(!mode.is_interlaced());
     }
 
     #[test]
@@ -380,7 +476,7 @@ mod tests {
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
-        assert!(!mode.interlaced);
+        assert!(!mode.is_interlaced());
         assert_eq!(mode.cvt_algorithm, Some(CvtAlgorithm::Cvt));
         assert!(!mode.ntsc_fractional_refresh);
         assert_eq!(mode.type_ix_stereo, Some(TypeIxStereoMode::Mono));
@@ -504,6 +600,7 @@ mod tests {
         assert_eq!(mode.h_sync_width, 32);
         assert_eq!(mode.v_front_porch, 3);
         assert_eq!(mode.v_sync_width, 4);
+        assert_eq!(mode.v_blank, Some(31)); // v_total 1111
     }
 
     #[test]

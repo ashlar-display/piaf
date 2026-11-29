@@ -34,13 +34,15 @@ use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::StaticContext;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::VideoMode;
+#[cfg(any(feature = "alloc", feature = "std"))]
+use crate::model::capabilities::same_mode;
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
 use crate::model::extension::StaticExtensionHandler;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
-use crate::model::options::DecodeOptions;
+use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::{Arc, Vec};
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -89,7 +91,7 @@ impl ExtensionHandler for Cea861Handler {
         warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
-        let options = ctx.options();
+        let env = ctx.env();
         let Some(first) = blocks.first() else { return };
         let flags = Cea861Flags::from_bits_truncate(first[3]);
 
@@ -124,7 +126,7 @@ impl ExtensionHandler for Cea861Handler {
                     caps,
                     &mut cea_caps,
                     warnings,
-                    options,
+                    env,
                 );
             }
 
@@ -135,7 +137,7 @@ impl ExtensionHandler for Cea861Handler {
                 let mut dtd_index: u8 = 0;
                 while offset + 18 <= 127 {
                     let slot = &ext[offset..offset + 18];
-                    decode_dtd_slot(slot, caps, block, dtd_index, options);
+                    decode_dtd_slot(slot, caps, block, dtd_index, env);
                     offset += 18;
                     if is_timing_descriptor(slot) {
                         dtd_index = dtd_index.saturating_add(1);
@@ -167,7 +169,7 @@ pub(crate) fn parse_cea861_data_block_collection(
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
     warnings: &mut Vec<ParseWarning>,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) {
     let mut i = 0;
     while i < collection.len() {
@@ -222,7 +224,7 @@ pub(crate) fn parse_cea861_data_block_collection(
                 if block_data.first() == Some(&EXT_TAG_HF_EEODB) {
                     check_hf_eeodb_place(place, first, warnings);
                 }
-                handle_extended_tag_block(block_data, caps, cea_caps, options);
+                handle_extended_tag_block(block_data, caps, cea_caps, env);
             }
             _ => {}
         }
@@ -256,16 +258,11 @@ fn check_hf_eeodb_place(place: CollectionPlace, first: bool, warnings: &mut Vec<
     warnings.push(Arc::new(EdidWarning::HfEeodbMisplaced { block }));
 }
 
-/// Pushes `mode` to `modes` only if no entry with the same
-/// `(width, height, refresh_rate, interlaced)` already exists.
+/// Pushes `mode` to `modes` only if no entry that is the same mode (see `same_mode`) already
+/// exists.
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn push_mode_dedup(modes: &mut Vec<VideoMode>, mode: VideoMode) {
-    let already_present = modes.iter().any(|m| {
-        m.width == mode.width
-            && m.height == mode.height
-            && m.refresh_rate == mode.refresh_rate
-            && m.interlaced == mode.interlaced
-    });
+    let already_present = modes.iter().any(|m| same_mode(m, &mode));
     if !already_present {
         modes.push(mode);
     }
@@ -318,7 +315,7 @@ fn handle_extended_tag_block(
     block_data: &[u8],
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) {
     match block_data.first().copied() {
         Some(EXT_TAG_VSVDB) => {
@@ -335,9 +332,7 @@ fn handle_extended_tag_block(
             cea_caps.vesa_display_device = parse_vesa_display_device(&block_data[1..]);
         }
         Some(EXT_TAG_VTB_EXT) => {
-            if let Some(vtb) =
-                parse_vtb_ext(&block_data[1..], options, &mut |w| caps.push_warning(w))
-            {
+            if let Some(vtb) = parse_vtb_ext(&block_data[1..], env, &mut |w| caps.push_warning(w)) {
                 for timing in &vtb.timings {
                     push_mode_dedup(&mut caps.supported_modes, timing.clone());
                 }
@@ -387,7 +382,7 @@ fn handle_extended_tag_block(
                 .extend(parse_speaker_location(block_data));
         }
         Some(EXT_TAG_T7VTDB) => {
-            if let Some(t7) = parse_t7vtdb(&block_data[1..]) {
+            if let Some(t7) = parse_t7vtdb(&block_data[1..], env, &mut |w| caps.push_warning(w)) {
                 push_mode_dedup(&mut caps.supported_modes, t7.mode.clone());
                 cea_caps.t7_vtdb.push(t7);
             }
@@ -432,11 +427,11 @@ fn handle_extended_tag_block(
 pub(crate) fn cea861_collection_into_sink(
     collection: &[u8],
     sink: &mut dyn ModeSink,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) {
     // Only VTB-EXT carries DTDs here, and it is decoded in alloc builds only.
     #[cfg(not(any(feature = "alloc", feature = "std")))]
-    let _ = options;
+    let _ = env;
     let mut i = 0;
     while i < collection.len() {
         let header = collection[i];
@@ -486,7 +481,7 @@ pub(crate) fn cea861_collection_into_sink(
             match block_data.first().copied() {
                 Some(EXT_TAG_VTB_EXT) => {
                     let mut found = Vec::new();
-                    let vtb = parse_vtb_ext(&block_data[1..], options, &mut |w| found.push(w));
+                    let vtb = parse_vtb_ext(&block_data[1..], env, &mut |w| found.push(w));
                     for w in found {
                         sink.push_warning(w);
                     }
@@ -504,7 +499,9 @@ pub(crate) fn cea861_collection_into_sink(
                     }
                 }
                 Some(EXT_TAG_T7VTDB) => {
-                    if let Some(t7) = parse_t7vtdb(&block_data[1..]) {
+                    if let Some(t7) =
+                        parse_t7vtdb(&block_data[1..], env, &mut |w| sink.push_warning(w))
+                    {
                         sink.push_mode(t7.mode);
                     }
                 }
@@ -544,7 +541,7 @@ pub(crate) fn cea861_process_into_sink(
     ext: &[u8; 128],
     sink: &mut dyn ModeSink,
     block: Option<u8>,
-    options: &DecodeOptions,
+    env: DecodeEnv,
 ) {
     let dtd_offset = ext[2] as usize;
     let collection_end = if dtd_offset == 0 {
@@ -554,7 +551,7 @@ pub(crate) fn cea861_process_into_sink(
     };
 
     if collection_end > 4 {
-        cea861_collection_into_sink(&ext[4..collection_end], sink, options);
+        cea861_collection_into_sink(&ext[4..collection_end], sink, env);
     }
 
     // Parse Detailed Timing Descriptors.
@@ -563,7 +560,7 @@ pub(crate) fn cea861_process_into_sink(
         let mut dtd_index: u8 = 0;
         while offset + 18 <= 127 {
             let slot = &ext[offset..offset + 18];
-            decode_dtd_slot_into_sink(slot, sink, block, dtd_index, options);
+            decode_dtd_slot_into_sink(slot, sink, block, dtd_index, env);
             offset += 18;
             if is_timing_descriptor(slot) {
                 dtd_index = dtd_index.saturating_add(1);
@@ -578,10 +575,10 @@ impl StaticExtensionHandler for Cea861Handler {
     }
 
     fn process(&self, blocks: &[&[u8; 128]], ctx: &mut StaticContext<'_>) {
-        let options = *ctx.options();
+        let env = ctx.env();
         for (i, ext) in blocks.iter().enumerate() {
             let block = ctx.block_number(i);
-            cea861_process_into_sink(ext, ctx, block, &options);
+            cea861_process_into_sink(ext, ctx, block, env);
         }
     }
 }
@@ -689,7 +686,7 @@ mod tests {
         assert!(caps.supported_modes.iter().any(|m| m.width == 1920
             && m.height == 1080
             && m.refresh_rate == Some(RefreshRate::integral(60))
-            && !m.interlaced));
+            && !m.is_interlaced()));
         assert!(caps.supported_modes.iter().any(|m| m.width == 1280
             && m.height == 720
             && m.refresh_rate == Some(RefreshRate::integral(60))));
@@ -745,11 +742,11 @@ mod tests {
         assert!(caps.supported_modes.is_empty());
     }
 
-    /// Builds a minimal valid 18-byte DTD for 2560×1440@144Hz into `ext` starting at `offset`.
+    /// Builds a minimal valid 18-byte DTD for 2560×1440@144.95Hz into `ext` starting at `offset`.
     ///
     /// Pixel clock = 583.92 MHz → stored as 58392 (little-endian units of 10 kHz).
     /// Htotal = 2720 (active 2560 + blank 160), Vtotal = 1481 (active 1440 + blank 41).
-    /// 58392 * 10000 / (2720 * 1481) = 144.8 → rounds to 144.
+    /// 58392 * 10000 / (2720 * 1481) = 144.95, which is 145 to the nearest hertz.
     fn write_dtd_2560x1440_144(ext: &mut [u8; 128], offset: usize) {
         let clk: u16 = 58392; // 10 kHz units
         ext[offset] = (clk & 0xFF) as u8;
@@ -780,8 +777,8 @@ mod tests {
         assert!(
             caps.supported_modes.iter().any(|m| m.width == 2560
                 && m.height == 1440
-                && m.refresh_rate == Some(RefreshRate::integral(144))),
-            "2560×1440@144 not found in supported_modes"
+                && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(145)),
+            "2560×1440@145 (144.95 Hz) not found in supported_modes"
         );
     }
 
@@ -820,7 +817,7 @@ mod tests {
         assert_eq!(caps.supported_modes[0].h_blank, Some(144));
 
         let mut sink = Collect::default();
-        cea861_process_into_sink(&ext, &mut sink, Some(1), &DecodeOptions::new());
+        cea861_process_into_sink(&ext, &mut sink, Some(1), DecodeEnv::default());
         assert_eq!(sink.0, [ambiguous]);
         assert_eq!(sink.1[0].h_blank, Some(144));
     }
@@ -849,7 +846,7 @@ mod tests {
         assert!(caps.supported_modes.iter().any(|m| m.h_blank == Some(272)));
 
         let mut sink = Collect::default();
-        cea861_process_into_sink(&ext, &mut sink, Some(1), &DecodeOptions::new());
+        cea861_process_into_sink(&ext, &mut sink, Some(1), DecodeEnv::default());
         assert_eq!(sink.0, [ambiguous]);
         assert!(sink.1.iter().any(|m| m.h_blank == Some(272)));
     }

@@ -1,29 +1,102 @@
-pub use display_types::DtdBorderReading;
+pub use display_types::{
+    DisplayIdInterlaceReading, DtdBorderReading, DtdInterlaceReading, FieldRule, InterlaceDecoding,
+    InterlaceReading, Scan, TypeIiiRate,
+};
 
 /// Choices the caller makes about how ambiguous EDID data is decoded.
 ///
-/// The default decodes as piaf always has: where the data allows more than one reading,
-/// piaf takes the one EDIDs follow in practice and warns. A field set here settles that
-/// reading instead; piaf applies it, records it where the output has room for it, and
-/// does not warn.
+/// There are two kinds of field. A *policy* field settles a reading where the data allows
+/// more than one: left [`Unsettled`][DtdBorderPolicy::Unsettled] (the default), piaf takes
+/// the reading EDIDs follow in practice and warns where the readings give different
+/// results; set to `Fixed(reading)`, piaf applies that reading, records it where the output
+/// has room for it, and does not warn. A *setting* field chooses between behaviours that
+/// are all legitimate; piaf applies it and never warns, because nothing is assumed.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DecodeOptions {
     /// How a Detailed Timing Descriptor's blanking is read with respect to its borders.
     pub dtd_border_policy: DtdBorderPolicy,
+    /// How an interlaced Detailed Timing Descriptor's vertical values are read.
+    pub dtd_interlace_policy: DtdInterlacePolicy,
+    /// How an interlaced DisplayID detailed timing's vertical values are read.
+    pub displayid_interlace_policy: DisplayIdInterlacePolicy,
+    /// Whether an interlaced DisplayID Type III timing's stored rate is the field or the
+    /// frame rate.
+    pub type_iii_rate_policy: TypeIiiRatePolicy,
+    /// Whether a Detailed Timing Descriptor with VIC 39's timing is recognised as VIC 39.
+    pub vic39_dtd: Vic39Dtd,
+    /// Whether the established 1024 × 768 @ 87 Hz timing is interlaced.
+    pub established_interlaced: EstablishedInterlaced,
+    /// Whether the rate of an interlaced Detailed Timing Descriptor or DisplayID detailed
+    /// timing includes the half line of the frame total.
+    pub interlaced_rate_half_line: InterlacedRateHalfLine,
+    /// Whether the interlace flag of a DisplayID Type III timing is honoured.
+    pub type_iii_interlace: TypeIiiInterlace,
 }
 
 impl DecodeOptions {
-    /// The default options: every reading unsettled.
+    /// The default options: every reading unsettled, every setting at its default.
     pub const fn new() -> Self {
         Self {
             dtd_border_policy: DtdBorderPolicy::Unsettled,
+            dtd_interlace_policy: DtdInterlacePolicy::Unsettled,
+            displayid_interlace_policy: DisplayIdInterlacePolicy::Unsettled,
+            type_iii_rate_policy: TypeIiiRatePolicy::Unsettled,
+            vic39_dtd: Vic39Dtd::Recognise,
+            established_interlaced: EstablishedInterlaced::Interlaced,
+            interlaced_rate_half_line: InterlacedRateHalfLine::Include,
+            type_iii_interlace: TypeIiiInterlace::Honour,
         }
     }
 
     /// Sets the DTD border policy, returning the updated options.
     pub const fn with_dtd_border_policy(mut self, policy: DtdBorderPolicy) -> Self {
         self.dtd_border_policy = policy;
+        self
+    }
+
+    /// Sets the DTD interlace policy, returning the updated options.
+    pub const fn with_dtd_interlace_policy(mut self, policy: DtdInterlacePolicy) -> Self {
+        self.dtd_interlace_policy = policy;
+        self
+    }
+
+    /// Sets the DisplayID interlace policy, returning the updated options.
+    pub const fn with_displayid_interlace_policy(
+        mut self,
+        policy: DisplayIdInterlacePolicy,
+    ) -> Self {
+        self.displayid_interlace_policy = policy;
+        self
+    }
+
+    /// Sets the Type III rate policy, returning the updated options.
+    pub const fn with_type_iii_rate_policy(mut self, policy: TypeIiiRatePolicy) -> Self {
+        self.type_iii_rate_policy = policy;
+        self
+    }
+
+    /// Sets the VIC 39 DTD setting, returning the updated options.
+    pub const fn with_vic39_dtd(mut self, setting: Vic39Dtd) -> Self {
+        self.vic39_dtd = setting;
+        self
+    }
+
+    /// Sets the established-timing interlace setting, returning the updated options.
+    pub const fn with_established_interlaced(mut self, setting: EstablishedInterlaced) -> Self {
+        self.established_interlaced = setting;
+        self
+    }
+
+    /// Sets the half-line setting for interlaced rates, returning the updated options.
+    pub const fn with_interlaced_rate_half_line(mut self, setting: InterlacedRateHalfLine) -> Self {
+        self.interlaced_rate_half_line = setting;
+        self
+    }
+
+    /// Sets the Type III interlace setting, returning the updated options.
+    pub const fn with_type_iii_interlace(mut self, setting: TypeIiiInterlace) -> Self {
+        self.type_iii_interlace = setting;
         self
     }
 }
@@ -63,4 +136,212 @@ pub enum DtdBorderPolicy {
     /// Settled by the caller: piaf applies this reading, does not warn, and records it in
     /// [`VideoMode::dtd_border_reading`][crate::VideoMode].
     Fixed(DtdBorderReading),
+}
+
+/// How an interlaced Detailed Timing Descriptor's vertical values are read.
+///
+/// The values are field lines in some decoders and frame lines in others (survey of
+/// edid-decode, Linux DRM, the X server, fbdev and NVIDIA), so the same descriptor gives a
+/// different mode.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DtdInterlacePolicy {
+    /// Not settled: piaf reads field lines
+    /// ([`DtdInterlaceReading::FieldLines`]) and, for a size other than the seven CEA
+    /// interlaced ones, warns with
+    /// [`InterlacedDtdOutsideCeaSizes`][crate::EdidWarning::InterlacedDtdOutsideCeaSizes]
+    /// and records `Assumed` in [`VideoMode::interlace_reading`][crate::VideoMode]; at those
+    /// sizes the readings agree and it records `Agreed`.
+    #[default]
+    Unsettled,
+    /// Settled by the caller: piaf applies this reading, does not warn, and records
+    /// `Chosen`.
+    Fixed(DtdInterlaceReading),
+}
+
+/// How an interlaced DisplayID detailed timing's vertical values are read.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayIdInterlacePolicy {
+    /// Not settled: piaf reads [`DisplayIdInterlaceReading::FrameActive`], warns with
+    /// [`InterlacedDisplayIdTiming`][crate::EdidWarning::InterlacedDisplayIdTiming] and
+    /// records `Assumed`.
+    #[default]
+    Unsettled,
+    /// Settled by the caller: piaf applies this reading, does not warn, and records
+    /// `Chosen`.
+    Fixed(DisplayIdInterlaceReading),
+}
+
+/// Whether an interlaced DisplayID Type III timing's stored rate is the field or the frame
+/// rate.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TypeIiiRatePolicy {
+    /// Not settled: piaf reads the field rate ([`TypeIiiRate::Field`]), warns with
+    /// [`InterlacedTypeIiiRateAmbiguous`][crate::EdidWarning::InterlacedTypeIiiRateAmbiguous]
+    /// and records `Assumed`.
+    #[default]
+    Unsettled,
+    /// Settled by the caller: piaf applies this reading, does not warn, and records
+    /// `Chosen`.
+    Fixed(TypeIiiRate),
+}
+
+/// Whether a Detailed Timing Descriptor with VIC 39's timing (1080i50 with 1250 lines) is
+/// recognised as VIC 39, whose fields have equal blanking.
+///
+/// Recognition needs the EDID's CTA Video Data Block to list VIC 39; without it the
+/// descriptor is read as any other interlaced one and
+/// [`Vic39TimingWithoutVic39`][crate::EdidWarning::Vic39TimingWithoutVic39] follows. A
+/// setting: it never warns for its own sake.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Vic39Dtd {
+    /// Recognise VIC 39's timing (edid-decode).
+    #[default]
+    Recognise,
+    /// Never recognise it: the descriptor is an ordinary interlaced one with an odd frame
+    /// total (every other decoder).
+    Never,
+}
+
+/// Whether the established timing 1024 × 768 @ 87 Hz (byte `0x24`, bit 4) is interlaced.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EstablishedInterlaced {
+    /// Interlaced, as the standard defines it.
+    #[default]
+    Interlaced,
+    /// Progressive, as piaf decoded it before.
+    Progressive,
+}
+
+/// Whether the refresh rate of an interlaced Detailed Timing Descriptor or DisplayID
+/// detailed timing includes the half line of the frame total.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InterlacedRateHalfLine {
+    /// The rate is `2 × pixel clock / (h_total × frame total)`, the half line included.
+    #[default]
+    Include,
+    /// The rate is `pixel clock / (h_total × (frame total / 2))`, the field total without
+    /// the half line (fbdev, L4T).
+    Omit,
+}
+
+/// Whether the interlace flag of a DisplayID Type III timing is honoured.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TypeIiiInterlace {
+    /// An interlaced Type III timing is interlaced, as the standard defines it.
+    #[default]
+    Honour,
+    /// The flag is ignored: the timing is progressive.
+    Ignore,
+}
+
+/// Facts about an EDID that decoders need before they reach the block that carries them.
+///
+/// Gathered once, before the base block is decoded.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EdidFacts {
+    /// A CTA-861 extension block's Video Data Block lists VIC 39, with or without the
+    /// native bit.
+    pub cta_lists_vic_39: bool,
+}
+
+impl EdidFacts {
+    /// No fact established: the default.
+    pub const fn new() -> Self {
+        Self {
+            cta_lists_vic_39: false,
+        }
+    }
+}
+
+/// The options and the facts one decoding run carries to every decoder.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DecodeEnv {
+    pub options: DecodeOptions,
+    pub facts: EdidFacts,
+}
+
+impl DecodeEnv {
+    pub(crate) const fn new(options: DecodeOptions, facts: EdidFacts) -> Self {
+        Self { options, facts }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_options_have_every_default() {
+        let options = DecodeOptions::new();
+        assert_eq!(options, DecodeOptions::default());
+        assert_eq!(options.dtd_border_policy, DtdBorderPolicy::Unsettled);
+        assert_eq!(options.dtd_interlace_policy, DtdInterlacePolicy::Unsettled);
+        assert_eq!(
+            options.displayid_interlace_policy,
+            DisplayIdInterlacePolicy::Unsettled
+        );
+        assert_eq!(options.type_iii_rate_policy, TypeIiiRatePolicy::Unsettled);
+        assert_eq!(options.vic39_dtd, Vic39Dtd::Recognise);
+        assert_eq!(
+            options.established_interlaced,
+            EstablishedInterlaced::Interlaced
+        );
+        assert_eq!(
+            options.interlaced_rate_half_line,
+            InterlacedRateHalfLine::Include
+        );
+        assert_eq!(options.type_iii_interlace, TypeIiiInterlace::Honour);
+    }
+
+    #[test]
+    fn builders_set_their_field() {
+        let options = DecodeOptions::new()
+            .with_dtd_interlace_policy(DtdInterlacePolicy::Fixed(
+                DtdInterlaceReading::FieldLinesAtCeaSizes,
+            ))
+            .with_displayid_interlace_policy(DisplayIdInterlacePolicy::Fixed(
+                DisplayIdInterlaceReading::FrameHalved,
+            ))
+            .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame))
+            .with_vic39_dtd(Vic39Dtd::Never)
+            .with_established_interlaced(EstablishedInterlaced::Progressive)
+            .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
+            .with_type_iii_interlace(TypeIiiInterlace::Ignore);
+        assert_eq!(
+            options.dtd_interlace_policy,
+            DtdInterlacePolicy::Fixed(DtdInterlaceReading::FieldLinesAtCeaSizes)
+        );
+        assert_eq!(
+            options.displayid_interlace_policy,
+            DisplayIdInterlacePolicy::Fixed(DisplayIdInterlaceReading::FrameHalved)
+        );
+        assert_eq!(
+            options.type_iii_rate_policy,
+            TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame)
+        );
+        assert_eq!(options.vic39_dtd, Vic39Dtd::Never);
+        assert_eq!(
+            options.established_interlaced,
+            EstablishedInterlaced::Progressive
+        );
+        assert_eq!(
+            options.interlaced_rate_half_line,
+            InterlacedRateHalfLine::Omit
+        );
+        assert_eq!(options.type_iii_interlace, TypeIiiInterlace::Ignore);
+    }
 }

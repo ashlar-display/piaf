@@ -9,11 +9,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Options for the readings of interlaced timings.** `DecodeOptions` has three policies,
+  each `Unsettled` (the default, which warns where the readings differ) or `Fixed(reading)`:
+  `dtd_interlace_policy` (`DtdInterlacePolicy`, readings `DtdInterlaceReading`),
+  `displayid_interlace_policy` (`DisplayIdInterlacePolicy`, `DisplayIdInterlaceReading`) and
+  `type_iii_rate_policy` (`TypeIiiRatePolicy`, `TypeIiiRate`); and four settings that never
+  warn: `vic39_dtd` (`Vic39Dtd`), `established_interlaced` (`EstablishedInterlaced`),
+  `interlaced_rate_half_line` (`InterlacedRateHalfLine`) and `type_iii_interlace`
+  (`TypeIiiInterlace`). Each has a `with_…` builder. The display-types types `Scan`,
+  `FieldRule`, `InterlaceReading` and `InterlaceDecoding` are re-exported.
+- **Warnings for interlaced timings**: `InterlacedDtdOutsideCeaSizes`,
+  `InterlacedDisplayIdTiming`, `InterlacedDisplayIdEvenTotal`, `InterlacedHalfLineDropped`,
+  `InterlacedTypeIiiRateAmbiguous` and `Vic39TimingWithoutVic39`; and
+  `DtdVerticalBlankingInconsistent`, the vertical twin of `DtdBlankingInconsistent`.
+- **`EdidFacts`**, what decoders need to know before the block that carries it: whether a CTA
+  Video Data Block lists VIC 39. `HandlerContext` and `StaticContext` have `with_facts` and
+  `facts()`.
+- **`VideoMode::v_blank` from DTDs and DisplayID**: every Detailed Timing Descriptor,
+  DisplayID detailed timing (Types I, II, VI, VII and the CTA Type VII block) and computed
+  Type IX timing has its vertical blanking, the first field's for an interlaced mode.
+  `VideoMode::interlace_reading` records how an interlaced DTD, DisplayID detailed timing or
+  Type III timing was read.
 - **docs.rs marks the items that need a feature** (`alloc`, `std`, `serde`) with the
   `doc_cfg` badge, enabled only in docs.rs builds.
 
 ### Changed
 
+- **Breaking: interlaced DTD and DisplayID modes have the frame's height, an exact field rate
+  and a field rule.** An interlaced 1080i DTD is 1920 × 1080 (it was 1920 × 540 with
+  `interlaced`), at 60 Hz exactly, with `Scan::Interlaced(FieldRule::SecondFieldLonger)`; a
+  DisplayID detailed timing reads by default as frame lines with front porch and sync per
+  field. `VideoMode::interlaced` is replaced by `scan` (display-types 0.6); read it with
+  `is_interlaced()`.
+- **Breaking: every DTD and DisplayID detailed timing's refresh rate is exact.** A progressive
+  DTD's rate is the pixel clock over its frame, as a reduced fraction (60.004 Hz, where it
+  was truncated to 60); consumers that compared a DTD mode's rate with an integer compare
+  `RefreshRate::rounded_hz()`.
+- **Breaking: modes merge by width, height, scan and rounded rate.** A DTD's 60.004 Hz merges
+  with the established 60 Hz entry as before; VIC 20 and VIC 39, whose scans differ, stay
+  apart; an interlaced DTD takes over its VIC's SVD entry as a progressive DTD does, so such
+  a mode's `source` becomes the DTD's.
+- **Breaking: the established 1024 × 768 @ 87 Hz timing is interlaced**: VESA DMT 0x0F
+  without a source (`EstablishedInterlaced::Progressive` restores the progressive mode). DMT
+  0x0F is 87 Hz in display-types 0.6, where it was 43 Hz.
+- **An interlaced Type III timing is `Interlaced(Unknown)` with the field rate**; a stored
+  frame rate is doubled under `TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame)`, and
+  `TypeIiiInterlace::Ignore` reads the timing as progressive.
+- **The preferred image-shape check uses the frame's lines** for an interlaced timing.
+- **`DecodeOptions`' documentation** distinguishes a policy field, which warns where it
+  assumes, from a setting field, which never warns.
 - **crates.io lists piaf under `no-std` and `no-std::no-alloc`**: it builds without
   `std` and without `alloc` (the static pipeline), but listed neither category.
 - **The README's Ashlar block links the stack's crate list** instead of naming every crate,
@@ -21,6 +65,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **DisplayID Type II timings read their vertical front porch and sync width from byte 10**:
+  the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode,
+  v4l-utils `d2e89246cefc` `utils/edid-decode/parse-displayid-block.cpp:426`–`:428`; NVIDIA
+  open-gpu-kernel-modules `a4b95f6a2db0` `nvt_edidext_displayid.c:648`–`:650`). They
+  were read from the nibbles of byte 9, which is the vertical blanking, and byte 10 was
+  treated as reserved.
 - **The crate-level example compiles without `alloc`**: it uses `ExtensionLibrary`, which
   needs `alloc`, so `cargo test --no-default-features` failed on it; it now runs only where
   that type exists.
