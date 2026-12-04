@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Macintosh mode for 1152 × 870 (`drivers/video/fbdev/macmodes.c:89`–`:91`), as edid-decode
   does. The default is chosen: no two independent implementations give these formats the
   same timing, and a parsing layer does not supply one the EDID lacks.
+- **`DecodeOptions::established_1152x870`** (`Established1152x870`), a setting for the
+  established 1152 × 870 @ 75 Hz timing (byte `0x25`, bit 7). `AsNamed`, the default, reads
+  it as the format E-EDID A.2 Table 3.18 names, as edid-decode and libdisplay-info do;
+  `Dmt1152x864` reads it as VESA DMT 0x15, 1152 × 864 @ 75 Hz with its timing, as Linux DRM
+  (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:678`–`:682`, `:735`–`:737`), the X server
+  (`3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:266`–`:270`, `:294`) and fbdev
+  (`drivers/video/fbdev/core/fbmon.c:490`–`:493`) do.
 
 ### Changed
 

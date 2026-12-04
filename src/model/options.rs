@@ -30,6 +30,9 @@ pub struct DecodeOptions {
     /// What the established timings VESA DMT does not list carry: size and rate only, or
     /// Linux's timings.
     pub established_non_dmt: EstablishedNonDmt,
+    /// Whether the established 1152 × 870 @ 75 Hz timing is read as named or as VESA DMT
+    /// 1152 × 864 @ 75 Hz.
+    pub established_1152x870: Established1152x870,
     /// Whether the rate of an interlaced Detailed Timing Descriptor or DisplayID detailed
     /// timing includes the half line of the frame total.
     pub interlaced_rate_half_line: InterlacedRateHalfLine,
@@ -48,6 +51,7 @@ impl DecodeOptions {
             vic39_dtd: Vic39Dtd::Recognise,
             established_interlaced: EstablishedInterlaced::Interlaced,
             established_non_dmt: EstablishedNonDmt::SizeAndRate,
+            established_1152x870: Established1152x870::AsNamed,
             interlaced_rate_half_line: InterlacedRateHalfLine::Include,
             type_iii_interlace: TypeIiiInterlace::Honour,
         }
@@ -96,6 +100,13 @@ impl DecodeOptions {
     /// options.
     pub const fn with_established_non_dmt(mut self, setting: EstablishedNonDmt) -> Self {
         self.established_non_dmt = setting;
+        self
+    }
+
+    /// Sets the setting for the established 1152 × 870 @ 75 Hz timing, returning the updated
+    /// options.
+    pub const fn with_established_1152x870(mut self, setting: Established1152x870) -> Self {
+        self.established_1152x870 = setting;
         self
     }
 
@@ -261,6 +272,27 @@ pub enum EstablishedNonDmt {
     LinuxTimings,
 }
 
+/// How the established 1152 × 870 @ 75 Hz timing (byte `0x25`, bit 7) is read.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Established1152x870 {
+    /// 1152 × 870 @ 75 Hz, the format VESA E-EDID A.2 Table 3.18 names ("Apple, Mac II"),
+    /// as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:243`–`:247`) and libdisplay-info
+    /// (`548330bca9bd`, `include/libdisplay-info/edid.h:298`) read it. DMT does not list it,
+    /// so [`EstablishedNonDmt`] decides whether it carries a timing.
+    #[default]
+    AsNamed,
+    /// VESA DMT 0x15, 1152 × 864 @ 75 Hz, with its timing, as Linux DRM ("we use the x864
+    /// DMT mode": `4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:678`–`:682`, `:735`–`:737`),
+    /// the X server (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:266`–`:270`, `:294`)
+    /// and fbdev (`drivers/video/fbdev/core/fbmon.c:490`–`:493`, `vesa_modes[17]`) read it.
+    /// [`EstablishedNonDmt`] does not apply to it then.
+    Dmt1152x864,
+}
+
 /// Whether the refresh rate of an interlaced Detailed Timing Descriptor or DisplayID
 /// detailed timing includes the half line of the frame total.
 ///
@@ -348,6 +380,7 @@ mod tests {
             EstablishedInterlaced::Interlaced
         );
         assert_eq!(options.established_non_dmt, EstablishedNonDmt::SizeAndRate);
+        assert_eq!(options.established_1152x870, Established1152x870::AsNamed);
         assert_eq!(
             options.interlaced_rate_half_line,
             InterlacedRateHalfLine::Include
@@ -368,6 +401,7 @@ mod tests {
             .with_vic39_dtd(Vic39Dtd::Never)
             .with_established_interlaced(EstablishedInterlaced::Progressive)
             .with_established_non_dmt(EstablishedNonDmt::LinuxTimings)
+            .with_established_1152x870(Established1152x870::Dmt1152x864)
             .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
             .with_type_iii_interlace(TypeIiiInterlace::Ignore);
         assert_eq!(
@@ -388,6 +422,10 @@ mod tests {
             EstablishedInterlaced::Progressive
         );
         assert_eq!(options.established_non_dmt, EstablishedNonDmt::LinuxTimings);
+        assert_eq!(
+            options.established_1152x870,
+            Established1152x870::Dmt1152x864
+        );
         assert_eq!(
             options.interlaced_rate_half_line,
             InterlacedRateHalfLine::Omit

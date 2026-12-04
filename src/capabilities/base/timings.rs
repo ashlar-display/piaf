@@ -6,8 +6,8 @@ use crate::model::capabilities::{
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
     DecodeEnv, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading,
-    EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding, InterlaceReading,
-    InterlacedRateHalfLine, Scan, Vic39Dtd,
+    Established1152x870, EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding,
+    InterlaceReading, InterlacedRateHalfLine, Scan, Vic39Dtd,
 };
 use display_types::cea861::dmt_to_mode;
 
@@ -25,7 +25,9 @@ use display_types::cea861::dmt_to_mode;
 /// is `Progressive`, which reads it as a progressive 1024 × 768 @ 87 Hz mode.
 ///
 /// The five formats DMT does not list carry Linux's timings instead when
-/// `env.options.established_non_dmt` is `LinuxTimings` ([`linux_non_dmt_mode`]).
+/// `env.options.established_non_dmt` is `LinuxTimings` ([`linux_non_dmt_mode`]). The
+/// 1152 × 870 @ 75 Hz bit is VESA DMT 0x15 (1152 × 864 @ 75 Hz) when
+/// `env.options.established_1152x870` is `Dmt1152x864`.
 ///
 /// No established mode carries a source: an established timing is not a DMT ID reference.
 pub(super) fn decode_established_timings(
@@ -59,6 +61,14 @@ pub(super) fn decode_established_timings(
         if base[byte_off] & mask == 0 {
             continue;
         }
+        let dmt_id = match (byte_off, mask) {
+            (0x25, 0x80)
+                if env.options.established_1152x870 == Established1152x870::Dmt1152x864 =>
+            {
+                Some(0x15)
+            }
+            _ => dmt_id,
+        };
         let progressive_87 = (byte_off, mask) == (0x24, 0x10)
             && env.options.established_interlaced == EstablishedInterlaced::Progressive;
         let linux_non_dmt =
@@ -847,7 +857,8 @@ mod tests {
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionHandler;
     use crate::model::options::{
-        DecodeEnv, DecodeOptions, DtdBorderPolicy, DtdBorderReading, EstablishedNonDmt,
+        DecodeEnv, DecodeOptions, DtdBorderPolicy, DtdBorderReading, Established1152x870,
+        EstablishedNonDmt,
     };
     use crate::model::prelude::Vec;
 
@@ -993,6 +1004,34 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn the_1152x870_bit_can_be_read_as_dmt_0x15() {
+        let mut base = [0u8; 128];
+        base[0x25] = 0x80; // 1152x870@75
+        let dmt_0x15 = super::established_dmt_mode(0x15).unwrap();
+        assert_eq!((dmt_0x15.width, dmt_0x15.height), (1152, 864));
+        for non_dmt in [
+            EstablishedNonDmt::SizeAndRate,
+            EstablishedNonDmt::LinuxTimings,
+        ] {
+            let options = DecodeOptions::new()
+                .with_established_1152x870(Established1152x870::Dmt1152x864)
+                .with_established_non_dmt(non_dmt);
+            let caps = established_with(&base, options);
+            assert_eq!(
+                caps.supported_modes,
+                core::slice::from_ref(&dmt_0x15),
+                "{non_dmt:?}"
+            );
+        }
+        // By default it is 1152x870, size and rate only.
+        let caps = established_with(&base, DecodeOptions::new());
+        assert_eq!(
+            caps.supported_modes,
+            [VideoMode::new(1152, 870, 75u32, false)]
+        );
     }
 
     #[test]

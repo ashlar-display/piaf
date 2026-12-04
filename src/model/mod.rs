@@ -24,9 +24,9 @@ pub use diagnostics::{EdidError, EdidWarning};
 pub mod options;
 pub use options::{
     DecodeOptions, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DtdBorderPolicy,
-    DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts, EstablishedInterlaced,
-    EstablishedNonDmt, FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
-    Scan, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
+    DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts, Established1152x870,
+    EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding, InterlaceReading,
+    InterlacedRateHalfLine, Scan, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
 };
 
 /// Private warning storage.
