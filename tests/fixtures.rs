@@ -522,7 +522,8 @@ fn displayid_of(caps: &piaf::DisplayCapabilities) -> &DisplayIdCapabilities {
 
 // QEMU virtio-gpu: `qemu-edid -x <width> -y <height>` from QEMU v11.1.4 (d82d1839),
 // whose EDID generator is unchanged from v11.1.3 (005c61c0). These are the bytes
-// virtio-gpu returns for a head of that size, ahead of its zero padding to 1024 bytes.
+// virtio-gpu returns for a head of that size when the UI reports no size, refresh rate or
+// output name, ahead of its zero padding to 1024 bytes.
 // At these sizes the preferred timing is only in the DisplayID 1.3 block (block 2), one
 // Type I timing at 75 Hz; the base block has no DTD. Expected values from edid-decode.
 

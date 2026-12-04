@@ -2,7 +2,7 @@
 date = "2026-12-04"
 method = "qemu-edid -x 2160 -y 3840, QEMU v11.1.4 (d82d1839; Arch qemu-tools 11.1.4-1), its EDID generator unchanged from v11.1.3 (005c61c0)"
 os = "Linux (CachyOS)"
-connection = "None: generated. The bytes virtio-gpu returns for a 2160x3840 head, ahead of its zero padding to 1024 bytes"
+connection = "None: generated. The bytes virtio-gpu returns for a 2160x3840 head when the UI reports no size, refresh rate or output name, ahead of its zero padding to 1024 bytes"
 serials = "original"                          # QEMU sets none
 
 [display]

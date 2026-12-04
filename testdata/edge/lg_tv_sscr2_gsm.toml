@@ -6,8 +6,9 @@ serials = "original"                          # placeholder 0x01010101, no seria
 
 [display]
 native_resolution = [3840, 2160]
-measured_size_mm = [924, 520]                 # the size the user entered in PinReady
-running_mode = "3840x2160"
+measured_size_mm = [924, 520]
+size_source = "entered by the user in PinReady; whether measured or from a datasheet is not known"
+running_mode = "3840x2160"                    # from PinReady's log, which gives no refresh rate
 
 [notes]
 known_issues = [
