@@ -69,7 +69,7 @@ Stored under tag `0x70` in `DisplayCapabilities::extension_data`:
 | Field          | Type | Description                                                          |
 |----------------|------|----------------------------------------------------------------------|
 | `version`      | `u8` | Version byte from the section header (0x10–0x1F = v1.x, 0x20 = v2.x) |
-| `product_type` | `u8` | Display product primary use case, bits 2:0 of header byte 3          |
+| `product_type` | `u8` | Display product primary use case, extension block byte 3             |
 
 ## Extracted identification data
 
@@ -333,8 +333,8 @@ size (14 or 17) is determined by byte 2 bit 22.
 |-------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `DisplayIdVersionUnknown(u8)`                         | Version byte is outside the known ranges (0x10–0x1F, 0x20). The block is skipped.                                                                                                          |
 | `DisplayIdExtensionCountMismatch { declared, found }` | The extension count in the first fragment's header does not match the number of continuation blocks actually present. Processing continues with whatever fragments are available.          |
-| `DisplayIdChecksumMismatch`                           | The DisplayID section checksum byte does not make `block[1..=4+N]` sum to zero mod 256. Processing continues with whatever data is present in the fragment.                                |
-| `DisplayIdSectionBytesOutOfRange(u8)`                 | The `section_byte_count` field (byte 2) is larger than 122, placing the checksum byte outside the 128-byte extension block. The section is still parsed using the clamped available bytes. |
+| `DisplayIdChecksumMismatch`                           | The DisplayID section checksum byte does not make `block[1..=5+N]` sum to zero mod 256. Processing continues with whatever data is present in the fragment.                                |
+| `DisplayIdSectionBytesOutOfRange(u8)`                 | The `section_byte_count` field (byte 2) is larger than 121, placing the checksum byte outside the 128-byte extension block. The section is still parsed using the clamped available bytes. |
 
 ## Fragment layout reference
 
@@ -343,12 +343,12 @@ Each 128-byte EDID extension block carrying DisplayID has the following structur
 ```
 Byte 0:         0x70 (EDID extension tag)
 Byte 1:         DisplayID version/revision
-Byte 2:         Section byte count N (data block payload bytes in this fragment; max 122)
-Byte 3:         Bits [7:3] = continuation block count
-                Bits [2:0] = display product primary use case
-Bytes 4..4+N-1: DisplayID data blocks
-Byte 4+N:       DisplayID section checksum (sum of bytes 1..=4+N must be 0 mod 256)
-Bytes 4+N+1..126: Padding zeros
+Byte 2:         Section byte count N (data block payload bytes in this fragment; max 121)
+Byte 3:         Display product primary use case
+Byte 4:         Continuation block count
+Bytes 5..5+N-1: DisplayID data blocks
+Byte 5+N:       DisplayID section checksum (sum of bytes 1..=5+N must be 0 mod 256)
+Bytes 5+N+1..126: Padding zeros
 Byte 127:       EDID extension block checksum (sum of all 128 bytes must be 0 mod 256)
 ```
 

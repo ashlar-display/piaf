@@ -6,12 +6,12 @@ For DisplayID 2.x (version byte `0x20`), which uses a disjoint tag space at `0x2
 `0x7E`, and `0x81`, see [DisplayID 2.x](./displayid-2x.md).
 
 Block tags are 8-bit values in the first byte of each data block header within a DisplayID
-section. The section payload starts at byte 4 of the 128-byte EDID extension block; each
+section. The section payload starts at byte 5 of the 128-byte EDID extension block; each
 data block has a 3-byte header (tag, revision, payload length) followed by its payload.
 
 The handler validates the DisplayID section checksum for each fragment. The checksum byte
-sits at `block[4 + N]` (where `N = block[2]`, the section byte count) and must make
-`block[1..=4+N]` sum to zero mod 256. An invalid checksum emits `EdidWarning::DisplayIdChecksumMismatch`
+sits at `block[5 + N]` (where `N = block[2]`, the section byte count) and must make
+`block[1..=5+N]` sum to zero mod 256. An invalid checksum emits `EdidWarning::DisplayIdChecksumMismatch`
 but processing continues with whatever data is present.
 
 > **Note:** Tag assignments below are sourced from the DisplayID 1.3 document structure.
