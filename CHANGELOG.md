@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Accepts display-types 0.7** (the requirement is `>=0.6, <0.8`), so piaf builds alongside
+  code that uses display-types 0.7's corrected DisplayID product type constants
+  (`displayid::product_type::v1` and `v2`). It uses none of the display-types items that
+  changed in 0.7: an existing dependency on display-types 0.6 keeps resolving, and one on
+  0.7 now lines up with piaf's.
+
 ### Fixed
 
 - **DisplayID sections lost their data blocks and failed their checksum.** The section
