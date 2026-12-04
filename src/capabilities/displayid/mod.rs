@@ -364,12 +364,13 @@ mod tests {
         let mut block = [0u8; 128];
         block[0] = 0x70; // extension tag
         block[1] = version;
-        let section_byte_count = data_blocks.len().min(122);
+        let section_byte_count = data_blocks.len().min(121);
         block[2] = section_byte_count as u8;
-        block[3] = 0x00; // product_type=0, extension_count=0
-        let end = 4 + section_byte_count;
-        block[4..end].copy_from_slice(&data_blocks[..section_byte_count]);
-        // Set DisplayID section checksum at block[4 + section_byte_count].
+        block[3] = 0x00; // product_type
+        block[4] = 0x00; // extension_count
+        let end = 5 + section_byte_count;
+        block[5..end].copy_from_slice(&data_blocks[..section_byte_count]);
+        // Set DisplayID section checksum at block[5 + section_byte_count].
         let sum: u8 = block[1..end]
             .iter()
             .fold(0u8, |acc, &x| acc.wrapping_add(x));
@@ -384,7 +385,7 @@ mod tests {
     /// after any modification to the block's header or data bytes.
     fn fix_checksums(block: &mut [u8; 128]) {
         let n = block[2] as usize;
-        let checksum_pos = 4 + n;
+        let checksum_pos = 5 + n;
         if checksum_pos <= 126 {
             let sum: u8 = block[1..checksum_pos]
                 .iter()
@@ -453,7 +454,7 @@ mod tests {
     fn test_extension_count_mismatch_warning() {
         // Declare 1 continuation block but provide none.
         let mut block = make_displayid_block(0x10, &[]);
-        block[3] = 0x08; // extension_count = 1, product_type = 0
+        block[4] = 1; // extension_count
         fix_checksums(&mut block);
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
@@ -480,9 +481,9 @@ mod tests {
 
     #[test]
     fn test_displayid_capabilities_stored() {
-        // version 0x13 (DisplayID 1.3), product_type = 2 (packed in byte 3 as 0x02)
+        // version 0x13 (DisplayID 1.3), product_type = 2
         let mut block = make_displayid_block(0x13, &[]);
-        block[3] = 0x02; // extension_count=0, product_type=2
+        block[3] = 0x02; // product_type
         fix_checksums(&mut block);
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
@@ -501,7 +502,7 @@ mod tests {
         let desc1 = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let db1 = make_type_i_data_block(&desc1);
         let mut block1 = make_displayid_block(0x10, &db1);
-        block1[3] = 0x08; // extension_count=1 (bits 7:3), product_type=0
+        block1[4] = 1; // extension_count
         fix_checksums(&mut block1);
 
         // Second fragment (continuation): 2560×1440@60.
@@ -545,9 +546,9 @@ mod tests {
     #[test]
     fn test_invalid_checksum_emits_warning() {
         let mut block = make_displayid_block(0x10, &[]);
-        // Corrupt the DisplayID section checksum (at block[4 + section_byte_count]).
+        // Corrupt the DisplayID section checksum (at block[5 + section_byte_count]).
         let n = block[2] as usize;
-        block[4 + n] ^= 0xFF;
+        block[5 + n] ^= 0xFF;
         // Also fix the EDID extension block checksum so parsing reaches our code.
         let edid_sum: u8 = block[..127].iter().fold(0u8, |acc, &x| acc.wrapping_add(x));
         block[127] = 0u8.wrapping_sub(edid_sum);
@@ -564,7 +565,7 @@ mod tests {
     fn test_invalid_checksum_static_pipeline_emits_warning() {
         let mut block = make_displayid_block(0x10, &[]);
         let n = block[2] as usize;
-        block[4 + n] ^= 0xFF;
+        block[5 + n] ^= 0xFF;
         let edid_sum: u8 = block[..127].iter().fold(0u8, |acc, &x| acc.wrapping_add(x));
         block[127] = 0u8.wrapping_sub(edid_sum);
 
@@ -572,6 +573,23 @@ mod tests {
         let mut ctx = crate::model::StaticContext::new(&mut caps);
         StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
         assert_eq!(caps.warnings(), [EdidWarning::DisplayIdChecksumMismatch]);
+    }
+
+    #[test]
+    fn test_section_byte_count_limit() {
+        // 121 data bytes put the checksum at byte 126, the last place it fits.
+        let block = make_displayid_block(0x10, &[0u8; 121]);
+        assert_eq!(block[2], 121);
+        assert_eq!(check_displayid_section(&block), None);
+
+        // 122 would put it at byte 127, the EDID extension block checksum.
+        let mut block = block;
+        block[2] = 122;
+        fix_checksums(&mut block);
+        assert_eq!(
+            check_displayid_section(&block),
+            Some(EdidWarning::DisplayIdSectionBytesOutOfRange(122))
+        );
     }
 
     /// A DisplayID 2.x block with a CTA DisplayID block whose collection holds a VTB-EXT
