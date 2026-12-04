@@ -26,8 +26,8 @@ pub(crate) use detailed::decode_type_vii_descriptor_to_mode;
 /// Iterates DisplayID data blocks within a fragment's payload region and pushes
 /// decoded modes to `sink`.
 ///
-/// `payload` must be the data-block region: bytes `block[4..4+section_byte_count]`,
-/// clamped to `block[4..127]` to exclude the checksum byte.
+/// `payload` must be the data-block region: bytes `block[5..5+section_byte_count]`,
+/// clamped to `block[5..127]` to exclude the checksum byte.
 ///
 /// `version` is the DisplayID version byte from the section header. V1 timing decoders
 /// run only when `version` falls in the 1.x range; V2 sections do not yet decode any

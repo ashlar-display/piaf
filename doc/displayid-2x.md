@@ -1,7 +1,7 @@
 # DisplayID 2.x
 
 DisplayID 2.x (version byte `0x20`) is the successor to DisplayID 1.x. It uses the same
-extension tag (`0x70`), the same 4-byte section header, and the same multi-fragment
+extension tag (`0x70`), the same section header, and the same multi-fragment
 reassembly model — see [DisplayID Extension Handler](./displayid-handler.md) for the
 section-level mechanics — but defines a **disjoint data block tag space** at `0x20`–`0x29`
 (metadata + timings), `0x7E` (vendor-specific), and `0x81` (CTA DisplayID).
@@ -262,7 +262,7 @@ see [DisplayID Extension Handler § Warnings](./displayid-handler.md#warnings).
 
 ## Fragment and data block layout
 
-The 4-byte section header and the 3-byte data block header are identical to 1.x — see
+The section header and the 3-byte data block header are identical to 1.x — see
 [DisplayID Extension Handler § Fragment layout reference](./displayid-handler.md#fragment-layout-reference).
 The version byte at fragment offset 1 is the only thing that distinguishes a 2.x
 section from a 1.x section.

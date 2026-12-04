@@ -205,11 +205,11 @@ pub enum EdidWarning {
     /// The `section_byte_count` field in the DisplayID section header is too large to fit
     /// within the 128-byte extension block.
     ///
-    /// A valid DisplayID section holds at most 122 data bytes (bytes 4–125), with the
+    /// A valid DisplayID section holds at most 121 data bytes (bytes 5–125), with the
     /// checksum at byte 126. A larger `section_byte_count` places the checksum outside
     /// the block. The section is still parsed using the clamped available bytes.
     #[error(
-        "DisplayID section_byte_count {0} places checksum outside the extension block (max 122)"
+        "DisplayID section_byte_count {0} places checksum outside the extension block (max 121)"
     )]
     DisplayIdSectionBytesOutOfRange(u8),
     /// A DisplayID Transfer Characteristics block carries a reserved encoding byte.

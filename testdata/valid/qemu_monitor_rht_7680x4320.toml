@@ -1,0 +1,17 @@
+[capture]
+date = "2026-12-04"
+method = "qemu-edid -x 7680 -y 4320, QEMU v11.1.4 (d82d1839; Arch qemu-tools 11.1.4-1), its EDID generator unchanged from v11.1.3 (005c61c0)"
+os = "Linux (CachyOS)"
+connection = "None: generated. The bytes virtio-gpu returns for a 7680x4320 head when the UI reports no size, refresh rate or output name, ahead of its zero padding to 1024 bytes"
+serials = "original"                          # QEMU sets none
+
+[display]
+make_model = "QEMU virtio-gpu (virtual display)"
+native_resolution = [7680, 4320]
+
+[notes]
+known_issues = [
+  "Base block has no DTD: the only full timing, the preferred one (75 Hz), is a DisplayID 1.3 Type I timing in block 2",
+  "Screen size 195 x 109 cm, derived by QEMU from the resolution at 100 dpi",
+  "edid-decode: 'Standard Timings: Missing preferred timing', 'Missing VCDB', 'Missing DisplayID Display Parameters Data Block'",
+]
