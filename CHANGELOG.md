@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Established timings carry their DMT timing.** The eleven Established Timings I and II
+  bits VESA E-EDID A.2 Table 3.18 sources to VESA, and every Established Timings III bit
+  (§3.10.3.9, Table 3.36), are VESA DMT entries, so their mode is now `dmt_to_mode`'s, with
+  pixel clock, blanking, porches and sync, where piaf gave size and rate only. As in Linux
+  (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:686`–`:797`), the X server (`3e446104fe60`
+  `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`, `:686`–`:748`), NVIDIA
+  open-gpu-kernel-modules (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:50`–`:131`),
+  fbdev (`drivers/video/fbdev/core/fbmon.c:430`–`:489`) and edid-decode (v4l-utils
+  `d2e89246cefc` `utils/edid-decode/parse-base-block.cpp:248`–`:333`). Established Timings
+  III's reduced-blanking bits keep their own entries: 1920 × 1200 @ 60 Hz RB (DMT 0x44) and
+  1920 × 1200 @ 60 Hz (0x45), which piaf merged into one mode, are now two. The five IBM and
+  Apple formats DMT does not list (720 × 400 @ 70 and 88 Hz, 640 × 480 @ 67 Hz,
+  832 × 624 @ 75 Hz, 1152 × 870 @ 75 Hz) still carry size and rate only: neither the EDID nor
+  the standard gives them a timing, and the implementations that give one disagree. No
+  established mode has a `source`, as the 87 Hz one had none: an established timing is not
+  a DMT ID reference. An established mode and a Detailed Timing Descriptor of the same size
+  and rate now merge only when their frame totals agree; a DTD with another timing is a
+  mode of its own.
+
 ## [0.8.1] - 2026-12-04
 
 ### Changed

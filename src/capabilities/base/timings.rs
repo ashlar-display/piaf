@@ -13,54 +13,66 @@ use display_types::cea861::dmt_to_mode;
 
 /// Decodes the established timings bitmap (bytes 0x23–0x25, 17 predefined modes).
 ///
-/// Each bit maps to a fixed resolution and refresh rate. Byte 0x25 bits 6–0 are
+/// The eleven bits VESA E-EDID A.2 Table 3.18 sources to VESA are VESA DMT entries
+/// (§3.8: "Factory Supported Modes of VESA DMT"), so their mode is [`dmt_to_mode`]'s, with
+/// its timing. The IBM and Apple formats DMT does not list (720 × 400 @ 70 and 88 Hz,
+/// 640 × 480 @ 67 Hz, 832 × 624 @ 75 Hz, 1152 × 870 @ 75 Hz) carry their size and rate
+/// only: neither the EDID nor the standard gives them a timing. Byte 0x25 bits 6–0 are
 /// manufacturer-specific and are not decoded here.
 ///
 /// The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is interlaced as the
-/// standard defines it: it is VESA DMT 0x0F, without a source, unless
-/// `env.options.established_interlaced` is `Progressive`, which reads it as a progressive
-/// 1024 × 768 @ 87 Hz mode.
+/// standard defines it: it is VESA DMT 0x0F, unless `env.options.established_interlaced`
+/// is `Progressive`, which reads it as a progressive 1024 × 768 @ 87 Hz mode.
+///
+/// No established mode carries a source: an established timing is not a DMT ID reference.
 pub(super) fn decode_established_timings(
     base: &[u8; 128],
     sink: &mut dyn ModeSink,
     env: DecodeEnv,
 ) {
-    // (byte offset, bit mask, width, height, refresh_rate)
-    const TIMINGS: &[(usize, u8, u16, u16, u16)] = &[
-        (0x23, 0x80, 720, 400, 70),
-        (0x23, 0x40, 720, 400, 88),
-        (0x23, 0x20, 640, 480, 60),
-        (0x23, 0x10, 640, 480, 67),
-        (0x23, 0x08, 640, 480, 72),
-        (0x23, 0x04, 640, 480, 75),
-        (0x23, 0x02, 800, 600, 56),
-        (0x23, 0x01, 800, 600, 60),
-        (0x24, 0x80, 800, 600, 72),
-        (0x24, 0x40, 800, 600, 75),
-        (0x24, 0x20, 832, 624, 75),
-        (0x24, 0x10, 1024, 768, 87),
-        (0x24, 0x08, 1024, 768, 60),
-        (0x24, 0x04, 1024, 768, 70),
-        (0x24, 0x02, 1024, 768, 75),
-        (0x24, 0x01, 1280, 1024, 75),
-        (0x25, 0x80, 1152, 870, 75), // Apple Macintosh II
+    // (byte offset, bit mask, width, height, refresh_rate, DMT ID)
+    type Established = (usize, u8, u16, u16, u16, Option<u16>);
+    const TIMINGS: &[Established] = &[
+        (0x23, 0x80, 720, 400, 70, None), // IBM, VGA
+        (0x23, 0x40, 720, 400, 88, None), // IBM, XGA2
+        (0x23, 0x20, 640, 480, 60, Some(0x04)),
+        (0x23, 0x10, 640, 480, 67, None), // Apple, Mac II
+        (0x23, 0x08, 640, 480, 72, Some(0x05)),
+        (0x23, 0x04, 640, 480, 75, Some(0x06)),
+        (0x23, 0x02, 800, 600, 56, Some(0x08)),
+        (0x23, 0x01, 800, 600, 60, Some(0x09)),
+        (0x24, 0x80, 800, 600, 72, Some(0x0A)),
+        (0x24, 0x40, 800, 600, 75, Some(0x0B)),
+        (0x24, 0x20, 832, 624, 75, None), // Apple, Mac II
+        (0x24, 0x10, 1024, 768, 87, Some(0x0F)),
+        (0x24, 0x08, 1024, 768, 60, Some(0x10)),
+        (0x24, 0x04, 1024, 768, 70, Some(0x11)),
+        (0x24, 0x02, 1024, 768, 75, Some(0x12)),
+        (0x24, 0x01, 1280, 1024, 75, Some(0x24)),
+        (0x25, 0x80, 1152, 870, 75, None), // Apple, Mac II
     ];
 
-    for &(byte_off, mask, w, h, rate) in TIMINGS {
+    for &(byte_off, mask, w, h, rate, dmt_id) in TIMINGS {
         if base[byte_off] & mask == 0 {
             continue;
         }
-        let interlaced_87 = (byte_off, mask) == (0x24, 0x10)
-            && env.options.established_interlaced == EstablishedInterlaced::Interlaced;
-        match dmt_to_mode(0x0F).filter(|_| interlaced_87) {
-            Some(mut mode) => {
-                // An established timing is not a DMT ID reference.
-                mode.source = None;
-                sink.push_mode(mode);
-            }
-            None => sink.push_mode(VideoMode::new(w, h, rate, false)),
-        }
+        let progressive_87 = (byte_off, mask) == (0x24, 0x10)
+            && env.options.established_interlaced == EstablishedInterlaced::Progressive;
+        let mode = dmt_id
+            .filter(|_| !progressive_87)
+            .and_then(established_dmt_mode)
+            .unwrap_or_else(|| VideoMode::new(w, h, rate, false));
+        sink.push_mode(mode);
     }
+}
+
+/// The DMT mode an established timing stands for, without a source: an established timing
+/// is not a DMT ID reference.
+pub(super) fn established_dmt_mode(id: u16) -> Option<VideoMode> {
+    dmt_to_mode(id).map(|mut mode| {
+        mode.source = None;
+        mode
+    })
 }
 
 /// Decodes a single 2-byte standard timing entry into a [`VideoMode`].
@@ -773,22 +785,64 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes.len(), 4);
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(640, 480, 60u32, false))
-        );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(800, 600, 60u32, false))
-        );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1024, 768, 60u32, false))
-        );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1280, 1024, 75u32, false))
+        // The VESA bits are their DMT entries, with the timing and without a source.
+        let expected: Vec<VideoMode> = [0x04, 0x09, 0x10, 0x24]
+            .into_iter()
+            .map(|id| super::established_dmt_mode(id).unwrap())
+            .collect();
+        assert_eq!(caps.supported_modes, expected);
+        for mode in &caps.supported_modes {
+            assert_eq!(mode.source, None);
+            assert!(mode.pixel_clock_khz.is_some());
+            assert!(mode.h_blank.is_some());
+        }
+    }
+
+    #[test]
+    fn every_established_vesa_bit_is_its_dmt_entry() {
+        // (byte, bit mask, DMT ID): the eleven bits E-EDID A.2 Table 3.18 sources to VESA.
+        const VESA: &[(usize, u8, u16)] = &[
+            (0x23, 0x20, 0x04),
+            (0x23, 0x08, 0x05),
+            (0x23, 0x04, 0x06),
+            (0x23, 0x02, 0x08),
+            (0x23, 0x01, 0x09),
+            (0x24, 0x80, 0x0A),
+            (0x24, 0x40, 0x0B),
+            (0x24, 0x08, 0x10),
+            (0x24, 0x04, 0x11),
+            (0x24, 0x02, 0x12),
+            (0x24, 0x01, 0x24),
+        ];
+        for &(byte, mask, id) in VESA {
+            let mut base = [0u8; 128];
+            base[byte] = mask;
+            let mut caps = DisplayCapabilities::default();
+            BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+            let expected = super::established_dmt_mode(id).expect("a DMT ID");
+            assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
+        }
+    }
+
+    #[test]
+    fn the_non_dmt_established_timings_carry_size_and_rate_only() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x80 | 0x40 | 0x10; // 720x400@70, 720x400@88, 640x480@67
+        base[0x24] = 0x20; // 832x624@75
+        base[0x25] = 0x80; // 1152x870@75
+
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+
+        assert_eq!(
+            caps.supported_modes,
+            [
+                VideoMode::new(720, 400, 70u32, false),
+                VideoMode::new(720, 400, 88u32, false),
+                VideoMode::new(640, 480, 67u32, false),
+                VideoMode::new(832, 624, 75u32, false),
+                VideoMode::new(1152, 870, 75u32, false),
+            ]
         );
     }
 
