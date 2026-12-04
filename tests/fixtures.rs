@@ -1,8 +1,8 @@
 use piaf::{AudioFormat, AudioSampleRates, Cea861Capabilities, Cea861Flags, HdmiVsdbFlags};
 use piaf::{
     ChromaticityPoint, ColorBitDepth, DigitalColorEncoding, DisplayFeatureFlags, DisplayGamma,
-    EdidVersion, ExtensionLibrary, ExtensionTagRegistry, ManufactureDate, RefreshRate, ScreenSize,
-    VideoInterface, capabilities_from_edid, parse_edid,
+    DisplayIdCapabilities, EdidVersion, EdidWarning, ExtensionLibrary, ExtensionTagRegistry,
+    ManufactureDate, RefreshRate, ScreenSize, VideoInterface, capabilities_from_edid, parse_edid,
 };
 
 fn load(path: &str) -> Vec<u8> {
@@ -475,4 +475,103 @@ fn phl_275e1_phl_supported_modes() {
     assert!(caps.supported_modes.iter().any(|m| m.width == 1280
         && m.height == 1440
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(60)));
+}
+
+// ---------------------------------------------------------------------------
+// DisplayID section header: data blocks from byte 5, checksum at 5 + N
+// ---------------------------------------------------------------------------
+
+/// Asserts that no warning is a DisplayID section checksum or section size warning.
+fn assert_displayid_section_clean(caps: &piaf::DisplayCapabilities) {
+    for w in &caps.warnings {
+        let w = (**w).downcast_ref::<EdidWarning>();
+        assert!(
+            !matches!(
+                w,
+                Some(
+                    EdidWarning::DisplayIdChecksumMismatch
+                        | EdidWarning::DisplayIdSectionBytesOutOfRange(_)
+                )
+            ),
+            "unexpected DisplayID section warning: {w:?}"
+        );
+    }
+}
+
+/// Asserts a mode with these active pixels, blanking and pixel clock was decoded.
+fn assert_has_timing(
+    caps: &piaf::DisplayCapabilities,
+    (width, height): (u16, u16),
+    (h_blank, v_blank): (u16, u16),
+    pixel_clock_khz: u32,
+) {
+    assert!(
+        caps.supported_modes.iter().any(|m| m.width == width
+            && m.height == height
+            && m.h_blank == Some(h_blank)
+            && m.v_blank == Some(v_blank)
+            && m.pixel_clock_khz == Some(pixel_clock_khz)),
+        "no {width}x{height} mode with blanking {h_blank}/{v_blank} at {pixel_clock_khz} kHz"
+    );
+}
+
+fn displayid_of(caps: &piaf::DisplayCapabilities) -> &DisplayIdCapabilities {
+    caps.get_extension_data::<DisplayIdCapabilities>(0x70)
+        .expect("DisplayID capabilities stored")
+}
+
+// QEMU virtio-gpu: `qemu-edid -x <width> -y <height>` from QEMU v11.1.4 (d82d1839),
+// whose EDID generator is unchanged from v11.1.3 (005c61c0). These are the bytes
+// virtio-gpu returns for a head of that size, ahead of its zero padding to 1024 bytes.
+// At these sizes the preferred timing is only in the DisplayID 1.3 block (block 2), one
+// Type I timing at 75 Hz; the base block has no DTD. Expected values from edid-decode.
+
+fn qemu_caps(path: &str) -> piaf::DisplayCapabilities {
+    let bytes = load(path);
+    let library = ExtensionLibrary::with_standard_handlers();
+    let parsed = parse_edid(&bytes, &library).unwrap();
+    capabilities_from_edid(&parsed, &library)
+}
+
+#[test]
+fn qemu_virtio_7680x4320_displayid_timing() {
+    let caps = qemu_caps("testdata/valid/qemu_monitor_rht_7680x4320.bin");
+    assert_displayid_section_clean(&caps);
+    let did = displayid_of(&caps);
+    assert_eq!((did.version, did.product_type), (0x13, 3)); // standalone display device
+    assert_has_timing(&caps, (7680, 4320), (2688, 151), 3_476_650);
+}
+
+#[test]
+fn qemu_virtio_5120x1440_displayid_timing() {
+    let caps = qemu_caps("testdata/valid/qemu_monitor_rht_5120x1440.bin");
+    assert_displayid_section_clean(&caps);
+    assert_has_timing(&caps, (5120, 1440), (1792, 50), 772_420);
+}
+
+#[test]
+fn qemu_virtio_2160x3840_displayid_timing() {
+    let caps = qemu_caps("testdata/valid/qemu_monitor_rht_2160x3840.bin");
+    assert_displayid_section_clean(&caps);
+    assert_has_timing(&caps, (2160, 3840), (756, 134), 869_120);
+}
+
+// LG TV (GSM 0x82CD, "LG TV SSCR2"), four blocks: base, block map, CTA-861 and DisplayID
+// 1.2. The DisplayID section holds 121 data bytes, the most it can, so its checksum is at
+// byte 126. Three Type I timings at 144 Hz; expected values from edid-decode.
+
+#[test]
+fn lg_tv_sscr2_displayid_timings() {
+    let bytes = load("testdata/edge/lg_tv_sscr2_gsm.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    let parsed = parse_edid(&bytes, &library).unwrap();
+    let caps = capabilities_from_edid(&parsed, &library);
+
+    assert_eq!(bytes[384 + 2], 121);
+    assert_displayid_section_clean(&caps);
+    let did = displayid_of(&caps);
+    assert_eq!((did.version, did.product_type), (0x12, 0));
+    assert_has_timing(&caps, (3840, 2160), (160, 154), 1_332_750);
+    assert_has_timing(&caps, (2560, 1440), (160, 103), 604_250);
+    assert_has_timing(&caps, (1920, 1080), (160, 77), 346_500);
 }

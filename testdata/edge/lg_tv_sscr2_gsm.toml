@@ -1,0 +1,18 @@
+[capture]
+contributor = "A PinReady user, sent through the PinReady project"
+method = "Windows registry via PowerShell"
+os = "Windows"
+serials = "original"                          # placeholder 0x01010101, no serial descriptor
+
+[display]
+native_resolution = [3840, 2160]
+measured_size_mm = [924, 520]                 # the size the user entered in PinReady
+running_mode = "3840x2160"
+
+[notes]
+known_issues = [
+  "Reports 1600x900 mm, a common TV placeholder, not its size",
+  "DisplayID section is 121 data bytes, the most a section can hold: its checksum is at byte 126 of block 3",
+  "DisplayID extension section with product type 0 and no preferred timing (edid-decode: 'DisplayID Base Block has no product type', 'DisplayID expects at least one preferred timing')",
+  "Chromaticities match sRGB, but sRGB is not signalled (edid-decode)",
+]
