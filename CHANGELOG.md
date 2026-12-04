@@ -12,18 +12,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **DisplayID sections lost their data blocks and failed their checksum.** The section
   header in a DisplayID extension block is five bytes, after the `0x70` tag: version, byte
   count *N*, product type, extension count, then the data blocks from byte 5 and the
-  checksum at byte 5 + *N* (DisplayID 1.3 §2, Table 2-1; edid-decode, v4l-utils
-  `d2e89246cefc` `utils/edid-decode/parse-displayid-block.cpp:2745`–`:2748` and `:2782`;
-  libdisplay-info `548330bca9bd` `displayid.c:746`, `:757` and `:773`). Since 0.2.0 piaf
-  read four: product type and extension count packed into byte 3, data from byte 4 and the
-  checksum at 4 + *N*. So every DisplayID extension had its data blocks parsed one byte
-  early, losing or misreading its timings and metadata, and a good section checksum gave
-  `DisplayIdChecksumMismatch`. `DisplayIdCapabilities::product_type` is now the whole byte 3
-  (it was bits 2:0), and the extension count checked by `DisplayIdExtensionCountMismatch`
-  is the whole byte 4 (it was bits 7:3 of byte 3). `DisplayIdSectionBytesOutOfRange` fires
-  above 121 data bytes, where it fired above 122. QEMU's virtio-gpu EDIDs at 7680x4320,
-  5120x1440 and 2160x3840, whose preferred timing is only in the DisplayID block, and an
-  LG TV with a full 121-byte section are fixtures now.
+  checksum at byte 5 + *N*, so *N* is at most 121 (DisplayID 1.3 §2, Table 2-1, and §6,
+  Appendix B, Examples 3 and 4; edid-decode, v4l-utils `d2e89246cefc`
+  `utils/edid-decode/parse-displayid-block.cpp:2745`–`:2748` and `:2782`; libdisplay-info
+  `548330bca9bd` `edid.c:1194`, which passes the section from byte 1, and `displayid.c:746`,
+  `:757` and `:773`). Since 0.2.0 piaf read four: product type and extension count packed
+  into byte 3, data from byte 4 and the checksum at 4 + *N*. So every DisplayID extension
+  had its data blocks parsed one byte early, losing or misreading its timings and metadata,
+  and a good section checksum gave `DisplayIdChecksumMismatch`.
+  `DisplayIdCapabilities::product_type` is now the whole byte 3 (it was bits 2:0), and the
+  extension count checked by `DisplayIdExtensionCountMismatch` is the whole byte 4 (it was
+  bits 7:3 of byte 3). `DisplayIdSectionBytesOutOfRange` fires above 121 data bytes, where
+  it fired above 122.
+
+### Internal
+
+- **Fixtures with DisplayID extensions**: QEMU's virtio-gpu EDIDs at 7680x4320, 5120x1440
+  and 2160x3840 (`testdata/valid/qemu_monitor_rht_*`), whose preferred timing is only in
+  the DisplayID block, and an LG TV with a full 121-byte section
+  (`testdata/edge/lg_tv_sscr2_gsm`). piaf had no fixture with a DisplayID extension, and
+  its unit tests built sections in the same four-byte layout, so neither caught the bug.
 
 ## [0.8.0] - 2026-11-29
 
