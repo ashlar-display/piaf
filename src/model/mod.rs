@@ -25,8 +25,8 @@ pub mod options;
 pub use options::{
     DecodeOptions, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DtdBorderPolicy,
     DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts, EstablishedInterlaced,
-    FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, TypeIiiInterlace,
-    TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
+    EstablishedNonDmt, FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
+    Scan, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
 };
 
 /// Private warning storage.

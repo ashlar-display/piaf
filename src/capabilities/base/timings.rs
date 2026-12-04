@@ -6,8 +6,8 @@ use crate::model::capabilities::{
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
     DecodeEnv, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading,
-    EstablishedInterlaced, FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
-    Scan, Vic39Dtd,
+    EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding, InterlaceReading,
+    InterlacedRateHalfLine, Scan, Vic39Dtd,
 };
 use display_types::cea861::dmt_to_mode;
 
@@ -23,6 +23,9 @@ use display_types::cea861::dmt_to_mode;
 /// The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is interlaced as the
 /// standard defines it: it is VESA DMT 0x0F, unless `env.options.established_interlaced`
 /// is `Progressive`, which reads it as a progressive 1024 × 768 @ 87 Hz mode.
+///
+/// The five formats DMT does not list carry Linux's timings instead when
+/// `env.options.established_non_dmt` is `LinuxTimings` ([`linux_non_dmt_mode`]).
 ///
 /// No established mode carries a source: an established timing is not a DMT ID reference.
 pub(super) fn decode_established_timings(
@@ -58,12 +61,85 @@ pub(super) fn decode_established_timings(
         }
         let progressive_87 = (byte_off, mask) == (0x24, 0x10)
             && env.options.established_interlaced == EstablishedInterlaced::Progressive;
-        let mode = dmt_id
-            .filter(|_| !progressive_87)
-            .and_then(established_dmt_mode)
-            .unwrap_or_else(|| VideoMode::new(w, h, rate, false));
+        let linux_non_dmt =
+            dmt_id.is_none() && env.options.established_non_dmt == EstablishedNonDmt::LinuxTimings;
+        let mode = match dmt_id {
+            Some(id) if !progressive_87 => established_dmt_mode(id),
+            None if linux_non_dmt => linux_non_dmt_mode(byte_off, mask),
+            _ => None,
+        }
+        .unwrap_or_else(|| VideoMode::new(w, h, rate, false));
         sink.push_mode(mode);
     }
+}
+
+/// Linux's timing for an established format DMT does not list, by its byte and bit:
+/// Linux DRM's (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`)
+/// and, for 1152 × 870, fbdev's Macintosh mode (`drivers/video/fbdev/macmodes.c:89`–`:91`).
+/// The rate is the nominal one Table 3.18 names.
+fn linux_non_dmt_mode(byte_off: usize, mask: u8) -> Option<VideoMode> {
+    // (byte, bit mask, width, height, rate, pixel clock kHz, h front porch, h sync,
+    //  h blank, v front porch, v sync, v blank, h sync positive, v sync positive)
+    type Timing = (
+        usize,
+        u8,
+        u16,
+        u16,
+        u16,
+        u32,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        bool,
+        bool,
+    );
+    const TIMINGS: &[Timing] = &[
+        // DRM: 720, 738, 846, 900 / 400, 412, 414, 449; -hsync +vsync
+        (
+            0x23, 0x80, 720, 400, 70, 28_320, 18, 108, 180, 12, 2, 49, false, true,
+        ),
+        // DRM: 720, 738, 846, 900 / 400, 421, 423, 449; -hsync -vsync
+        (
+            0x23, 0x40, 720, 400, 88, 35_500, 18, 108, 180, 21, 2, 49, false, false,
+        ),
+        // DRM: 640, 704, 768, 864 / 480, 483, 486, 525; -hsync -vsync
+        (
+            0x23, 0x10, 640, 480, 67, 30_240, 64, 64, 224, 3, 3, 45, false, false,
+        ),
+        // DRM: 832, 864, 928, 1152 / 624, 625, 628, 667; -hsync -vsync
+        (
+            0x24, 0x20, 832, 624, 75, 57_284, 32, 64, 320, 1, 3, 43, false, false,
+        ),
+        // fbdev mac18: 10000 ps; left 128, right 48, hsync 128 / upper 39, lower 3,
+        // vsync 3; +hsync +vsync
+        (
+            0x25, 0x80, 1152, 870, 75, 100_000, 48, 128, 304, 3, 3, 45, true, true,
+        ),
+    ];
+    TIMINGS.iter().find(|t| (t.0, t.1) == (byte_off, mask)).map(
+        |&(_, _, w, h, rate, pc, hfp, hsw, hb, vfp, vsw, vb, hp, vp)| {
+            VideoMode::new(w, h, rate, false)
+                .with_detailed_timing(
+                    pc,
+                    hfp,
+                    hsw,
+                    vfp,
+                    vsw,
+                    0,
+                    0,
+                    StereoMode::None,
+                    Some(SyncDefinition::DigitalSeparate {
+                        h_sync_positive: hp,
+                        v_sync_positive: vp,
+                    }),
+                )
+                .with_h_blank(hb)
+                .with_v_blank(vb)
+        },
+    )
 }
 
 /// The DMT mode an established timing stands for, without a source: an established timing
@@ -766,10 +842,13 @@ pub(crate) fn is_timing_descriptor(slot: &[u8]) -> bool {
 #[cfg(any(feature = "alloc", feature = "std"))]
 mod tests {
     use crate::capabilities::base::BaseBlockHandler;
+    use crate::model::capabilities::SyncDefinition;
     use crate::model::capabilities::{DisplayCapabilities, ModeSource, RefreshRate, VideoMode};
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionHandler;
-    use crate::model::options::{DtdBorderPolicy, DtdBorderReading};
+    use crate::model::options::{
+        DecodeEnv, DecodeOptions, DtdBorderPolicy, DtdBorderReading, EstablishedNonDmt,
+    };
     use crate::model::prelude::Vec;
 
     #[test]
@@ -843,6 +922,89 @@ mod tests {
                 VideoMode::new(832, 624, 75u32, false),
                 VideoMode::new(1152, 870, 75u32, false),
             ]
+        );
+    }
+
+    fn established_with(base: &[u8; 128], options: DecodeOptions) -> DisplayCapabilities {
+        let mut caps = DisplayCapabilities::default();
+        super::decode_established_timings(
+            base,
+            &mut caps,
+            DecodeEnv::new(options, Default::default()),
+        );
+        caps
+    }
+
+    #[test]
+    fn the_non_dmt_established_timings_can_carry_linux_timings() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x80 | 0x40 | 0x10; // 720x400@70, 720x400@88, 640x480@67
+        base[0x24] = 0x20; // 832x624@75
+        base[0x25] = 0x80; // 1152x870@75
+        let options =
+            DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
+        let caps = established_with(&base, options);
+
+        // (width, height, nominal rate, pixel clock kHz, h total, v total)
+        let expected = [
+            (720, 400, 70, 28_320, 900, 449),
+            (720, 400, 88, 35_500, 900, 449),
+            (640, 480, 67, 30_240, 864, 525),
+            (832, 624, 75, 57_284, 1152, 667),
+            (1152, 870, 75, 100_000, 1456, 915),
+        ];
+        assert_eq!(caps.supported_modes.len(), expected.len());
+        for (mode, &(w, h, rate, pc, h_total, v_total)) in
+            caps.supported_modes.iter().zip(&expected)
+        {
+            assert_eq!((mode.width, mode.height), (w, h));
+            assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(rate)));
+            assert_eq!(mode.pixel_clock_khz, Some(pc));
+            assert_eq!(mode.h_blank.map(|b| mode.width + b), Some(h_total));
+            assert_eq!(mode.v_blank.map(|b| mode.height + b), Some(v_total));
+            assert_eq!(mode.source, None);
+            // The timing's own rate is the nominal one, to the hertz.
+            let total = h_total as u64 * v_total as u64;
+            let actual = (pc as u64 * 1000 + total / 2) / total;
+            assert_eq!(actual, rate as u64, "{w}x{h}@{rate}");
+        }
+        // Sync polarities: 720x400@70 is -hsync +vsync, 1152x870 +/+, the rest -/-.
+        let sync = |m: &VideoMode| m.sync;
+        assert_eq!(
+            sync(&caps.supported_modes[0]),
+            Some(SyncDefinition::DigitalSeparate {
+                h_sync_positive: false,
+                v_sync_positive: true
+            })
+        );
+        assert_eq!(
+            sync(&caps.supported_modes[4]),
+            Some(SyncDefinition::DigitalSeparate {
+                h_sync_positive: true,
+                v_sync_positive: true
+            })
+        );
+        for mode in &caps.supported_modes[1..4] {
+            assert_eq!(
+                sync(mode),
+                Some(SyncDefinition::DigitalSeparate {
+                    h_sync_positive: false,
+                    v_sync_positive: false
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn linux_timings_leave_the_vesa_bits_as_dmt() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x20; // 640x480@60, DMT 0x04
+        let options =
+            DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
+        let caps = established_with(&base, options);
+        assert_eq!(
+            caps.supported_modes,
+            [super::established_dmt_mode(0x04).unwrap()]
         );
     }
 

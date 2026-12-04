@@ -27,6 +27,9 @@ pub struct DecodeOptions {
     pub vic39_dtd: Vic39Dtd,
     /// Whether the established 1024 × 768 @ 87 Hz timing is interlaced.
     pub established_interlaced: EstablishedInterlaced,
+    /// What the established timings VESA DMT does not list carry: size and rate only, or
+    /// Linux's timings.
+    pub established_non_dmt: EstablishedNonDmt,
     /// Whether the rate of an interlaced Detailed Timing Descriptor or DisplayID detailed
     /// timing includes the half line of the frame total.
     pub interlaced_rate_half_line: InterlacedRateHalfLine,
@@ -44,6 +47,7 @@ impl DecodeOptions {
             type_iii_rate_policy: TypeIiiRatePolicy::Unsettled,
             vic39_dtd: Vic39Dtd::Recognise,
             established_interlaced: EstablishedInterlaced::Interlaced,
+            established_non_dmt: EstablishedNonDmt::SizeAndRate,
             interlaced_rate_half_line: InterlacedRateHalfLine::Include,
             type_iii_interlace: TypeIiiInterlace::Honour,
         }
@@ -85,6 +89,13 @@ impl DecodeOptions {
     /// Sets the established-timing interlace setting, returning the updated options.
     pub const fn with_established_interlaced(mut self, setting: EstablishedInterlaced) -> Self {
         self.established_interlaced = setting;
+        self
+    }
+
+    /// Sets the setting for the established timings DMT does not list, returning the updated
+    /// options.
+    pub const fn with_established_non_dmt(mut self, setting: EstablishedNonDmt) -> Self {
+        self.established_non_dmt = setting;
         self
     }
 
@@ -223,6 +234,33 @@ pub enum EstablishedInterlaced {
     Progressive,
 }
 
+/// What the five established timings VESA DMT does not list carry.
+///
+/// They are 720 × 400 @ 70 Hz (byte `0x23`, bit 7) and @ 88 Hz (bit 6), 640 × 480 @ 67 Hz
+/// (bit 4), 832 × 624 @ 75 Hz (byte `0x24`, bit 5) and 1152 × 870 @ 75 Hz (byte `0x25`,
+/// bit 7): VESA E-EDID A.2 Table 3.18 names their format and source (IBM, Apple) and gives
+/// no timing, and the implementations that give one disagree.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EstablishedNonDmt {
+    /// Size and rate only, as the EDID and the standard give them: no pixel clock or
+    /// blanking. NVIDIA open-gpu-kernel-modules emits no mode for them (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`) and libdisplay-info keeps
+    /// them as flags (`548330bca9bd`, `include/libdisplay-info/edid.h:277`–`:298`).
+    #[default]
+    SizeAndRate,
+    /// The timings Linux gives them: Linux DRM's for the four 720 × 400, 640 × 480 and
+    /// 832 × 624 formats (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`,
+    /// `:726`–`:728`, the X server's values: `3e446104fe60`,
+    /// `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`), and fbdev's Macintosh mode for
+    /// 1152 × 870, since DRM reads that bit as 1152 × 864 (`drivers/video/fbdev/macmodes.c:89`–
+    /// `:91`), as edid-decode does (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:243`–`:247`). Rates stay the nominal ones.
+    LinuxTimings,
+}
+
 /// Whether the refresh rate of an interlaced Detailed Timing Descriptor or DisplayID
 /// detailed timing includes the half line of the frame total.
 ///
@@ -309,6 +347,7 @@ mod tests {
             options.established_interlaced,
             EstablishedInterlaced::Interlaced
         );
+        assert_eq!(options.established_non_dmt, EstablishedNonDmt::SizeAndRate);
         assert_eq!(
             options.interlaced_rate_half_line,
             InterlacedRateHalfLine::Include
@@ -328,6 +367,7 @@ mod tests {
             .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame))
             .with_vic39_dtd(Vic39Dtd::Never)
             .with_established_interlaced(EstablishedInterlaced::Progressive)
+            .with_established_non_dmt(EstablishedNonDmt::LinuxTimings)
             .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
             .with_type_iii_interlace(TypeIiiInterlace::Ignore);
         assert_eq!(
@@ -347,6 +387,7 @@ mod tests {
             options.established_interlaced,
             EstablishedInterlaced::Progressive
         );
+        assert_eq!(options.established_non_dmt, EstablishedNonDmt::LinuxTimings);
         assert_eq!(
             options.interlaced_rate_half_line,
             InterlacedRateHalfLine::Omit

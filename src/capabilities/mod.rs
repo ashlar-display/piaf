@@ -1883,6 +1883,36 @@ mod merge_tests {
     }
 
     #[test]
+    fn the_non_dmt_established_timings_take_linux_timings_when_set() {
+        use crate::model::options::EstablishedNonDmt;
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x23] = 0x80; // established: 720 × 400 @ 70 Hz
+        seal(&mut bytes);
+        let options =
+            DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps =
+            capabilities_from_edid_static_with_options::<8, _>(&parsed, STANDARD_HANDLERS, options);
+        let (count, mode) = matching(&mut caps.iter_modes(), |m| m.width == 720);
+        assert_eq!(count, 1);
+        assert_eq!(mode.unwrap().pixel_clock_khz, Some(28_320));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            assert_eq!(caps.supported_modes.len(), 1);
+            assert_eq!(caps.supported_modes[0].pixel_clock_khz, Some(28_320));
+        }
+        // By default it carries size and rate only.
+        for_each_pipeline(&bytes, |modes| {
+            let (count, mode) = matching(modes, |m| m.width == 720);
+            assert_eq!(count, 1);
+            assert_eq!(mode, Some(&VideoMode::new(720, 400, 70u32, false)));
+        });
+    }
+
+    #[test]
     fn an_unlisted_vic_39_dtd_does_not_replace_the_sinks_vic_20() {
         // VIC 20 is 1080i50 with 1125 lines; the DTD, read without VIC 39, has 1251.
         let bytes = edid_with_cta_dtd(&[20], &DTD_VIC39);
