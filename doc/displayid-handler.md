@@ -69,7 +69,7 @@ Stored under tag `0x70` in `DisplayCapabilities::extension_data`:
 | Field          | Type | Description                                                          |
 |----------------|------|----------------------------------------------------------------------|
 | `version`      | `u8` | Version byte from the section header (0x10–0x1F = v1.x, 0x20 = v2.x) |
-| `product_type` | `u8` | Display product primary use case, bits 2:0 of header byte 3          |
+| `product_type` | `u8` | Display product primary use case, header byte 3                      |
 
 ## Extracted identification data
 
@@ -343,12 +343,12 @@ Each 128-byte EDID extension block carrying DisplayID has the following structur
 ```
 Byte 0:         0x70 (EDID extension tag)
 Byte 1:         DisplayID version/revision
-Byte 2:         Section byte count N (data block payload bytes in this fragment; max 122)
-Byte 3:         Bits [7:3] = continuation block count
-                Bits [2:0] = display product primary use case
-Bytes 4..4+N-1: DisplayID data blocks
-Byte 4+N:       DisplayID section checksum (sum of bytes 1..=4+N must be 0 mod 256)
-Bytes 4+N+1..126: Padding zeros
+Byte 2:         Section byte count N (data block payload bytes in this fragment; max 121)
+Byte 3:         Display product primary use case
+Byte 4:         Continuation block count
+Bytes 5..5+N-1: DisplayID data blocks
+Byte 5+N:       DisplayID section checksum (sum of bytes 1..=5+N must be 0 mod 256)
+Bytes 5+N+1..126: Padding zeros
 Byte 127:       EDID extension block checksum (sum of all 128 bytes must be 0 mod 256)
 ```
 

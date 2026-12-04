@@ -105,29 +105,31 @@ fn for_each_data_block(payload: &[u8], mut f: impl FnMut(u8, u8, &[u8])) {
     }
 }
 
-/// Parses the 4-byte section header common to all DisplayID fragments.
+/// Parses the section header common to all DisplayID fragments.
+///
+/// The header is bytes 1–4 of the extension block, after the `0x70` tag at byte 0, and
+/// the data blocks start at byte 5.
 ///
 /// Returns `(version, section_byte_count, product_type, extension_count)`.
 /// - `version`: byte 1 of the block (DisplayID version/revision)
 /// - `section_byte_count`: byte 2, count of data block bytes in this fragment
-/// - `product_type`: bits 2:0 of byte 3 (display product primary use case)
-/// - `extension_count`: bits 7:3 of byte 3 (number of continuation blocks after the first)
+/// - `product_type`: byte 3 (display product primary use case)
+/// - `extension_count`: byte 4 (number of continuation blocks after the first)
 const fn parse_section_header(block: &[u8; 128]) -> (u8, u8, u8, u8) {
     let version = block[1];
     let section_byte_count = block[2];
-    let packed = block[3];
-    let product_type = packed & 0x07;
-    let extension_count = (packed >> 3) & 0x1F;
+    let product_type = block[3];
+    let extension_count = block[4];
     (version, section_byte_count, product_type, extension_count)
 }
 
 /// Returns the data-block payload slice for a single DisplayID fragment.
 ///
-/// Extracts `block[4..end]` where `end = min(4 + section_byte_count, 127)`.
+/// Extracts `block[5..end]` where `end = min(5 + section_byte_count, 127)`.
 fn fragment_payload(block: &[u8; 128]) -> &[u8] {
     let section_byte_count = block[2] as usize;
-    let end = (4 + section_byte_count).min(127);
-    if end > 4 { &block[4..end] } else { &[] }
+    let end = (5 + section_byte_count).min(127);
+    if end > 5 { &block[5..end] } else { &[] }
 }
 
 /// Validates the DisplayID section checksum for `block`.
@@ -138,12 +140,12 @@ fn fragment_payload(block: &[u8; 128]) -> &[u8] {
 /// Returns `Some(EdidWarning::DisplayIdChecksumMismatch)` when the checksum byte does not
 /// bring the sum of `block[1..=checksum_pos]` to zero mod 256.
 ///
-/// The checksum byte sits at `block[4 + section_byte_count]`, immediately after the data
-/// blocks. A valid section holds at most 122 data bytes, placing the checksum no later
+/// The checksum byte sits at `block[5 + section_byte_count]`, immediately after the data
+/// blocks. A valid section holds at most 121 data bytes, placing the checksum no later
 /// than byte 126.
 fn check_displayid_section(block: &[u8; 128]) -> Option<EdidWarning> {
     let n = block[2] as usize;
-    let checksum_pos = 4 + n;
+    let checksum_pos = 5 + n;
     if checksum_pos > 126 {
         return Some(EdidWarning::DisplayIdSectionBytesOutOfRange(block[2]));
     }
