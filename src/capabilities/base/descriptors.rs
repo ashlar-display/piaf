@@ -4,6 +4,7 @@ use crate::model::capabilities::VideoMode;
 use crate::model::color::ChromaticityPoint;
 use crate::model::color::{ColorManagementData, DcmChannel, DisplayGamma, WhitePoint};
 use crate::model::manufacture::MonitorString;
+use crate::model::options::{DecodeEnv, EstablishedIiiVersion};
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
     TimingFormula,
@@ -220,14 +221,20 @@ const ET3_DMT_IDS: &[(usize, u8, u16)] = &[
 /// CVT 3-Byte Code (`0xF8`), and Additional Standard Timing (`0xFA`).
 ///
 /// Non-mode-producing descriptor types are handled by [`decode_descriptors_meta`].
-pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink) {
+///
+/// An Established Timings III descriptor is read in every EDID version, or only from EDID 1.4
+/// when `env.options.established_iii_version` is `FromEdid14`.
+pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink, env: DecodeEnv) {
+    // The parser accepts EDID version 1 only, so the revision (byte 19) decides.
+    let read_et3 =
+        env.options.established_iii_version == EstablishedIiiVersion::AnyVersion || base[19] >= 4;
     for i in 0..4 {
         let offset = 0x36 + (i * 18);
         let descriptor = &base[offset..offset + 18];
 
         // Established Timings III Descriptor: tag 0xF7
         // Byte 5 must be revision 0x0A. Bytes 6-11 are a 44-bit timing bitmap.
-        if descriptor[0..5] == [0x00, 0x00, 0x00, 0xF7, 0x00] && descriptor[5] == 0x0A {
+        if read_et3 && descriptor[0..5] == [0x00, 0x00, 0x00, 0xF7, 0x00] && descriptor[5] == 0x0A {
             for &(byte_off, mask, dmt_id) in ET3_DMT_IDS {
                 if descriptor[byte_off] & mask != 0 {
                     // Every ID in `ET3_DMT_IDS` is in the DMT table (`every_et3_bit_is_a_dmt_entry`).
@@ -448,6 +455,45 @@ mod tests {
             let expected = established_dmt_mode(id).expect("a DMT ID");
             assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
         }
+    }
+
+    #[test]
+    fn et3_can_be_read_from_edid_1_4_only() {
+        use crate::model::options::{DecodeEnv, DecodeOptions, EstablishedIiiVersion};
+        let mut base = [0u8; 128];
+        base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00]);
+        base[0x3B] = 0x0A;
+        base[0x3C] = 0x02; // 1024x768@85, DMT 0x13
+        base[18] = 1;
+        let decode = |base: &[u8; 128], setting| {
+            let mut caps = DisplayCapabilities::default();
+            let options = DecodeOptions::new().with_established_iii_version(setting);
+            super::decode_descriptors_modes(
+                base,
+                &mut caps,
+                DecodeEnv::new(options, Default::default()),
+            );
+            caps.supported_modes
+        };
+        let dmt_0x13 = established_dmt_mode(0x13).unwrap();
+        for revision in [3, 4] {
+            base[19] = revision;
+            assert_eq!(
+                decode(&base, EstablishedIiiVersion::AnyVersion),
+                core::slice::from_ref(&dmt_0x13),
+                "1.{revision}"
+            );
+        }
+        base[19] = 3;
+        assert_eq!(
+            decode(&base, EstablishedIiiVersion::FromEdid14),
+            &[] as &[VideoMode]
+        );
+        base[19] = 4;
+        assert_eq!(
+            decode(&base, EstablishedIiiVersion::FromEdid14),
+            core::slice::from_ref(&dmt_0x13)
+        );
     }
 
     #[test]

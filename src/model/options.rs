@@ -33,6 +33,8 @@ pub struct DecodeOptions {
     /// Whether the established 1152 × 870 @ 75 Hz timing is read as named or as VESA DMT
     /// 1152 × 864 @ 75 Hz.
     pub established_1152x870: Established1152x870,
+    /// In which EDID versions an Established Timings III descriptor is read.
+    pub established_iii_version: EstablishedIiiVersion,
     /// Whether the rate of an interlaced Detailed Timing Descriptor or DisplayID detailed
     /// timing includes the half line of the frame total.
     pub interlaced_rate_half_line: InterlacedRateHalfLine,
@@ -52,6 +54,7 @@ impl DecodeOptions {
             established_interlaced: EstablishedInterlaced::Interlaced,
             established_non_dmt: EstablishedNonDmt::SizeAndRate,
             established_1152x870: Established1152x870::AsNamed,
+            established_iii_version: EstablishedIiiVersion::AnyVersion,
             interlaced_rate_half_line: InterlacedRateHalfLine::Include,
             type_iii_interlace: TypeIiiInterlace::Honour,
         }
@@ -107,6 +110,13 @@ impl DecodeOptions {
     /// options.
     pub const fn with_established_1152x870(mut self, setting: Established1152x870) -> Self {
         self.established_1152x870 = setting;
+        self
+    }
+
+    /// Sets the EDID versions an Established Timings III descriptor is read in, returning the
+    /// updated options.
+    pub const fn with_established_iii_version(mut self, setting: EstablishedIiiVersion) -> Self {
+        self.established_iii_version = setting;
         self
     }
 
@@ -293,6 +303,29 @@ pub enum Established1152x870 {
     Dmt1152x864,
 }
 
+/// In which EDID versions an Established Timings III descriptor (tag `0xF7`) is read.
+///
+/// VESA E-EDID A.2 defines the descriptor for EDID 1.4 (§3.10.3.9) and says nothing of one in
+/// an older EDID.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EstablishedIiiVersion {
+    /// In every EDID version, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:3935`–`:3962`), the X server (`3e446104fe60`,
+    /// `hw/xfree86/modes/xf86EdidModes.c:750`–`:770`), edid-decode (v4l-utils
+    /// `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:1269`–`:1282`, which flags it
+    /// below 1.4 as a conformance failure) and libdisplay-info (`548330bca9bd`,
+    /// `edid.c:826`, likewise) read it.
+    #[default]
+    AnyVersion,
+    /// Only in EDID 1.4 and later, as NVIDIA open-gpu-kernel-modules does ("ESTIII block in
+    /// ldd only supported in EDID1.4 and above": `a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:367`–`:369`).
+    FromEdid14,
+}
+
 /// Whether the refresh rate of an interlaced Detailed Timing Descriptor or DisplayID
 /// detailed timing includes the half line of the frame total.
 ///
@@ -382,6 +415,10 @@ mod tests {
         assert_eq!(options.established_non_dmt, EstablishedNonDmt::SizeAndRate);
         assert_eq!(options.established_1152x870, Established1152x870::AsNamed);
         assert_eq!(
+            options.established_iii_version,
+            EstablishedIiiVersion::AnyVersion
+        );
+        assert_eq!(
             options.interlaced_rate_half_line,
             InterlacedRateHalfLine::Include
         );
@@ -402,6 +439,7 @@ mod tests {
             .with_established_interlaced(EstablishedInterlaced::Progressive)
             .with_established_non_dmt(EstablishedNonDmt::LinuxTimings)
             .with_established_1152x870(Established1152x870::Dmt1152x864)
+            .with_established_iii_version(EstablishedIiiVersion::FromEdid14)
             .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
             .with_type_iii_interlace(TypeIiiInterlace::Ignore);
         assert_eq!(
@@ -425,6 +463,10 @@ mod tests {
         assert_eq!(
             options.established_1152x870,
             Established1152x870::Dmt1152x864
+        );
+        assert_eq!(
+            options.established_iii_version,
+            EstablishedIiiVersion::FromEdid14
         );
         assert_eq!(
             options.interlaced_rate_half_line,

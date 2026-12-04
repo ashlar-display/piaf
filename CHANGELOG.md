@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:678`–`:682`, `:735`–`:737`), the X server
   (`3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:266`–`:270`, `:294`) and fbdev
   (`drivers/video/fbdev/core/fbmon.c:490`–`:493`) do.
+- **`DecodeOptions::established_iii_version`** (`EstablishedIiiVersion`), a setting for the
+  EDID versions an Established Timings III descriptor is read in. E-EDID A.2 defines it for
+  EDID 1.4 (§3.10.3.9) and says nothing of an older EDID. `AnyVersion`, the default, reads it
+  in every version, as Linux DRM (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:3935`–`:3962`),
+  the X server (`3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:750`–`:770`), edid-decode
+  and libdisplay-info do, and as piaf did; `FromEdid14` reads it only from EDID 1.4, as
+  NVIDIA open-gpu-kernel-modules does (`a4b95f6a2db0`
+  `src/common/modeset/timing/nvt_edid.c:367`–`:369`).
 
 ### Changed
 
