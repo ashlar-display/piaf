@@ -313,7 +313,7 @@ Fields decoded by `BaseBlockHandler`:
 | Color encoding              | byte `0x18` bits 4–3                 | RGB/YCbCr variants for EDID 1.4+ digital; analog color type otherwise                                |
 | Established timings I/II    | bytes `0x23`–`0x25`                  | Bitmap of 17 legacy modes decoded as `VideoMode` entries                                             |
 | Established timings III     | descriptor `0xF7`                    | Extended bitmap of 44 additional VESA modes                                                          |
-| Standard timings            | bytes `0x26`–`0x35`                  | Up to 8 resolution + refresh rate pairs decoded as `VideoMode` entries                               |
+| Standard timings            | bytes `0x26`–`0x35`                  | Up to 8 codes as `VideoMode` entries; a DMT code with its DMT timing                                 |
 | Detailed timing descriptors | slots `0x36`, `0x48`, `0x5A`, `0x6C` | Full DTD parameters decoded as `VideoMode`; the first is `preferred_timing`, with its image size in `preferred_image_size_mm` (EDID 1.4+, or 1.3 and earlier with the preferred-timing bit) |
 | Monitor name                | descriptor `0xFC`                    | Display name string                                                                                  |
 | Serial number string        | descriptor `0xFF`                    | Serial number as text                                                                                |

@@ -9,7 +9,7 @@ use crate::model::options::{
     Established1152x870, EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding,
     InterlaceReading, InterlacedRateHalfLine, Scan, Vic39Dtd,
 };
-use display_types::cea861::dmt_to_mode;
+use display_types::cea861::{dmt_id_from_std_code, dmt_to_mode};
 
 /// Decodes the established timings bitmap (bytes 0x23–0x25, 17 predefined modes).
 ///
@@ -80,7 +80,7 @@ pub(super) fn decode_established_timings(
         let linux_non_dmt =
             dmt_id.is_none() && env.options.established_non_dmt == EstablishedNonDmt::LinuxTimings;
         let mode = match dmt_id {
-            Some(id) if !progressive_87 => established_dmt_mode(id),
+            Some(id) if !progressive_87 => dmt_mode_without_source(id),
             None if linux_non_dmt => linux_non_dmt_mode(byte_off, mask),
             _ => None,
         }
@@ -163,37 +163,56 @@ fn linux_non_dmt_mode(byte_off: usize, mask: u8) -> Option<VideoMode> {
     )
 }
 
-/// The DMT mode an established timing stands for, without a source: an established timing
-/// is not a DMT ID reference.
-pub(super) fn established_dmt_mode(id: u16) -> Option<VideoMode> {
+/// The DMT mode an established or standard timing stands for, without a source: neither is
+/// a DMT ID reference.
+pub(super) fn dmt_mode_without_source(id: u16) -> Option<VideoMode> {
     dmt_to_mode(id).map(|mut mode| {
         mode.source = None;
         mode
     })
 }
 
-/// Decodes a single 2-byte standard timing entry into a [`VideoMode`].
+/// Decodes a single 2-byte standard timing entry into a [`VideoMode`], in an EDID of
+/// `version` (byte 12h, byte 13h).
 ///
 /// Returns `None` for unused entries (`0x01 0x01` or a zero first byte).
-pub(super) fn decode_standard_timing_entry(b1: u8, b2: u8) -> Option<VideoMode> {
+///
+/// A code VESA DMT lists is its DMT entry, with the entry's timing and no source
+/// (`dmt_id_from_std_code`, DMT 1.13 Table 2-1): VESA E-EDID A.2 §3.9 identifies a standard
+/// timing by its code, as edid-decode (v4l-utils `d2e8924`,
+/// `utils/edid-decode/parse-base-block.cpp:612`), fbdev (Linux `4dce97c6c265`,
+/// `drivers/video/fbdev/core/fbmon.c:504`–`:516`) and libdisplay-info (`548330b`,
+/// `dmt.c:59`–`:67`) match it. That holds in every EDID version: edid-decode and fbdev look
+/// the code up before reading the aspect by version, and libdisplay-info has no version
+/// rule. Any other code is its size and rate only (`VideoMode::new`), its height from the
+/// aspect bits (E-EDID Table 3.19); aspect `00` is 16:10, or 1:1 before EDID 1.3 (note 2 of
+/// Table 3.19; edid-decode `:620`–`:628`, fbdev `:526`–`:530`, Linux
+/// `drivers/gpu/drm/drm_edid.c:3431`–`:3435`, NVIDIA open-gpu-kernel-modules `a4b95f6a2db0`
+/// `src/common/modeset/timing/nvt_edid.c:420`).
+pub(super) fn decode_standard_timing_entry(b1: u8, b2: u8, version: (u8, u8)) -> Option<VideoMode> {
     if (b1 == 0x01 && b2 == 0x01) || b1 == 0x00 {
         return None;
     }
+    if let Some(id) = dmt_id_from_std_code([b1, b2]) {
+        return dmt_mode_without_source(id);
+    }
     let w = (b1 as u16 + 31) * 8;
     let h = match (b2 >> 6) & 0x03 {
-        0x00 => (w * 10) / 16, // 16:10
-        0x01 => (w * 3) / 4,   // 4:3
-        0x02 => (w * 4) / 5,   // 5:4
-        _ => (w * 9) / 16,     // 16:9
+        0x00 if version < (1, 3) => w, // 1:1
+        0x00 => (w * 10) / 16,         // 16:10
+        0x01 => (w * 3) / 4,           // 4:3
+        0x02 => (w * 4) / 5,           // 5:4
+        _ => (w * 9) / 16,             // 16:9
     };
     Some(VideoMode::new(w, h, (b2 & 0x3F) as u16 + 60, false))
 }
 
 /// Decodes the eight standard timing descriptors (offsets 0x26–0x35, 2 bytes each).
 pub(super) fn decode_standard_timings(base: &[u8; 128], sink: &mut dyn ModeSink) {
+    let version = (base[0x12], base[0x13]);
     for i in 0..8 {
         let offset = 0x26 + (i * 2);
-        if let Some(mode) = decode_standard_timing_entry(base[offset], base[offset + 1]) {
+        if let Some(mode) = decode_standard_timing_entry(base[offset], base[offset + 1], version) {
             sink.push_mode(mode);
         }
     }
@@ -889,7 +908,7 @@ mod tests {
         // The VESA bits are their DMT entries, with the timing and without a source.
         let expected: Vec<VideoMode> = [0x04, 0x09, 0x10, 0x24]
             .into_iter()
-            .map(|id| super::established_dmt_mode(id).unwrap())
+            .map(|id| super::dmt_mode_without_source(id).unwrap())
             .collect();
         assert_eq!(caps.supported_modes, expected);
         for mode in &caps.supported_modes {
@@ -921,7 +940,7 @@ mod tests {
             base[byte] = mask;
             let mut caps = DisplayCapabilities::default();
             BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-            let expected = super::established_dmt_mode(id).expect("a DMT ID");
+            let expected = super::dmt_mode_without_source(id).expect("a DMT ID");
             assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
         }
     }
@@ -1047,7 +1066,7 @@ mod tests {
     fn the_1152x870_bit_can_be_read_as_dmt_0x15() {
         let mut base = [0u8; 128];
         base[0x25] = 0x80; // 1152x870@75
-        let dmt_0x15 = super::established_dmt_mode(0x15).unwrap();
+        let dmt_0x15 = super::dmt_mode_without_source(0x15).unwrap();
         assert_eq!((dmt_0x15.width, dmt_0x15.height), (1152, 864));
         for non_dmt in [
             EstablishedNonDmt::SizeAndRate,
@@ -1082,7 +1101,7 @@ mod tests {
         let caps = established_with(&base, omit);
         assert_eq!(
             caps.supported_modes,
-            [super::established_dmt_mode(0x04).unwrap()]
+            [super::dmt_mode_without_source(0x04).unwrap()]
         );
         // Read as DMT 0x15, the 1152x870 bit is not one of them.
         let caps = established_with(
@@ -1092,8 +1111,8 @@ mod tests {
         assert_eq!(
             caps.supported_modes,
             [
-                super::established_dmt_mode(0x04).unwrap(),
-                super::established_dmt_mode(0x15).unwrap()
+                super::dmt_mode_without_source(0x04).unwrap(),
+                super::dmt_mode_without_source(0x15).unwrap()
             ]
         );
     }
@@ -1107,7 +1126,7 @@ mod tests {
         let caps = established_with(&base, options);
         assert_eq!(
             caps.supported_modes,
-            [super::established_dmt_mode(0x04).unwrap()]
+            [super::dmt_mode_without_source(0x04).unwrap()]
         );
     }
 
@@ -1856,5 +1875,55 @@ mod tests {
                 h_sync_positive: true
             })
         );
+    }
+
+    #[test]
+    fn a_standard_timing_dmt_lists_is_its_dmt_entry() {
+        use super::{decode_standard_timing_entry, dmt_mode_without_source};
+        for (code, id) in [
+            ([0x61, 0x40], 0x10),
+            ([0xD1, 0xC0], 0x52),
+            ([0xE1, 0xC0], 0x54),
+        ] {
+            let mode = decode_standard_timing_entry(code[0], code[1], (1, 4)).unwrap();
+            assert_eq!(mode, dmt_mode_without_source(id).unwrap(), "{code:02x?}");
+            assert!(mode.pixel_clock_khz.is_some());
+            assert_eq!(mode.source, None);
+        }
+        // (81, 00)h is 1280 x 800 @ 60 Hz's code: DMT 0x1C, not the reduced-blanking 0x1B.
+        let mode = decode_standard_timing_entry(0x81, 0x00, (1, 4)).unwrap();
+        assert_eq!(mode, dmt_mode_without_source(0x1C).unwrap());
+    }
+
+    #[test]
+    fn a_dmt_code_is_its_dmt_entry_before_edid_1_3_too() {
+        use super::{decode_standard_timing_entry, dmt_mode_without_source};
+        // Aspect bits 00, which mean 1:1 before EDID 1.3; the code is DMT 0x1C's all the same.
+        let mode = decode_standard_timing_entry(0x81, 0x00, (1, 2)).unwrap();
+        assert_eq!(mode, dmt_mode_without_source(0x1C).unwrap());
+    }
+
+    #[test]
+    fn a_standard_timing_dmt_does_not_list_is_its_size_and_rate() {
+        use super::{decode_standard_timing_entry, dmt_id_from_std_code};
+        // (A9, 00)h: 1600 pixels, aspect 00, 60 Hz; no DMT entry has this code.
+        assert_eq!(dmt_id_from_std_code([0xA9, 0x00]), None);
+        let at_1_3 = decode_standard_timing_entry(0xA9, 0x00, (1, 3)).unwrap();
+        assert_eq!(at_1_3, VideoMode::new(1600, 1000, 60u32, false));
+        let at_1_2 = decode_standard_timing_entry(0xA9, 0x00, (1, 2)).unwrap();
+        assert_eq!(at_1_2, VideoMode::new(1600, 1600, 60u32, false));
+        // 1280 x 1024 (5:4) @ 70 Hz: a size DMT has, at a rate it has no code for.
+        let other_rate = decode_standard_timing_entry(0x81, 0x80 | 10, (1, 4)).unwrap();
+        assert_eq!(other_rate, VideoMode::new(1280, 1024, 70u32, false));
+    }
+
+    #[test]
+    fn unused_standard_timing_codes_decode_to_nothing() {
+        use super::decode_standard_timing_entry;
+        assert_eq!(decode_standard_timing_entry(0x01, 0x01, (1, 4)), None);
+        assert_eq!(decode_standard_timing_entry(0x00, 0x40, (1, 4)), None);
+        // Byte 1 01h with another byte 2 is 256 pixels (E-EDID Table 3.19).
+        let mode = decode_standard_timing_entry(0x01, 0x40, (1, 4)).unwrap();
+        assert_eq!(mode, VideoMode::new(256, 192, 60u32, false));
     }
 }

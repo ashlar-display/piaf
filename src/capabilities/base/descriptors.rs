@@ -244,7 +244,7 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
                 if descriptor[byte_off] & mask != 0 {
                     // Every ID in `ET3_DMT_IDS` is in the DMT table
                     // (`every_et3_bit_is_a_dmt_entry`).
-                    if let Some(mode) = super::timings::established_dmt_mode(dmt_id) {
+                    if let Some(mode) = super::timings::dmt_mode_without_source(dmt_id) {
                         sink.push_mode(mode);
                     }
                 }
@@ -306,6 +306,7 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
                 if let Some(mode) = super::timings::decode_standard_timing_entry(
                     descriptor[base_off],
                     descriptor[base_off + 1],
+                    version,
                 ) {
                     sink.push_mode(mode);
                 }
@@ -319,7 +320,7 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
 mod tests {
     use super::ET3_DMT_IDS;
     use crate::capabilities::base::BaseBlockHandler;
-    use crate::capabilities::base::timings::established_dmt_mode;
+    use crate::capabilities::base::timings::dmt_mode_without_source;
     use crate::model::capabilities::{DisplayCapabilities, RefreshRate, VideoMode};
     use crate::model::color::{ChromaticityPoint, DisplayGamma};
     use crate::model::extension::ExtensionHandler;
@@ -443,7 +444,7 @@ mod tests {
 
         let expected: Vec<VideoMode> = [0x13, 0x15, 0x23, 0x33]
             .into_iter()
-            .map(|id| established_dmt_mode(id).unwrap())
+            .map(|id| dmt_mode_without_source(id).unwrap())
             .collect();
         assert_eq!(caps.supported_modes, expected);
     }
@@ -458,7 +459,7 @@ mod tests {
             base[0x36 + byte] = mask;
             let mut caps = DisplayCapabilities::default();
             BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-            let expected = established_dmt_mode(id).expect("a DMT ID");
+            let expected = dmt_mode_without_source(id).expect("a DMT ID");
             assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
         }
     }
@@ -481,7 +482,7 @@ mod tests {
             );
             caps.supported_modes
         };
-        let dmt_0x13 = established_dmt_mode(0x13).unwrap();
+        let dmt_0x13 = dmt_mode_without_source(0x13).unwrap();
         for revision in [3, 4] {
             base[19] = revision;
             assert_eq!(
@@ -615,8 +616,8 @@ mod tests {
         assert_eq!(
             caps.supported_modes,
             [
-                established_dmt_mode(0x44).unwrap(),
-                established_dmt_mode(0x45).unwrap()
+                dmt_mode_without_source(0x44).unwrap(),
+                dmt_mode_without_source(0x45).unwrap()
             ]
         );
     }
@@ -643,14 +644,11 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1920, 1080, 60u32, false))
-        );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1280, 720, 60u32, false))
-        );
+        // Both codes are DMT's (0x52 and 0x55), so both carry its timing.
+        for id in [0x52, 0x55] {
+            let expected = dmt_mode_without_source(id).unwrap();
+            assert!(caps.supported_modes.contains(&expected), "DMT ID {id:#04x}");
+        }
     }
 
     #[test]

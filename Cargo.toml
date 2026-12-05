@@ -55,3 +55,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
+# Local display-types with the DMT code map, until display-types releases it. Not for CI.
+[patch.crates-io]
+display-types = { path = "../display-types" }
