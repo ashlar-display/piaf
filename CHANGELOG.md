@@ -43,10 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependent does:
   - Count on a standard timing's entry carrying the timing of the established timing, VIC
     or DTD naming the same mode, and on a DTD with another timing being a second entry.
-  - A custom handler that pushes a mode without a pixel clock through `ModeSink::push_mode`
-    into `DisplayCapabilities` now has it dropped when the same mode is already there, and
-    replaced by a later mode with a timing; before, only a mode equal in every field was
-    dropped.
+  - `DisplayCapabilities`' `ModeSink::push_mode` merges as `StaticDisplayCapabilities`'
+    does, so the two pipelines give the same modes: a mode pushed when the same mode is
+    already there is dropped, unless it is a DTD and the entry is not, or has a pixel clock
+    and the entry has none, when it takes the entry's place. Before, it dropped only a mode
+    equal in every field, so two declarations of one mode (an established timing and the
+    same DMT entry coded in DisplayID, say) were two entries. A custom handler pushing modes
+    into `DisplayCapabilities` sees the same merging.
 
 ### Added
 

@@ -18,14 +18,15 @@ pub use display_types::capabilities::DisplayCapabilities;
 /// [`ExtensionHandler`][crate::ExtensionHandler] and `StaticExtensionHandler` — write their output
 /// through this trait so the core parsing logic is shared across build configurations.
 pub trait ModeSink {
-    /// Push a decoded video mode. Implementations ignore duplicates, but differ in what a
-    /// duplicate is: [`DisplayCapabilities`] drops only a mode equal in every field (so two
-    /// timings for the same resolution and rate are both kept), `StaticDisplayCapabilities`
-    /// any mode with the same width, height, refresh rate and interlace flag (the first is
-    /// kept, except that a DTD-sourced mode replaces a matching entry from another source).
+    /// Push a decoded video mode. [`DisplayCapabilities`] and `StaticDisplayCapabilities`
+    /// merge it the same way: when an entry is the same mode (the same width, height and
+    /// scan, the rate to the hertz, and the same frame total where both are known), the
+    /// entry is kept and the new mode dropped, unless the new mode is a DTD and the entry
+    /// is not, or the new mode has a timing (a pixel clock) and the entry has none; then the
+    /// new mode takes its place.
     ///
-    /// `StaticDisplayCapabilities` recognises a DTD by its source (`ModeSource::Dtd`): a DTD
-    /// decoded without a block number has no source and replaces nothing, whereas
+    /// A DTD is recognised by its source (`ModeSource::Dtd`): a DTD decoded without a block
+    /// number has no source and takes over only an entry without a timing, whereas
     /// `DisplayCapabilities`' DTD decoder replaces a matching non-DTD entry either way. The
     /// built-in pipelines always supply block numbers.
     fn push_mode(&mut self, mode: VideoMode);
@@ -130,27 +131,14 @@ impl ModeSink for StaticContext<'_> {
 
 /// `ModeSink` implementation for `DisplayCapabilities` (alloc/std builds only).
 ///
-/// `push_mode` merges a mode with a timing and one without, as the static pipeline does: a
-/// mode without a timing (no pixel clock) is dropped when an entry is the same mode (see
-/// `same_mode`), and a mode with a timing takes over an entry without one. Otherwise it
-/// drops a mode equal in every field to one already present (full `PartialEq`, so modes
-/// with the same resolution and rate but different timing details are both kept).
+/// `push_mode` merges modes as the static pipeline does (`merge_mode`): a mode that is the
+/// same mode as an entry (`same_mode`) takes over the entry when it is a DTD and the entry
+/// is not, or has a timing (a pixel clock) and the entry has none, and is dropped otherwise.
 /// `push_warning` delegates to the inherent `push_warning` method from display-types.
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ModeSink for DisplayCapabilities {
     fn push_mode(&mut self, mode: VideoMode) {
-        if !has_timing(&mode) {
-            if !self.supported_modes.iter().any(|m| same_mode(m, &mode)) {
-                self.supported_modes.push(mode);
-            }
-            return;
-        }
-        let Some(mode) = replace_untimed(&mut self.supported_modes, mode) else {
-            return;
-        };
-        if !self.supported_modes.contains(&mode) {
-            self.supported_modes.push(mode);
-        }
+        merge_mode(&mut self.supported_modes, mode);
     }
 
     fn push_warning(&mut self, w: EdidWarning) {
@@ -444,28 +432,24 @@ pub(crate) fn has_timing(mode: &VideoMode) -> bool {
     mode.pixel_clock_khz.is_some()
 }
 
-/// If `mode` has a timing and an entry of `modes` is the same mode without one, puts `mode`
-/// in its place and returns `None`; otherwise hands `mode` back.
+/// Adds `mode` to `modes` by the "Merging" rule, as `StaticDisplayCapabilities::push_mode`
+/// does: if an entry is the same mode (`same_mode`), `mode` takes its place when it takes
+/// over (`takes_over`) and is dropped otherwise; if none is, it is appended.
 #[cfg(any(feature = "alloc", feature = "std"))]
-pub(crate) fn replace_untimed(modes: &mut [VideoMode], mode: VideoMode) -> Option<VideoMode> {
-    if !has_timing(&mode) {
-        return Some(mode);
-    }
-    match modes
-        .iter_mut()
-        .find(|m| !has_timing(m) && same_mode(m, &mode))
-    {
+pub(crate) fn merge_mode(modes: &mut crate::model::prelude::Vec<VideoMode>, mode: VideoMode) {
+    match modes.iter_mut().find(|m| same_mode(m, &mode)) {
         Some(existing) => {
-            *existing = mode;
-            None
+            if takes_over(&mode, existing) {
+                *existing = mode;
+            }
         }
-        None => Some(mode),
+        None => modes.push(mode),
     }
 }
 
-/// Whether `new` takes over `existing`, an entry that is the same mode, in the static
-/// pipeline's list: a DTD takes over an entry from any other source, and a mode with a
-/// timing takes over one without. Otherwise the first entry is kept.
+/// Whether `new` takes over `existing`, an entry that is the same mode: a DTD takes over an
+/// entry from any other source, and a mode with a timing takes over one without. Otherwise
+/// the first entry is kept.
 fn takes_over(new: &VideoMode, existing: &VideoMode) -> bool {
     let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));
     (is_dtd(new) && !is_dtd(existing)) || (has_timing(new) && !has_timing(existing))

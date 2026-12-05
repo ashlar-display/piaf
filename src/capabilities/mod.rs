@@ -1913,6 +1913,33 @@ mod merge_tests {
     }
 
     #[test]
+    fn two_timed_declarations_of_one_mode_keep_the_first_in_both_sinks() {
+        use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
+        // DMT 0x10 as an established timing (no source) and as a DisplayID-coded DMT ID:
+        // the same mode, both with a timing, differing in their source.
+        let established = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
+            m.source = None;
+            m
+        });
+        let coded = display_types::cea861::dmt_to_mode(0x10);
+        let (established, coded) = (established.unwrap(), coded.unwrap());
+        assert_ne!(established, coded);
+
+        let mut static_caps = StaticDisplayCapabilities::<4>::default();
+        static_caps.push_mode(established.clone());
+        static_caps.push_mode(coded.clone());
+        let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
+        assert_eq!((count, first), (1, Some(&established)));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let mut caps = DisplayCapabilities::default();
+            caps.push_mode(established.clone());
+            caps.push_mode(coded);
+            assert_eq!(caps.supported_modes, [established]);
+        }
+    }
+
+    #[test]
     fn an_established_and_a_standard_timing_of_one_mode_merge_into_the_timed_one() {
         let mut bytes = base_block_with_dtd(&[0u8; 18]);
         bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz, DMT 0x10

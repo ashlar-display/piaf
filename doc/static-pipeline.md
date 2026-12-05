@@ -149,10 +149,12 @@ pub trait ModeSink {
 ```
 
 `StaticDisplayCapabilities` merges modes as the "Merging" rule of the architecture document
-says (the same width, height and scan, the rate to the hertz, and the frame total): the first
-entry for a given mode wins.
-A DTD-derived mode with full timing detail therefore takes precedence over a later SVD-derived
-mode with sparse timing detail.
+says (the same width, height and scan, the rate to the hertz, and the frame total), as
+`DisplayCapabilities` does: the first entry for a given mode is kept, unless a later one is a
+DTD and the entry is not, or has a timing (a pixel clock) and the entry has none, in which
+case the later one takes its place. So a DTD takes over an earlier established, standard or
+SVD entry for its mode, and an established timing's DMT timing takes over an earlier standard
+timing known by its size and rate only.
 
 ### Pre-built statics
 
