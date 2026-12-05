@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:686`–`:797`), the X server (`3e446104fe60`
   `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`, `:686`–`:748`), NVIDIA
   open-gpu-kernel-modules (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:50`–`:131`),
-  fbdev (`drivers/video/fbdev/core/fbmon.c:430`–`:489`) and edid-decode (v4l-utils
+  fbdev (`4dce97c6c265` `drivers/video/fbdev/core/fbmon.c:430`–`:489`) and edid-decode (v4l-utils
   `d2e89246cefc` `utils/edid-decode/parse-base-block.cpp:248`–`:333`). No established mode
   has a `source`, as the 87 Hz one had none: an established timing is not a DMT ID
   reference. The five IBM and Apple formats DMT does not list (720 × 400 @ 70 and 88 Hz,
@@ -62,8 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`), and 1152 × 870 the
   Macintosh mode edid-decode gives it (v4l-utils `d2e89246cefc`
   `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's
-  `drivers/video/fbdev/macmodes.c:89`–`:91`). For what Linux and the X server decode, combine
-  it with `Established1152x870::Dmt1152x864`: they read the 1152 × 870 bit as DMT 0x15.
+  (Linux `4dce97c6c265`) `drivers/video/fbdev/macmodes.c:89`–`:91`). For what Linux and the
+  X server decode, combine it with `Established1152x870::Dmt1152x864`: they read the
+  1152 × 870 bit as DMT 0x15.
   `Omit` decodes no mode for them, as NVIDIA open-gpu-kernel-modules does
   (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`;
   `src/common/modeset/timing/nvtiming.h:2928`). The default is chosen: no two independent
@@ -76,7 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Dmt1152x864` reads it as VESA DMT 0x15, 1152 × 864 @ 75 Hz with its timing, as Linux DRM
   (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:678`–`:682`, `:735`–`:737`), the X server
   (`3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:266`–`:270`, `:294`) and fbdev
-  (`drivers/video/fbdev/core/fbmon.c:490`–`:493`) do.
+  (`4dce97c6c265` `drivers/video/fbdev/core/fbmon.c:490`–`:493`) do.
 - **`DecodeOptions::established_iii_version`** (`EstablishedIiiVersion`), a setting for the
   EDID versions an Established Timings III descriptor is read in. E-EDID A.2 defines it for
   EDID 1.4 (§3.10.3.9) and says nothing of an older EDID. `AnyVersion`, the default, reads it

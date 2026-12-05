@@ -27,8 +27,8 @@ pub struct DecodeOptions {
     pub vic39_dtd: Vic39Dtd,
     /// Whether the established 1024 × 768 @ 87 Hz timing is interlaced.
     pub established_interlaced: EstablishedInterlaced,
-    /// What the established timings VESA DMT does not list carry: size and rate only, or
-    /// Linux's timings.
+    /// What the established timings VESA DMT does not list carry: size and rate only,
+    /// Linux's timings, or no mode.
     pub established_non_dmt: EstablishedNonDmt,
     /// Whether the established 1152 × 870 @ 75 Hz timing is read as named or as VESA DMT
     /// 1152 × 864 @ 75 Hz.
@@ -268,7 +268,8 @@ pub enum EstablishedInterlaced {
 /// edid-decode's, not theirs.
 ///
 /// One reading is not offered, as piaf does not compute GTF timings: fbdev computes a VESA
-/// GTF timing for the four it decodes (`drivers/video/fbdev/core/fbmon.c:386`–`:410`,
+/// GTF timing for the four it decodes (Linux `4dce97c6c265`,
+/// `drivers/video/fbdev/core/fbmon.c:386`–`:410`,
 /// `:421`, `:426`, `:435`, `:466`, through `fb_get_mode`, GTF: `:1197`).
 ///
 /// A setting: it never warns.
@@ -288,7 +289,7 @@ pub enum EstablishedNonDmt {
     /// `utils/edid-decode/parse-base-block.cpp:254`–`:257`); these are DRM's.
     ///
     /// For 1152 × 870, read as named, the Macintosh mode edid-decode gives it
-    /// (`parse-base-block.cpp:276`–`:277`, copied from fbdev's
+    /// (`parse-base-block.cpp:276`–`:277`, copied from fbdev's (Linux `4dce97c6c265`)
     /// `drivers/video/fbdev/macmodes.c:89`–`:91`, a framebuffer mode table, not an EDID
     /// reading): the one implementation that gives the bit a 1152 × 870 timing, so a value
     /// chosen from a single source. Rates stay the nominal ones.
@@ -317,7 +318,8 @@ pub enum Established1152x870 {
     /// VESA DMT 0x15, 1152 × 864 @ 75 Hz, with its timing, as Linux DRM ("we use the x864
     /// DMT mode": `4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:678`–`:682`, `:735`–`:737`),
     /// the X server (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:266`–`:270`, `:294`)
-    /// and fbdev (`drivers/video/fbdev/core/fbmon.c:490`–`:493`, `vesa_modes[17]`) read it.
+    /// and fbdev (Linux `4dce97c6c265`, `drivers/video/fbdev/core/fbmon.c:490`–`:493`,
+    /// `vesa_modes[17]`) read it.
     /// [`EstablishedNonDmt`] does not apply to it then.
     Dmt1152x864,
 }

@@ -93,8 +93,9 @@ pub(super) fn decode_established_timings(
 /// list, by its byte and bit: Linux DRM's for the four 720 × 400, 640 × 480 and 832 × 624
 /// formats (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`), and
 /// for 1152 × 870 the Macintosh mode edid-decode gives it (v4l-utils `d2e89246cefc`,
-/// `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's
-/// `drivers/video/fbdev/macmodes.c:89`–`:91`). The rate is the nominal one Table 3.18 names.
+/// `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's (Linux
+/// `4dce97c6c265`) `drivers/video/fbdev/macmodes.c:89`–`:91`). The rate is the nominal one
+/// Table 3.18 names.
 ///
 /// [`EstablishedNonDmt::LinuxTimings`]: crate::model::options::EstablishedNonDmt::LinuxTimings
 fn linux_non_dmt_mode(byte_off: usize, mask: u8) -> Option<VideoMode> {
