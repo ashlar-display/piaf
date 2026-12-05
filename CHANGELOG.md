@@ -128,6 +128,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `DecodeOptions::standard_aspect_00` (`StandardAspect00`): `ByVersion`, the default, reads
     aspect `00` as 1:1 before EDID 1.3 and 16:10 from it; `SixteenTen` reads 16:10 in every
     version, as libdisplay-info does (`edid.c:1484`–`:1497`) and piaf did.
+- **`DecodeOptions::standard_dmt_match`** (`StandardDmtMatch`), a setting for how a standard
+  timing is matched to a DMT entry. `ByCode`, the default, matches the 2-byte code, as
+  E-EDID A.2 §3.9 has it and edid-decode, fbdev and libdisplay-info do.
+  `SizeAndRateReducedWhenSupported` matches the size and rate the code decodes to, the entry
+  with reduced blanking first when the monitor supports it, as Linux DRM does (`4dce97c6c265`
+  `drivers/gpu/drm/drm_edid.c:3474`–`:3483`) and the X server does for the entries its table
+  has. `SizeAndRateNormalFirst` matches size and rate, the entry without reduced blanking
+  first, as NVIDIA open-gpu-kernel-modules does (`a4b95f6a2db0`
+  `src/common/modeset/timing/nvt_dmt.c:229`–`:265`). The variants' documentation lists where
+  the readings part: the rate each compares, the interlaced 1024 × 768 entry, and DMT 0x53
+  and 0x54.
+- **`EdidFacts::range_limits_cvt_reduced_blanking`**: a Display Range Limits descriptor
+  declares CVT reduced blanking, in the base block or a CTA-861 or VTB-EXT block's detailed
+  timing slots, as Linux DRM looks for it. `edid_facts` sets it; the size-and-rate reading
+  takes it as the monitor's reduced blanking support from EDID 1.4.
 
 ## [0.8.1] - 2026-12-04
 
