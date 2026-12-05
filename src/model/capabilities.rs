@@ -22,8 +22,8 @@ pub trait ModeSink {
     /// merge it the same way: when an entry is the same mode (the same width, height and
     /// scan, the rate to the hertz, and the same frame total where both are known), the
     /// entry is kept and the new mode dropped, unless the new mode is a DTD and the entry
-    /// is not, or the new mode has a timing (a pixel clock) and the entry has none; then the
-    /// new mode takes its place.
+    /// is not, the new mode has a timing (a pixel clock) and the entry has none, or both have
+    /// a timing and only the new mode has a source; then the new mode takes its place.
     ///
     /// A DTD is recognised by its source (`ModeSource::Dtd`): a DTD decoded without a block
     /// number has no source and takes over only an entry without a timing, whereas
@@ -133,7 +133,8 @@ impl ModeSink for StaticContext<'_> {
 ///
 /// `push_mode` merges modes as the static pipeline does (`merge_mode`): a mode that is the
 /// same mode as an entry (`same_mode`) takes over the entry when it is a DTD and the entry
-/// is not, or has a timing (a pixel clock) and the entry has none, and is dropped otherwise.
+/// is not, has a timing (a pixel clock) and the entry has none, or has a source where both
+/// have a timing and the entry has none, and is dropped otherwise.
 /// `push_warning` delegates to the inherent `push_warning` method from display-types.
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ModeSink for DisplayCapabilities {
@@ -448,11 +449,17 @@ pub(crate) fn merge_mode(modes: &mut crate::model::prelude::Vec<VideoMode>, mode
 }
 
 /// Whether `new` takes over `existing`, an entry that is the same mode: a DTD takes over an
-/// entry from any other source, and a mode with a timing takes over one without. Otherwise
-/// the first entry is kept.
+/// entry from any other source, a mode with a timing takes over one without, and of two
+/// with a timing, a mode with a source takes over one without (an established or standard
+/// timing's DMT entry), so a VIC or a DMT ID reference keeps its source. Otherwise the first
+/// entry is kept.
 fn takes_over(new: &VideoMode, existing: &VideoMode) -> bool {
     let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));
-    (is_dtd(new) && !is_dtd(existing)) || (has_timing(new) && !has_timing(existing))
+    (is_dtd(new) && !is_dtd(existing))
+        || (has_timing(new) && !has_timing(existing))
+        || (has_timing(new) == has_timing(existing)
+            && new.source.is_some()
+            && existing.source.is_none())
 }
 
 /// Whether two modes are one mode for the purpose of merging.
@@ -498,7 +505,8 @@ impl<const MAX_MODES: usize> ModeSink for StaticDisplayCapabilities<MAX_MODES> {
         // after those entries (base block, CTA block). An earlier DTD's entry is kept.
         // A mode with a timing also takes over an entry without one (an established or
         // standard timing known by its size and rate only), whatever the order they come
-        // in; see `takes_over`.
+        // in, and a mode with a source one without where both have a timing; see
+        // `takes_over`.
         for existing in self.supported_modes[..self.num_modes].iter_mut().flatten() {
             if same_mode(existing, &mode) {
                 if takes_over(&mode, existing) {

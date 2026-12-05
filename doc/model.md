@@ -188,8 +188,9 @@ let mode = VideoMode::new(1920, 1080, 60, false)
 ```
 
 All other fields (`pixel_clock_khz`, `h_front_porch`, `h_sync_width`, etc.) default to
-`None` / `0` when not set via `with_detailed_timing`. This matches the sparse data available from non-DTD sources
-such as SVDs and standard timing entries.
+`None` / `0` when not set via `with_detailed_timing`. This matches the sparse data
+available for a mode known by its size and rate only, such as a standard timing DMT does not
+list.
 
 `dtd_border_reading` is `Some` only when the caller settled the reading of a DTD's borders
 with `DtdBorderPolicy::Fixed`: the mode's refresh rate and `h_blank` follow that reading.

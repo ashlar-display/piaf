@@ -354,12 +354,51 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 /// decoder reads it; edid-decode scans nothing there (v4l-utils `d2e89246cefc`,
 /// `utils/edid-decode/parse-cta-block.cpp:3030`–`:3056`), so for such a block piaf can
 /// recognise VIC 39 where edid-decode does not.
+///
+/// `range_limits_cvt_reduced_blanking` is true when a Display Range Limits descriptor
+/// declaring CVT reduced blanking is in one of the slots Linux DRM walks for it
+/// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3173`–`:3200`): the base block's four, a
+/// CTA-861 block's from its DTD offset (`:3146`–`:3158`) and a version 1 VTB-EXT block's
+/// (`:3161`–`:3171`). A descriptor is one when its pixel clock and byte 2 are 0 and byte 3 is
+/// `FDh` (`:3125`–`:3134`), byte 10 is `04h` (CVT support) and byte 15 has bit 4 (CVT
+/// reduced blanking) (`:3203`–`:3216`).
 pub fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
+    let base = edid.base_block();
+    let in_base = base[0x36..0x7E]
+        .chunks_exact(18)
+        .any(declares_cvt_reduced_blanking);
+    let in_extensions = edid.extension_blocks().any(|ext| match ext[0] {
+        0x02 => {
+            let offset = ext[2] as usize;
+            (4..=127).contains(&offset)
+                && ext[offset..]
+                    .chunks_exact(18)
+                    .take((127 - offset) / 18)
+                    .any(declares_cvt_reduced_blanking)
+        }
+        0x10 => {
+            ext[1] == 1
+                && ext[5..]
+                    .chunks_exact(18)
+                    .take(usize::from(ext[2].min(6)))
+                    .any(declares_cvt_reduced_blanking)
+        }
+        _ => false,
+    });
     EdidFacts {
         cta_lists_vic_39: edid
             .extension_blocks()
             .any(|ext| ext[0] == 0x02 && collection_lists_vic_39(ext)),
+        range_limits_cvt_reduced_blanking: in_base || in_extensions,
     }
+}
+
+/// Whether an 18-byte descriptor is a Display Range Limits descriptor declaring CVT support
+/// and CVT reduced blanking.
+fn declares_cvt_reduced_blanking(descriptor: &[u8]) -> bool {
+    descriptor[0..4] == [0x00, 0x00, 0x00, 0xFD]
+        && descriptor[10] == 0x04
+        && descriptor[15] & 0x10 != 0
 }
 
 fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
@@ -1331,6 +1370,7 @@ mod static_tests {
 
 #[cfg(test)]
 mod facts_tests {
+    use super::merge_tests::seal;
     use super::*;
     use crate::parser::parse_edid;
 
@@ -1381,6 +1421,90 @@ mod facts_tests {
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
         assert_eq!(edid_facts(&parsed), EdidFacts::default());
     }
+
+    /// A Display Range Limits descriptor declaring CVT support (byte 10 `04h`) and CVT
+    /// reduced blanking (byte 15 bit 4).
+    pub(super) const RANGE_CVT_RB: [u8; 18] = {
+        let mut d = [0u8; 18];
+        d[3] = 0xFD;
+        d[10] = 0x04;
+        d[15] = 0x10;
+        d
+    };
+
+    /// An EDID 1.4 whose base block holds `base_slot` in its second descriptor slot and, if
+    /// `ext` is given, one extension block.
+    fn rb_fact(base_slot: [u8; 18], ext: Option<[u8; 128]>) -> bool {
+        let mut bytes = [0u8; 256];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[0x13] = 4;
+        bytes[0x48..0x5A].copy_from_slice(&base_slot);
+        let len = match ext {
+            Some(ext) => {
+                bytes[126] = 1;
+                bytes[128..].copy_from_slice(&ext);
+                256
+            }
+            None => 128,
+        };
+        seal(&mut bytes[..len]);
+        let parsed = parse_edid(&bytes[..len], STANDARD_HANDLERS).unwrap();
+        edid_facts(&parsed).range_limits_cvt_reduced_blanking
+    }
+
+    #[test]
+    fn the_reduced_blanking_fact_is_found_in_the_base_block() {
+        assert!(rb_fact(RANGE_CVT_RB, None));
+        let mut no_cvt = RANGE_CVT_RB;
+        no_cvt[10] = 0x01; // range limits only
+        assert!(!rb_fact(no_cvt, None));
+        let mut no_rb = RANGE_CVT_RB;
+        no_rb[15] = 0x08; // standard CVT blanking only
+        assert!(!rb_fact(no_rb, None));
+        let mut timing = RANGE_CVT_RB;
+        timing[0] = 0x01; // a pixel clock: a detailed timing, not a descriptor
+        assert!(!rb_fact(timing, None));
+    }
+
+    #[test]
+    fn the_reduced_blanking_fact_is_found_in_cta_and_vtb_slots() {
+        let none = [0u8; 18];
+        let mut cta = [0u8; 128];
+        cta[..4].copy_from_slice(&[0x02, 0x03, 4, 0]);
+        cta[4..22].copy_from_slice(&RANGE_CVT_RB);
+        assert!(rb_fact(none, Some(cta)));
+        // A DTD offset of 0 leaves no detailed timing slots.
+        cta[2] = 0;
+        assert!(!rb_fact(none, Some(cta)));
+        // Nor does one inside the header (Linux reads only from 4): from offset 3, a
+        // descriptor starting in the header is not read.
+        let mut in_header = [0u8; 128];
+        in_header[..3].copy_from_slice(&[0x02, 0x03, 3]);
+        in_header[3..21].copy_from_slice(&RANGE_CVT_RB);
+        assert!(!rb_fact(none, Some(in_header)));
+        // From offset 110 a slot would end on the checksum byte; Linux counts
+        // (127 - offset) / 18 slots, none here.
+        let mut late = [0u8; 128];
+        late[..4].copy_from_slice(&[0x02, 0x03, 110, 0]);
+        late[110..128].copy_from_slice(&RANGE_CVT_RB);
+        assert!(!rb_fact(none, Some(late)));
+        let mut vtb = [0u8; 128];
+        vtb[..3].copy_from_slice(&[0x10, 1, 1]);
+        vtb[5..23].copy_from_slice(&RANGE_CVT_RB);
+        assert!(rb_fact(none, Some(vtb)));
+        // Only a version 1 VTB-EXT block, and only its counted slots.
+        vtb[1] = 2;
+        assert!(!rb_fact(none, Some(vtb)));
+        vtb[1] = 1;
+        vtb[2] = 0;
+        assert!(!rb_fact(none, Some(vtb)));
+        // A count above 6 reads the six slots the block has, and no further.
+        let mut sixth = [0u8; 128];
+        sixth[..3].copy_from_slice(&[0x10, 1, 0xFF]);
+        sixth[95..113].copy_from_slice(&RANGE_CVT_RB);
+        assert!(rb_fact(none, Some(sixth)));
+    }
 }
 
 // Builds in every configuration, so the bare no_std path is covered too.
@@ -1401,7 +1525,7 @@ mod merge_tests {
         0x00, 0x00, 0x18,
     ];
 
-    fn seal(bytes: &mut [u8]) {
+    pub(super) fn seal(bytes: &mut [u8]) {
         for block in bytes.chunks_exact_mut(128) {
             let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
             block[127] = 0u8.wrapping_sub(sum);
@@ -1548,7 +1672,13 @@ mod merge_tests {
     ];
 
     fn env(options: DecodeOptions, cta_lists_vic_39: bool) -> crate::model::options::DecodeEnv {
-        crate::model::options::DecodeEnv::new(options, EdidFacts { cta_lists_vic_39 })
+        crate::model::options::DecodeEnv::new(
+            options,
+            EdidFacts {
+                cta_lists_vic_39,
+                ..EdidFacts::new()
+            },
+        )
     }
 
     /// Decodes `dtd`, returning the mode and the warnings, which are collected in a fixed
@@ -1857,6 +1987,107 @@ mod merge_tests {
     }
 
     #[test]
+    fn the_size_and_rate_match_reads_reduced_blanking_support_in_both_pipelines() {
+        use crate::model::options::StandardDmtMatch;
+        // A standard timing 81 00 (1280 x 800 @ 60) in an EDID of `version`, digital or not,
+        // with or without a range descriptor declaring CVT reduced blanking.
+        let h_blank = |version: u8, digital: bool, range: bool| {
+            let mut bytes = base_block_with_dtd(&[0u8; 18]);
+            bytes[0x13] = version;
+            bytes[0x14] = if digital { 0x80 } else { 0x00 };
+            bytes[0x26..0x36].fill(0x01);
+            bytes[0x26..0x28].copy_from_slice(&[0x81, 0x00]);
+            if range {
+                bytes[0x48..0x5A].copy_from_slice(&super::facts_tests::RANGE_CVT_RB);
+            }
+            seal(&mut bytes);
+            let options = DecodeOptions::new()
+                .with_standard_dmt_match(StandardDmtMatch::SizeAndRateReducedWhenSupported);
+            let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+            let caps = capabilities_from_edid_static_with_options::<8, _>(
+                &parsed,
+                STANDARD_HANDLERS,
+                options,
+            );
+            let pick = |m: &VideoMode| m.width == 1280 && m.height == 800;
+            let found = caps.iter_modes().find(|m| pick(m)).and_then(|m| m.h_blank);
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let library = ExtensionLibrary::with_standard_handlers();
+                let parsed = parse_edid(&bytes, &library).unwrap();
+                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                let alloc = caps.supported_modes.iter().find(|m| pick(m));
+                assert_eq!(
+                    alloc.and_then(|m| m.h_blank),
+                    found,
+                    "alloc and static differ"
+                );
+            }
+            found
+        };
+        // DMT 0x1B (reduced blanking) has 160 pixels of blanking, 0x1C 400.
+        assert_eq!(h_blank(4, true, true), Some(160));
+        assert_eq!(h_blank(4, true, false), Some(400));
+        assert_eq!(h_blank(3, true, false), Some(160));
+        assert_eq!(h_blank(3, false, true), Some(400));
+    }
+
+    #[test]
+    fn standard_timing_settings_reach_both_pipelines_and_both_places() {
+        use crate::model::options::{Standard256Pixels, StandardAsciiSpaces, StandardAspect00};
+        // EDID 1.0: bytes 26h-29h hold 01 40 (256 pixels) and 20 20; an FAh descriptor in the
+        // second slot holds A9 00 (1600 pixels, aspect 00: 1:1 before EDID 1.3).
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x26..0x2A].copy_from_slice(&[0x01, 0x40, 0x20, 0x20]);
+        bytes[0x2A..0x36].fill(0x01);
+        bytes[0x48..0x4D].copy_from_slice(&[0x00, 0x00, 0x00, 0xFA, 0x00]);
+        bytes[0x4D..0x59].fill(0x01);
+        bytes[0x4D..0x4F].copy_from_slice(&[0xA9, 0x00]);
+        seal(&mut bytes);
+        let sizes = |options: DecodeOptions| {
+            let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+            let caps = capabilities_from_edid_static_with_options::<8, _>(
+                &parsed,
+                STANDARD_HANDLERS,
+                options,
+            );
+            let mut sizes: [(u16, u16); 3] = [(0, 0); 3];
+            let mut count = 0;
+            for mode in caps.iter_modes() {
+                sizes[count] = (mode.width, mode.height);
+                count += 1;
+            }
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let library = ExtensionLibrary::with_standard_handlers();
+                let parsed = parse_edid(&bytes, &library).unwrap();
+                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                let alloc: [(u16, u16); 3] = core::array::from_fn(|i| {
+                    caps.supported_modes
+                        .get(i)
+                        .map_or((0, 0), |m| (m.width, m.height))
+                });
+                let mut a = alloc;
+                let mut b = sizes;
+                a.sort_unstable();
+                b.sort_unstable();
+                assert_eq!(a, b, "alloc and static differ");
+            }
+            sizes.sort_unstable();
+            (count, sizes)
+        };
+        assert_eq!(
+            sizes(DecodeOptions::new()),
+            (3, [(256, 192), (504, 504), (1600, 1600)])
+        );
+        let options = DecodeOptions::new()
+            .with_standard_256_pixels(Standard256Pixels::Skip)
+            .with_standard_ascii_spaces(StandardAsciiSpaces::Unused)
+            .with_standard_aspect_00(StandardAspect00::SixteenTen);
+        assert_eq!(sizes(options), (1, [(0, 0), (0, 0), (1600, 1000)]));
+    }
+
+    #[test]
     fn the_established_87_hz_timing_can_be_read_as_progressive() {
         use crate::model::options::EstablishedInterlaced;
         let mut bytes = base_block_with_dtd(&[0u8; 18]);
@@ -1913,7 +2144,7 @@ mod merge_tests {
     }
 
     #[test]
-    fn two_timed_declarations_of_one_mode_keep_the_first_in_both_sinks() {
+    fn of_two_timed_declarations_of_one_mode_the_one_with_a_source_is_kept_in_both_sinks() {
         use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
         // DMT 0x10 as an established timing (no source) and as a DisplayID-coded DMT ID:
         // the same mode, both with a timing, differing in their source.
@@ -1925,18 +2156,55 @@ mod merge_tests {
         let (established, coded) = (established.unwrap(), coded.unwrap());
         assert_ne!(established, coded);
 
-        let mut static_caps = StaticDisplayCapabilities::<4>::default();
-        static_caps.push_mode(established.clone());
-        static_caps.push_mode(coded.clone());
-        let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
-        assert_eq!((count, first), (1, Some(&established)));
-        #[cfg(any(feature = "alloc", feature = "std"))]
-        {
-            let mut caps = DisplayCapabilities::default();
-            caps.push_mode(established.clone());
-            caps.push_mode(coded);
-            assert_eq!(caps.supported_modes, [established]);
+        for order in [[&established, &coded], [&coded, &established]] {
+            let mut static_caps = StaticDisplayCapabilities::<4>::default();
+            for mode in order {
+                static_caps.push_mode(mode.clone());
+            }
+            let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
+            assert_eq!((count, first), (1, Some(&coded)));
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let mut caps = DisplayCapabilities::default();
+                for mode in order {
+                    caps.push_mode(mode.clone());
+                }
+                assert_eq!(caps.supported_modes, core::slice::from_ref(&coded));
+            }
         }
+        // Two timed declarations that both have a source: the first is kept.
+        let vic = display_types::cea861::vic_to_mode(16).unwrap();
+        let dmt = display_types::cea861::dmt_to_mode(0x52).unwrap();
+        let mut static_caps = StaticDisplayCapabilities::<4>::default();
+        static_caps.push_mode(dmt.clone());
+        static_caps.push_mode(vic);
+        let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
+        assert_eq!((count, first), (1, Some(&dmt)));
+    }
+
+    #[test]
+    fn a_vic_keeps_its_source_beside_a_standard_timing_of_its_mode_in_every_pipeline() {
+        // Standard timings D1 C0 (1920 x 1080 @ 60, DMT 0x52) and 81 C0 (1280 x 720 @ 60,
+        // DMT 0x55) in the base block, VICs 16 and 4 in the CTA block's Video Data Block.
+        let mut bytes = edid_with_cta_dtd(&[0x10, 0x04], &[0u8; 18]);
+        bytes[0x26..0x36].fill(0x01);
+        bytes[0x26..0x2A].copy_from_slice(&[0xD1, 0xC0, 0x81, 0xC0]);
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let modes: [Option<&VideoMode>; 2] = {
+                let mut found = [None; 2];
+                for m in modes {
+                    match m.width {
+                        1920 => found[0] = Some(m),
+                        1280 => found[1] = Some(m),
+                        _ => {}
+                    }
+                }
+                found
+            };
+            assert_eq!(modes[0].and_then(|m| m.source), Some(ModeSource::Vic(16)));
+            assert_eq!(modes[1].and_then(|m| m.source), Some(ModeSource::Vic(4)));
+        });
     }
 
     #[test]

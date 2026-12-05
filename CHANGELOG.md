@@ -32,24 +32,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     1280 × 768, 1440 × 900, 1400 × 1050 and 1680 × 1050 @ 60 Hz pairs, which piaf merged into
     one mode, are now two. A `StaticDisplayCapabilities<MAX_MODES>` sized to the old count
     can now drop modes: check `modes_dropped()` and raise `MAX_MODES`.
+- **Standard timings carry their DMT timing.** A standard timing whose 2-byte code VESA DMT
+  lists (DMT 1.13 Table 2-1, through display-types' `dmt_id_from_std_code`) is that DMT
+  entry, with its timing and without a source, in bytes `0x26`–`0x35` and in Standard Timing
+  Identifier descriptors (`0xFA`) alike: VESA E-EDID A.2 §3.9 identifies a standard timing by
+  its code, as edid-decode (v4l-utils `d2e89246cefc`
+  `utils/edid-decode/parse-base-block.cpp:612`), fbdev (`4dce97c6c265`
+  `drivers/video/fbdev/core/fbmon.c:504`–`:516`) and libdisplay-info (`548330bca9bd`
+  `dmt.c:59`–`:67`) match it, and in every EDID version, as they do. A code DMT does not list
+  (1152 × 864 @ 60 Hz, 1920 × 1080 @ 75 Hz, …) still carries size and rate only. On QEMU's
+  virtio-gpu EDIDs every mode now has a timing (24 of 24; 7 of 24 in 0.8.1). What a
+  dependent does: as for established timings above, compare a standard timing's `width`,
+  `height` and rounded rate rather than `VideoMode::new(w, h, rate, false)`; note that
+  `(81, 00)h` is DMT 0x1C (1280 × 800 @ 60 Hz), not the reduced-blanking 0x1B, which has no
+  code.
+- **A standard timing's aspect `00` is 1:1 before EDID 1.3.** For a code DMT does not list,
+  aspect bits `00` give a height equal to the width in an EDID before 1.3, as note 2 of
+  E-EDID A.2 Table 3.19 records and edid-decode (`parse-base-block.cpp:620`–`:628`), fbdev
+  (`fbmon.c:526`–`:530`), Linux (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:3431`–`:3435`)
+  and NVIDIA open-gpu-kernel-modules (`a4b95f6a2db0`
+  `src/common/modeset/timing/nvt_edid.c:420`) read it; piaf gave 16:10 in every version.
+  What a dependent does: nothing, unless it relied on 16:10 for EDID 1.0–1.2.
+- **display-types 0.7.1 or later is required** (was 0.6 or later), for
+  `dmt_id_from_std_code`. piaf re-exports display-types' types, so a dependent that names
+  display-types itself moves to `>=0.7.1, <0.8` with it.
 - **A mode with a timing takes over the same mode without one.** Where two modes are one
   mode (equal width, height and scan, rates equal to the hertz, frame totals equal where
   both are known), the one with a pixel clock is kept, in every pipeline and whichever
   comes first, and a mode without one is dropped beside it: an established timing and a
   standard timing naming the same mode are one entry, with the DMT timing, and a VIC takes
-  over a standard timing's entry. Since established modes now have a frame total, one and a
-  Detailed Timing Descriptor of the same size and rate merge only when their totals agree:
-  a DTD with another timing is a mode of its own, beside the established mode. What a
-  dependent does:
-  - Count on a standard timing's entry carrying the timing of the established timing, VIC
-    or DTD naming the same mode, and on a DTD with another timing being a second entry.
+  over the entry of a standard timing DMT does not list. Of two with a pixel clock, one with
+  a source (`ModeSource::Vic`, `DmtId`) takes over one without, the DMT entry of an
+  established or standard timing, whichever comes first, so a VIC keeps its source beside a
+  standard timing of its mode (`D1 C0` and VIC 16 are one entry, `ModeSource::Vic(16)`).
+  Since established modes now have a
+  frame total, one and a Detailed Timing Descriptor of the same size and rate merge only
+  when their totals agree: a DTD with another timing is a mode of its own, beside the
+  established mode. What a dependent does:
+  - Count on a size-and-rate-only entry carrying the timing of the established timing,
+    standard timing, VIC or DTD naming the same mode, and on a DTD with another timing being
+    a second entry.
   - `DisplayCapabilities`' `ModeSink::push_mode` merges as `StaticDisplayCapabilities`'
     does, so the two pipelines give the same modes: a mode pushed when the same mode is
-    already there is dropped, unless it is a DTD and the entry is not, or has a pixel clock
-    and the entry has none, when it takes the entry's place. Before, it dropped only a mode
+    already there is dropped, unless it is a DTD and the entry is not, has a pixel clock
+    and the entry has none, or has a source where both have a pixel clock and the entry has
+    none, when it takes the entry's place. Before, it dropped only a mode
     equal in every field, so two declarations of one mode (an established timing and the
-    same DMT entry coded in DisplayID, say) were two entries. A custom handler pushing modes
-    into `DisplayCapabilities` sees the same merging.
+    same DMT entry coded in DisplayID, say) were two entries; now they are one, the
+    DisplayID entry with `ModeSource::DmtId`. A custom handler pushing modes into
+    `DisplayCapabilities` sees the same merging.
+  - Read a VIC from `mode.source` as before: a standard timing or Established Timings III
+    bit naming the same mode no longer takes it away.
 
 ### Added
 
@@ -87,6 +120,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:4006`–`:4008`); `FromEdid14` only from EDID
   1.4, as NVIDIA open-gpu-kernel-modules does (`a4b95f6a2db0`
   `src/common/modeset/timing/nvt_edid.c:367`–`:369`).
+- **Four settings for standard timings**, each defaulting to VESA E-EDID A.2 Table 3.19 and,
+  under the default `standard_dmt_match` (`ByCode`), never touching a code VESA DMT lists:
+  - `DecodeOptions::standard_248_pixels` (`Standard248Pixels`): `Unused`, the default, skips
+    a first byte `00h` with another second byte, which the table reserves, as edid-decode,
+    fbdev and libdisplay-info (`548330bca9bd` `edid.c:344`–`:349`) do and piaf did; `Decode`
+    reads it as 248 pixels wide, as Linux DRM (`4dce97c6c265`
+    `drivers/gpu/drm/drm_edid.c:3360`–`:3366`, `:3423`–`:3427`), the X server and NVIDIA
+    open-gpu-kernel-modules (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:465`–`:466`)
+    do. `00 00` stays unused.
+  - `DecodeOptions::standard_256_pixels` (`Standard256Pixels`): `Decode`, the default,
+    reads a first byte `01h` with another second byte as 256 pixels wide, as libdisplay-info
+    (`548330bca9bd` `edid.c:340`–`:349`) and Linux DRM do; `Skip` skips it, as edid-decode
+    (v4l-utils `d2e89246cefc` `utils/edid-decode/parse-base-block.cpp:606`–`:610`), fbdev
+    (`4dce97c6c265` `drivers/video/fbdev/core/fbmon.c:519`–`:521`) and NVIDIA
+    open-gpu-kernel-modules (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:465`–`:466`)
+    do.
+  - `DecodeOptions::standard_ascii_spaces` (`StandardAsciiSpaces`): `Decode`, the default,
+    reads `20h 20h` as the timing it codes; `Unused` treats it as unused, as Linux DRM
+    (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:3356`–`:3366`) and the X server
+    (`3e446104fe60` `hw/xfree86/ddc/edid.h:168`–`:170`) do.
+  - `DecodeOptions::standard_aspect_00` (`StandardAspect00`): `ByVersion`, the default, reads
+    aspect `00` as 1:1 before EDID 1.3 and 16:10 from it; `SixteenTen` reads 16:10 in every
+    version, as libdisplay-info does (`edid.c:1484`–`:1497`) and piaf did.
+- **`DecodeOptions::standard_dmt_match`** (`StandardDmtMatch`), a setting for how a standard
+  timing is matched to a DMT entry. `ByCode`, the default, matches the 2-byte code, as
+  E-EDID A.2 §3.9 has it and edid-decode, fbdev and libdisplay-info do.
+  `SizeAndRateReducedWhenSupported` matches the size and rate the code decodes to, the entry
+  with reduced blanking first when the monitor supports it, as Linux DRM does (`4dce97c6c265`
+  `drivers/gpu/drm/drm_edid.c:3474`–`:3483`) and the X server does for the entries its table
+  has. `SizeAndRateNormalFirst` matches size and rate, the entry without reduced blanking
+  first, as NVIDIA open-gpu-kernel-modules does (`a4b95f6a2db0`
+  `src/common/modeset/timing/nvt_dmt.c:229`–`:265`). The variants' documentation lists where
+  the readings part: the rate each compares, the interlaced 1024 × 768 entry, and DMT 0x53
+  and 0x54.
+- **`EdidFacts::range_limits_cvt_reduced_blanking`**: a Display Range Limits descriptor
+  declares CVT reduced blanking, in the base block or a CTA-861 or VTB-EXT block's detailed
+  timing slots, as Linux DRM looks for it. `edid_facts` sets it; the size-and-rate reading
+  takes it as the monitor's reduced blanking support from EDID 1.4.
 
 ## [0.8.1] - 2026-12-04
 

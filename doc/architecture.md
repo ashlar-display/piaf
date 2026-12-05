@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Seven options choose between behaviours that are all legitimate; they never
+**Settings.** Twelve options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -212,6 +212,11 @@ warn.
 | `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid11`: from EDID 1.1, as Linux reads it; `FromEdid14`: from EDID 1.4, as NVIDIA reads it |
 | `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
 | `type_iii_interlace` | `Honour`: the standard (DisplayID 1.3) | `Ignore`: the timing is progressive |
+| `standard_248_pixels` | `Unused`: a standard timing with first byte `00h` is unused, as the standard reserves it | `Decode`: 248 pixels wide, as Linux DRM, the X server and NVIDIA read it |
+| `standard_256_pixels` | `Decode`: a standard timing with first byte `01h` is 256 pixels wide, the standard (VESA E-EDID A.2) | `Skip`: as edid-decode, fbdev and NVIDIA skip it |
+| `standard_ascii_spaces` | `Decode`: the code `20h 20h` is a timing, the standard | `Unused`: as Linux and the X server treat it |
+| `standard_aspect_00` | `ByVersion`: aspect `00` is 1:1 before EDID 1.3, the standard | `SixteenTen`: 16:10 in every version, as libdisplay-info reads it |
+| `standard_dmt_match` | `ByCode`: a standard timing is its DMT entry by the 2-byte code, the standard | `SizeAndRateReducedWhenSupported`: by size and rate, reduced blanking first when the monitor supports it, as Linux DRM does; `SizeAndRateNormalFirst`: by size and rate, reduced blanking second, as NVIDIA does |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no
@@ -263,6 +268,17 @@ mode with its timing, without a source: an established timing is not a DMT ID re
 The five Established Timings I and II formats DMT does not list carry size and rate only,
 Linux's timings, or no mode, under `established_non_dmt`.
 
+**Standard timings.** A standard timing, in bytes `0x26`–`0x35` or a Standard Timing
+Identifier descriptor (`0xFA`), whose 2-byte code VESA DMT lists (DMT 1.13 Table 2-1,
+display-types' `dmt_id_from_std_code`) is that DMT mode, with its timing and without a
+source, in every EDID version: the code names the entry, so `(81, 00)h` is 0x1C, not the
+reduced-blanking 0x1B. Any other code is its size and rate only, its height from the aspect
+bits, `00` being 1:1 before EDID 1.3 and 16:10 from 1.3. `01 01` and `00 00` are unused. By
+default a first byte `00` is unused too, and a first byte `01` with another second byte is
+256 pixels; the settings above (`standard_248_pixels`, `standard_256_pixels`,
+`standard_ascii_spaces`, `standard_aspect_00` and `standard_dmt_match`) give the other
+readings.
+
 **Merging.** Two modes are one mode when their width, height and scan are equal, their
 rates round to the same hertz, and their frame totals are equal where both are known. A
 DTD's 60.004 Hz and the established 60 Hz entry merge when their frame totals agree (DMT
@@ -274,14 +290,18 @@ entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule
 applied everywhere a mode is added, in both pipelines: where DTDs upgrade entries in place,
 where CTA entries are added, and in `ModeSink::push_mode` for `DisplayCapabilities` and the
 static pipeline's mode list. The first entry for a mode is kept and a later one dropped,
-unless the later one is a DTD and the entry is not, or the later one has a timing (a pixel
+unless the later one is a DTD and the entry is not, the later one has a timing (a pixel
 clock) and the entry, an established or standard timing known by its size and rate only,
-has none; then the later one takes the entry's place. So the DMT timing of an established
+has none, or both have a timing and only the later one has a source (a VIC or a DMT ID
+reference over an established or standard timing's DMT entry, which has none); then the
+later one takes the entry's place. So the DMT timing of an established
 timing and a standard timing naming the same mode are one entry, whichever comes first;
 Established Timings III's 1920 × 1200 @ 60 Hz with and without reduced blanking (frame
 totals 1235 and 1245) stay two beside a standard timing naming that size and rate; and two
 declarations of one mode that both carry a timing, such as an established timing and the
-same DMT entry coded in DisplayID, are one entry, the first.
+same DMT entry coded in DisplayID, are one entry: the first, unless only the later one has
+a source, as the DisplayID entry (`ModeSource::DmtId`) does. So a standard timing's DMT
+1920 × 1080 @ 60 Hz and VIC 16 are one entry with `ModeSource::Vic(16)`.
 
 **DisplayID Type II.** The vertical blanking is byte 9 plus one, and the front porch and
 sync width are the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode

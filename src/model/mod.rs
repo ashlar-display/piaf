@@ -26,7 +26,8 @@ pub use options::{
     DecodeOptions, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DtdBorderPolicy,
     DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts, Established1152x870,
     EstablishedIiiVersion, EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding,
-    InterlaceReading, InterlacedRateHalfLine, Scan, TypeIiiInterlace, TypeIiiRate,
+    InterlaceReading, InterlacedRateHalfLine, Scan, Standard248Pixels, Standard256Pixels,
+    StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, TypeIiiInterlace, TypeIiiRate,
     TypeIiiRatePolicy, Vic39Dtd,
 };
 
