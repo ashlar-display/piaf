@@ -223,12 +223,16 @@ const ET3_DMT_IDS: &[(usize, u8, u16)] = &[
 ///
 /// Non-mode-producing descriptor types are handled by [`decode_descriptors_meta`].
 ///
-/// An Established Timings III descriptor is read in every EDID version, or only from EDID 1.4
-/// when `env.options.established_iii_version` is `FromEdid14`.
+/// An Established Timings III descriptor is read in every EDID version, or only from EDID 1.1
+/// or 1.4 when `env.options.established_iii_version` is `FromEdid11` or `FromEdid14`.
 pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink, env: DecodeEnv) {
-    // The parser accepts EDID version 1 only, so the revision (byte 19) decides.
-    let read_et3 =
-        env.options.established_iii_version == EstablishedIiiVersion::AnyVersion || base[19] >= 4;
+    // EDID version (byte 18) and revision (byte 19), compared together.
+    let version = (base[18], base[19]);
+    let read_et3 = match env.options.established_iii_version {
+        EstablishedIiiVersion::FromEdid11 => version >= (1, 1),
+        EstablishedIiiVersion::FromEdid14 => version >= (1, 4),
+        EstablishedIiiVersion::AnyVersion => true,
+    };
     for i in 0..4 {
         let offset = 0x36 + (i * 18);
         let descriptor = &base[offset..offset + 18];
@@ -490,6 +494,19 @@ mod tests {
         assert_eq!(
             decode(&base, EstablishedIiiVersion::FromEdid14),
             &[] as &[VideoMode]
+        );
+        assert_eq!(
+            decode(&base, EstablishedIiiVersion::FromEdid11),
+            core::slice::from_ref(&dmt_0x13)
+        );
+        base[19] = 0;
+        assert_eq!(
+            decode(&base, EstablishedIiiVersion::FromEdid11),
+            &[] as &[VideoMode]
+        );
+        assert_eq!(
+            decode(&base, EstablishedIiiVersion::AnyVersion),
+            core::slice::from_ref(&dmt_0x13)
         );
         base[19] = 4;
         assert_eq!(

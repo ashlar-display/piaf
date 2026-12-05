@@ -331,14 +331,17 @@ pub enum Established1152x870 {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EstablishedIiiVersion {
-    /// In every EDID version, as Linux DRM (`4dce97c6c265`,
-    /// `drivers/gpu/drm/drm_edid.c:3935`–`:3962`), the X server (`3e446104fe60`,
-    /// `hw/xfree86/modes/xf86EdidModes.c:750`–`:770`), edid-decode (v4l-utils
-    /// `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:1269`–`:1282`, which flags it
-    /// below 1.4 as a conformance failure) and libdisplay-info (`548330bca9bd`,
-    /// `edid.c:826`, likewise) read it.
+    /// In every EDID version, as the X server (`3e446104fe60`,
+    /// `hw/xfree86/ddc/interpret_edid.c:604`–`:606`, `hw/xfree86/modes/xf86EdidModes.c:1042`–
+    /// `:1045`), edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:1269`–`:1282`, which flags it below 1.4 as a
+    /// conformance failure) and libdisplay-info (`548330bca9bd`, `edid.c:826`, likewise)
+    /// read it.
     #[default]
     AnyVersion,
+    /// From EDID 1.1, as Linux DRM reads it (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:4006`–`:4008`: `if (edid->revision >= 1)`).
+    FromEdid11,
     /// Only in EDID 1.4 and later, as NVIDIA open-gpu-kernel-modules does ("ESTIII block in
     /// ldd only supported in EDID1.4 and above": `a4b95f6a2db0`,
     /// `src/common/modeset/timing/nvt_edid.c:367`–`:369`).

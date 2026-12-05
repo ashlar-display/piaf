@@ -209,7 +209,7 @@ warn.
 | `established_interlaced` | `Interlaced`: the standard (VESA E-EDID A.2) | `Progressive`: piaf's earlier reading |
 | `established_non_dmt` | `SizeAndRate`: the five established formats DMT does not list carry no timing, as E-EDID gives them | `LinuxTimings`: Linux DRM's timings for the four, edid-decode's Macintosh mode for 1152 × 870; `Omit`: no mode, as NVIDIA reads them |
 | `established_1152x870` | `AsNamed`: 1152 × 870 @ 75 Hz, as E-EDID names it | `Dmt1152x864`: DMT 0x15, as Linux, the X server and fbdev read it |
-| `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid14`: only from EDID 1.4, as NVIDIA reads it |
+| `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid11`: from EDID 1.1, as Linux reads it; `FromEdid14`: from EDID 1.4, as NVIDIA reads it |
 | `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
 | `type_iii_interlace` | `Honour`: the standard (DisplayID 1.3) | `Ignore`: the timing is progressive |
 
