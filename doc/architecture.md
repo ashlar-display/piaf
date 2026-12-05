@@ -263,6 +263,14 @@ mode with its timing, without a source: an established timing is not a DMT ID re
 The five Established Timings I and II formats DMT does not list carry size and rate only,
 Linux's timings, or no mode, under `established_non_dmt`.
 
+**Standard timings.** A standard timing, in bytes `0x26`–`0x35` or a Standard Timing
+Identifier descriptor (`0xFA`), whose 2-byte code VESA DMT lists (DMT 1.13 Table 2-1,
+display-types' `dmt_id_from_std_code`) is that DMT mode, with its timing and without a
+source, in every EDID version: the code names the entry, so `(81, 00)h` is 0x1C, not the
+reduced-blanking 0x1B. Any other code is its size and rate only, its height from the aspect
+bits, `00` being 1:1 before EDID 1.3 and 16:10 from 1.3. `01 01` and a first byte `00` are
+unused; a first byte `01` with another second byte is 256 pixels.
+
 **Merging.** Two modes are one mode when their width, height and scan are equal, their
 rates round to the same hertz, and their frame totals are equal where both are known. A
 DTD's 60.004 Hz and the established 60 Hz entry merge when their frame totals agree (DMT

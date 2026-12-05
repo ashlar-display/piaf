@@ -32,17 +32,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     1280 × 768, 1440 × 900, 1400 × 1050 and 1680 × 1050 @ 60 Hz pairs, which piaf merged into
     one mode, are now two. A `StaticDisplayCapabilities<MAX_MODES>` sized to the old count
     can now drop modes: check `modes_dropped()` and raise `MAX_MODES`.
+- **Standard timings carry their DMT timing.** A standard timing whose 2-byte code VESA DMT
+  lists (DMT 1.13 Table 2-1, through display-types' `dmt_id_from_std_code`) is that DMT
+  entry, with its timing and without a source, in bytes `0x26`–`0x35` and in Standard Timing
+  Identifier descriptors (`0xFA`) alike: VESA E-EDID A.2 §3.9 identifies a standard timing by
+  its code, as edid-decode (v4l-utils `d2e89246cefc`
+  `utils/edid-decode/parse-base-block.cpp:612`), fbdev (`4dce97c6c265`
+  `drivers/video/fbdev/core/fbmon.c:504`–`:516`) and libdisplay-info (`548330bca9bd`
+  `dmt.c:59`–`:67`) match it, and in every EDID version, as they do. A code DMT does not list
+  (1152 × 864 @ 60 Hz, 1920 × 1080 @ 75 Hz, …) still carries size and rate only. On QEMU's
+  virtio-gpu EDIDs every mode now has a timing (24 of 24; 7 of 24 in 0.8.1). What a
+  dependent does: as for established timings above, compare a standard timing's `width`,
+  `height` and rounded rate rather than `VideoMode::new(w, h, rate, false)`; note that
+  `(81, 00)h` is DMT 0x1C (1280 × 800 @ 60 Hz), not the reduced-blanking 0x1B, which has no
+  code.
+- **A standard timing's aspect `00` is 1:1 before EDID 1.3.** For a code DMT does not list,
+  aspect bits `00` give a height equal to the width in an EDID before 1.3, as note 2 of
+  E-EDID A.2 Table 3.19 records and edid-decode (`parse-base-block.cpp:620`–`:628`), fbdev
+  (`fbmon.c:526`–`:530`), Linux (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:3431`–`:3435`)
+  and NVIDIA open-gpu-kernel-modules (`a4b95f6a2db0`
+  `src/common/modeset/timing/nvt_edid.c:420`) read it; piaf gave 16:10 in every version.
+  What a dependent does: nothing, unless it relied on 16:10 for EDID 1.0–1.2.
+- **display-types 0.7.1 or later is required** (was 0.6 or later), for
+  `dmt_id_from_std_code`. piaf re-exports display-types' types, so a dependent that names
+  display-types itself moves to `>=0.7.1, <0.8` with it.
 - **A mode with a timing takes over the same mode without one.** Where two modes are one
   mode (equal width, height and scan, rates equal to the hertz, frame totals equal where
   both are known), the one with a pixel clock is kept, in every pipeline and whichever
   comes first, and a mode without one is dropped beside it: an established timing and a
   standard timing naming the same mode are one entry, with the DMT timing, and a VIC takes
-  over a standard timing's entry. Since established modes now have a frame total, one and a
-  Detailed Timing Descriptor of the same size and rate merge only when their totals agree:
-  a DTD with another timing is a mode of its own, beside the established mode. What a
-  dependent does:
-  - Count on a standard timing's entry carrying the timing of the established timing, VIC
-    or DTD naming the same mode, and on a DTD with another timing being a second entry.
+  over the entry of a standard timing DMT does not list. Since established modes now have a
+  frame total, one and a Detailed Timing Descriptor of the same size and rate merge only
+  when their totals agree: a DTD with another timing is a mode of its own, beside the
+  established mode. What a dependent does:
+  - Count on a size-and-rate-only entry carrying the timing of the established timing,
+    standard timing, VIC or DTD naming the same mode, and on a DTD with another timing being
+    a second entry.
   - `DisplayCapabilities`' `ModeSink::push_mode` merges as `StaticDisplayCapabilities`'
     does, so the two pipelines give the same modes: a mode pushed when the same mode is
     already there is dropped, unless it is a DTD and the entry is not, or has a pixel clock
