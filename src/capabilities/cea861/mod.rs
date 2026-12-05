@@ -35,7 +35,7 @@ use crate::model::capabilities::StaticContext;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::VideoMode;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::capabilities::same_mode;
+use crate::model::capabilities::merge_mode;
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
@@ -258,14 +258,10 @@ fn check_hf_eeodb_place(place: CollectionPlace, first: bool, warnings: &mut Vec<
     warnings.push(Arc::new(EdidWarning::HfEeodbMisplaced { block }));
 }
 
-/// Pushes `mode` to `modes` only if no entry that is the same mode (see `same_mode`) already
-/// exists.
+/// Adds `mode` to `modes` by the "Merging" rule (`merge_mode`).
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn push_mode_dedup(modes: &mut Vec<VideoMode>, mode: VideoMode) {
-    let already_present = modes.iter().any(|m| same_mode(m, &mode));
-    if !already_present {
-        modes.push(mode);
-    }
+    merge_mode(modes, mode);
 }
 
 /// Decodes a CTA-861 Video Data Block (`tag = 0x02`): a sequence of Short Video Descriptors.

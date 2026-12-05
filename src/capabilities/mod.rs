@@ -1883,6 +1883,165 @@ mod merge_tests {
     }
 
     #[test]
+    fn the_non_dmt_established_timings_take_linux_timings_when_set() {
+        use crate::model::options::EstablishedNonDmt;
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x23] = 0x80; // established: 720 × 400 @ 70 Hz
+        seal(&mut bytes);
+        let options =
+            DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps =
+            capabilities_from_edid_static_with_options::<8, _>(&parsed, STANDARD_HANDLERS, options);
+        let (count, mode) = matching(&mut caps.iter_modes(), |m| m.width == 720);
+        assert_eq!(count, 1);
+        assert_eq!(mode.unwrap().pixel_clock_khz, Some(28_320));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            assert_eq!(caps.supported_modes.len(), 1);
+            assert_eq!(caps.supported_modes[0].pixel_clock_khz, Some(28_320));
+        }
+        // By default it carries size and rate only.
+        for_each_pipeline(&bytes, |modes| {
+            let (count, mode) = matching(modes, |m| m.width == 720);
+            assert_eq!(count, 1);
+            assert_eq!(mode, Some(&VideoMode::new(720, 400, 70u32, false)));
+        });
+    }
+
+    #[test]
+    fn two_timed_declarations_of_one_mode_keep_the_first_in_both_sinks() {
+        use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
+        // DMT 0x10 as an established timing (no source) and as a DisplayID-coded DMT ID:
+        // the same mode, both with a timing, differing in their source.
+        let established = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
+            m.source = None;
+            m
+        });
+        let coded = display_types::cea861::dmt_to_mode(0x10);
+        let (established, coded) = (established.unwrap(), coded.unwrap());
+        assert_ne!(established, coded);
+
+        let mut static_caps = StaticDisplayCapabilities::<4>::default();
+        static_caps.push_mode(established.clone());
+        static_caps.push_mode(coded.clone());
+        let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
+        assert_eq!((count, first), (1, Some(&established)));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let mut caps = DisplayCapabilities::default();
+            caps.push_mode(established.clone());
+            caps.push_mode(coded);
+            assert_eq!(caps.supported_modes, [established]);
+        }
+    }
+
+    #[test]
+    fn an_established_and_a_standard_timing_of_one_mode_merge_into_the_timed_one() {
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz, DMT 0x10
+        bytes[0x26..0x28].copy_from_slice(&[0x61, 0x40]); // standard: 1024 × 768 @ 60 Hz
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (count, mode) = matching(modes, |m| m.width == 1024);
+            assert_eq!(count, 1);
+            assert_eq!(mode.unwrap().pixel_clock_khz, Some(65_000));
+        });
+    }
+
+    #[test]
+    fn et3_reduced_blanking_pair_stays_two_timed_modes_beside_a_standard_timing() {
+        // Established Timings III with 1920 × 1200 @ 60 Hz RB (DMT 0x44) and normal (0x45),
+        // and a standard timing 1920 × 1200 @ 60 Hz (D1 00) known by size and rate only. The
+        // bare static pipeline decodes the standard timing before the descriptor.
+        let mut et3 = [0u8; 18];
+        et3[0..6].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00, 0x0A]);
+        et3[10] = 0x02 | 0x01;
+        let mut bytes = base_block_with_dtd(&et3);
+        bytes[0x26..0x28].copy_from_slice(&[0xD1, 0x00]);
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (mut count, mut rb, mut normal) = (0, false, false);
+            for mode in modes.filter(|m| m.width == 1920) {
+                count += 1;
+                rb |= mode.pixel_clock_khz == Some(154_000);
+                normal |= mode.pixel_clock_khz == Some(193_250);
+            }
+            assert_eq!((count, rb, normal), (2, true, true));
+        });
+    }
+
+    #[test]
+    fn a_dtd_with_other_totals_is_a_mode_beside_the_established_one() {
+        // CVT 1024 × 768 @ 60 Hz: 63.5 MHz, 1328 × 798 (DMT 0x10, the established timing, is
+        // 65 MHz, 1344 × 806). Digital separate sync, -hsync +vsync.
+        const DTD_CVT_1024X768: [u8; 18] = [
+            0xCE, 0x18, 0x00, 0x30, 0x41, 0x00, 0x1E, 0x30, 0x30, 0x68, 0x34, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x1C,
+        ];
+        let mut bytes = base_block_with_dtd(&DTD_CVT_1024X768);
+        bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (mut count, mut dmt, mut dtd) = (0, false, false);
+            for mode in modes.filter(|m| m.width == 1024) {
+                count += 1;
+                dmt |= mode.pixel_clock_khz == Some(65_000) && mode.source.is_none();
+                dtd |= mode.pixel_clock_khz == Some(63_500)
+                    && matches!(mode.source, Some(ModeSource::Dtd { .. }));
+            }
+            assert_eq!((count, dmt, dtd), (2, true, true));
+        });
+    }
+
+    #[test]
+    fn et3_can_be_read_from_edid_1_4_only_in_both_pipelines() {
+        use crate::model::options::EstablishedIiiVersion;
+        let mut et3 = [0u8; 18];
+        et3[0..6].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00, 0x0A]);
+        et3[6] = 0x02; // 1024 × 768 @ 85 Hz, DMT 0x13
+        let options =
+            DecodeOptions::new().with_established_iii_version(EstablishedIiiVersion::FromEdid14);
+        // (revision, read under FromEdid14)
+        for (revision, read) in [(3u8, false), (4, true), (5, true)] {
+            let mut bytes = base_block_with_dtd(&et3);
+            bytes[0x13] = revision;
+            seal(&mut bytes);
+            let expected = usize::from(read);
+            let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+            let caps = capabilities_from_edid_static_with_options::<8, _>(
+                &parsed,
+                STANDARD_HANDLERS,
+                options,
+            );
+            let (count, _) = matching(&mut caps.iter_modes(), |m| m.width == 1024);
+            assert_eq!(count, expected, "static, EDID 1.{revision}");
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let library = ExtensionLibrary::with_standard_handlers();
+                let parsed = parse_edid(&bytes, &library).unwrap();
+                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                assert_eq!(
+                    caps.supported_modes.len(),
+                    expected,
+                    "alloc, EDID 1.{revision}"
+                );
+            }
+            // By default it is read in every version.
+            for_each_pipeline(&bytes, |modes| {
+                assert_eq!(
+                    matching(modes, |m| m.width == 1024).0,
+                    1,
+                    "EDID 1.{revision}"
+                );
+            });
+        }
+    }
+
+    #[test]
     fn an_unlisted_vic_39_dtd_does_not_replace_the_sinks_vic_20() {
         // VIC 20 is 1080i50 with 1125 lines; the DTD, read without VIC 39, has 1251.
         let bytes = edid_with_cta_dtd(&[20], &DTD_VIC39);

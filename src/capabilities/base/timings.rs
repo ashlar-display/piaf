@@ -6,61 +6,170 @@ use crate::model::capabilities::{
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
     DecodeEnv, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading,
-    EstablishedInterlaced, FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
-    Scan, Vic39Dtd,
+    Established1152x870, EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding,
+    InterlaceReading, InterlacedRateHalfLine, Scan, Vic39Dtd,
 };
 use display_types::cea861::dmt_to_mode;
 
 /// Decodes the established timings bitmap (bytes 0x23–0x25, 17 predefined modes).
 ///
-/// Each bit maps to a fixed resolution and refresh rate. Byte 0x25 bits 6–0 are
+/// The eleven bits that are VESA DMT entries are their DMT mode, [`dmt_to_mode`]'s, with its
+/// timing: the ten VESA E-EDID A.2 Table 3.18 sources to VESA, and 640 × 480 @ 60 Hz, which
+/// it sources to "IBM, VGA" and DMT lists as 0x04 (§3.8: the bits are "Factory Supported
+/// Modes of VESA DMT as well as other industry de-facto timings"). The IBM and Apple formats
+/// DMT does not list (720 × 400 @ 70 and 88 Hz,
+/// 640 × 480 @ 67 Hz, 832 × 624 @ 75 Hz, 1152 × 870 @ 75 Hz) carry their size and rate
+/// only: neither the EDID nor the standard gives them a timing. Byte 0x25 bits 6–0 are
 /// manufacturer-specific and are not decoded here.
 ///
 /// The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is interlaced as the
-/// standard defines it: it is VESA DMT 0x0F, without a source, unless
-/// `env.options.established_interlaced` is `Progressive`, which reads it as a progressive
-/// 1024 × 768 @ 87 Hz mode.
+/// standard defines it: it is VESA DMT 0x0F, unless `env.options.established_interlaced`
+/// is `Progressive`, which reads it as a progressive 1024 × 768 @ 87 Hz mode.
+///
+/// The five formats DMT does not list carry Linux's timings instead when
+/// `env.options.established_non_dmt` is `LinuxTimings` ([`linux_non_dmt_mode`]), and are
+/// not decoded when it is `Omit`. The
+/// 1152 × 870 @ 75 Hz bit is VESA DMT 0x15 (1152 × 864 @ 75 Hz) when
+/// `env.options.established_1152x870` is `Dmt1152x864`.
+///
+/// No established mode carries a source: an established timing is not a DMT ID reference.
 pub(super) fn decode_established_timings(
     base: &[u8; 128],
     sink: &mut dyn ModeSink,
     env: DecodeEnv,
 ) {
-    // (byte offset, bit mask, width, height, refresh_rate)
-    const TIMINGS: &[(usize, u8, u16, u16, u16)] = &[
-        (0x23, 0x80, 720, 400, 70),
-        (0x23, 0x40, 720, 400, 88),
-        (0x23, 0x20, 640, 480, 60),
-        (0x23, 0x10, 640, 480, 67),
-        (0x23, 0x08, 640, 480, 72),
-        (0x23, 0x04, 640, 480, 75),
-        (0x23, 0x02, 800, 600, 56),
-        (0x23, 0x01, 800, 600, 60),
-        (0x24, 0x80, 800, 600, 72),
-        (0x24, 0x40, 800, 600, 75),
-        (0x24, 0x20, 832, 624, 75),
-        (0x24, 0x10, 1024, 768, 87),
-        (0x24, 0x08, 1024, 768, 60),
-        (0x24, 0x04, 1024, 768, 70),
-        (0x24, 0x02, 1024, 768, 75),
-        (0x24, 0x01, 1280, 1024, 75),
-        (0x25, 0x80, 1152, 870, 75), // Apple Macintosh II
+    // (byte offset, bit mask, width, height, refresh_rate, DMT ID)
+    type Established = (usize, u8, u16, u16, u16, Option<u16>);
+    const TIMINGS: &[Established] = &[
+        (0x23, 0x80, 720, 400, 70, None), // IBM, VGA
+        (0x23, 0x40, 720, 400, 88, None), // IBM, XGA2
+        (0x23, 0x20, 640, 480, 60, Some(0x04)),
+        (0x23, 0x10, 640, 480, 67, None), // Apple, Mac II
+        (0x23, 0x08, 640, 480, 72, Some(0x05)),
+        (0x23, 0x04, 640, 480, 75, Some(0x06)),
+        (0x23, 0x02, 800, 600, 56, Some(0x08)),
+        (0x23, 0x01, 800, 600, 60, Some(0x09)),
+        (0x24, 0x80, 800, 600, 72, Some(0x0A)),
+        (0x24, 0x40, 800, 600, 75, Some(0x0B)),
+        (0x24, 0x20, 832, 624, 75, None), // Apple, Mac II
+        (0x24, 0x10, 1024, 768, 87, Some(0x0F)),
+        (0x24, 0x08, 1024, 768, 60, Some(0x10)),
+        (0x24, 0x04, 1024, 768, 70, Some(0x11)),
+        (0x24, 0x02, 1024, 768, 75, Some(0x12)),
+        (0x24, 0x01, 1280, 1024, 75, Some(0x24)),
+        (0x25, 0x80, 1152, 870, 75, None), // Apple, Mac II
     ];
 
-    for &(byte_off, mask, w, h, rate) in TIMINGS {
+    for &(byte_off, mask, w, h, rate, dmt_id) in TIMINGS {
         if base[byte_off] & mask == 0 {
             continue;
         }
-        let interlaced_87 = (byte_off, mask) == (0x24, 0x10)
-            && env.options.established_interlaced == EstablishedInterlaced::Interlaced;
-        match dmt_to_mode(0x0F).filter(|_| interlaced_87) {
-            Some(mut mode) => {
-                // An established timing is not a DMT ID reference.
-                mode.source = None;
-                sink.push_mode(mode);
+        let dmt_id = match (byte_off, mask) {
+            (0x25, 0x80)
+                if env.options.established_1152x870 == Established1152x870::Dmt1152x864 =>
+            {
+                Some(0x15)
             }
-            None => sink.push_mode(VideoMode::new(w, h, rate, false)),
+            _ => dmt_id,
+        };
+        let progressive_87 = (byte_off, mask) == (0x24, 0x10)
+            && env.options.established_interlaced == EstablishedInterlaced::Progressive;
+        if dmt_id.is_none() && env.options.established_non_dmt == EstablishedNonDmt::Omit {
+            continue;
         }
+        let linux_non_dmt =
+            dmt_id.is_none() && env.options.established_non_dmt == EstablishedNonDmt::LinuxTimings;
+        let mode = match dmt_id {
+            Some(id) if !progressive_87 => established_dmt_mode(id),
+            None if linux_non_dmt => linux_non_dmt_mode(byte_off, mask),
+            _ => None,
+        }
+        .unwrap_or_else(|| VideoMode::new(w, h, rate, false));
+        sink.push_mode(mode);
     }
+}
+
+/// The timing [`EstablishedNonDmt::LinuxTimings`] gives an established format DMT does not
+/// list, by its byte and bit: Linux DRM's for the four 720 × 400, 640 × 480 and 832 × 624
+/// formats (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`), and
+/// for 1152 × 870 the Macintosh mode edid-decode gives it (v4l-utils `d2e89246cefc`,
+/// `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's (Linux
+/// `4dce97c6c265`) `drivers/video/fbdev/macmodes.c:89`–`:91`). The rate is the nominal one
+/// Table 3.18 names.
+///
+/// [`EstablishedNonDmt::LinuxTimings`]: crate::model::options::EstablishedNonDmt::LinuxTimings
+fn linux_non_dmt_mode(byte_off: usize, mask: u8) -> Option<VideoMode> {
+    // (byte, bit mask, width, height, rate, pixel clock kHz, h front porch, h sync,
+    //  h blank, v front porch, v sync, v blank, h sync positive, v sync positive)
+    type Timing = (
+        usize,
+        u8,
+        u16,
+        u16,
+        u16,
+        u32,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        u16,
+        bool,
+        bool,
+    );
+    const TIMINGS: &[Timing] = &[
+        // DRM: 720, 738, 846, 900 / 400, 412, 414, 449; -hsync +vsync
+        (
+            0x23, 0x80, 720, 400, 70, 28_320, 18, 108, 180, 12, 2, 49, false, true,
+        ),
+        // DRM: 720, 738, 846, 900 / 400, 421, 423, 449; -hsync -vsync
+        (
+            0x23, 0x40, 720, 400, 88, 35_500, 18, 108, 180, 21, 2, 49, false, false,
+        ),
+        // DRM: 640, 704, 768, 864 / 480, 483, 486, 525; -hsync -vsync
+        (
+            0x23, 0x10, 640, 480, 67, 30_240, 64, 64, 224, 3, 3, 45, false, false,
+        ),
+        // DRM: 832, 864, 928, 1152 / 624, 625, 628, 667; -hsync -vsync
+        (
+            0x24, 0x20, 832, 624, 75, 57_284, 32, 64, 320, 1, 3, 43, false, false,
+        ),
+        // fbdev mac18: 10000 ps; left 128, right 48, hsync 128 / upper 39, lower 3,
+        // vsync 3; +hsync +vsync
+        (
+            0x25, 0x80, 1152, 870, 75, 100_000, 48, 128, 304, 3, 3, 45, true, true,
+        ),
+    ];
+    TIMINGS.iter().find(|t| (t.0, t.1) == (byte_off, mask)).map(
+        |&(_, _, w, h, rate, pc, hfp, hsw, hb, vfp, vsw, vb, hp, vp)| {
+            VideoMode::new(w, h, rate, false)
+                .with_detailed_timing(
+                    pc,
+                    hfp,
+                    hsw,
+                    vfp,
+                    vsw,
+                    0,
+                    0,
+                    StereoMode::None,
+                    Some(SyncDefinition::DigitalSeparate {
+                        h_sync_positive: hp,
+                        v_sync_positive: vp,
+                    }),
+                )
+                .with_h_blank(hb)
+                .with_v_blank(vb)
+        },
+    )
+}
+
+/// The DMT mode an established timing stands for, without a source: an established timing
+/// is not a DMT ID reference.
+pub(super) fn established_dmt_mode(id: u16) -> Option<VideoMode> {
+    dmt_to_mode(id).map(|mut mode| {
+        mode.source = None;
+        mode
+    })
 }
 
 /// Decodes a single 2-byte standard timing entry into a [`VideoMode`].
@@ -754,10 +863,14 @@ pub(crate) fn is_timing_descriptor(slot: &[u8]) -> bool {
 #[cfg(any(feature = "alloc", feature = "std"))]
 mod tests {
     use crate::capabilities::base::BaseBlockHandler;
+    use crate::model::capabilities::SyncDefinition;
     use crate::model::capabilities::{DisplayCapabilities, ModeSource, RefreshRate, VideoMode};
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionHandler;
-    use crate::model::options::{DtdBorderPolicy, DtdBorderReading};
+    use crate::model::options::{
+        DecodeEnv, DecodeOptions, DtdBorderPolicy, DtdBorderReading, Established1152x870,
+        EstablishedNonDmt,
+    };
     use crate::model::prelude::Vec;
 
     #[test]
@@ -773,22 +886,228 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes.len(), 4);
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(640, 480, 60u32, false))
+        // The VESA bits are their DMT entries, with the timing and without a source.
+        let expected: Vec<VideoMode> = [0x04, 0x09, 0x10, 0x24]
+            .into_iter()
+            .map(|id| super::established_dmt_mode(id).unwrap())
+            .collect();
+        assert_eq!(caps.supported_modes, expected);
+        for mode in &caps.supported_modes {
+            assert_eq!(mode.source, None);
+            assert!(mode.pixel_clock_khz.is_some());
+            assert!(mode.h_blank.is_some());
+        }
+    }
+
+    #[test]
+    fn every_established_vesa_bit_is_its_dmt_entry() {
+        // (byte, bit mask, DMT ID): the eleven bits that are DMT entries (E-EDID A.2 Table
+        // 3.18 sources ten to VESA and 640x480@60, DMT 0x04, to IBM).
+        const VESA: &[(usize, u8, u16)] = &[
+            (0x23, 0x20, 0x04),
+            (0x23, 0x08, 0x05),
+            (0x23, 0x04, 0x06),
+            (0x23, 0x02, 0x08),
+            (0x23, 0x01, 0x09),
+            (0x24, 0x80, 0x0A),
+            (0x24, 0x40, 0x0B),
+            (0x24, 0x08, 0x10),
+            (0x24, 0x04, 0x11),
+            (0x24, 0x02, 0x12),
+            (0x24, 0x01, 0x24),
+        ];
+        for &(byte, mask, id) in VESA {
+            let mut base = [0u8; 128];
+            base[byte] = mask;
+            let mut caps = DisplayCapabilities::default();
+            BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+            let expected = super::established_dmt_mode(id).expect("a DMT ID");
+            assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
+        }
+    }
+
+    #[test]
+    fn the_non_dmt_established_timings_carry_size_and_rate_only() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x80 | 0x40 | 0x10; // 720x400@70, 720x400@88, 640x480@67
+        base[0x24] = 0x20; // 832x624@75
+        base[0x25] = 0x80; // 1152x870@75
+
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+
+        assert_eq!(
+            caps.supported_modes,
+            [
+                VideoMode::new(720, 400, 70u32, false),
+                VideoMode::new(720, 400, 88u32, false),
+                VideoMode::new(640, 480, 67u32, false),
+                VideoMode::new(832, 624, 75u32, false),
+                VideoMode::new(1152, 870, 75u32, false),
+            ]
         );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(800, 600, 60u32, false))
+    }
+
+    fn established_with(base: &[u8; 128], options: DecodeOptions) -> DisplayCapabilities {
+        let mut caps = DisplayCapabilities::default();
+        super::decode_established_timings(
+            base,
+            &mut caps,
+            DecodeEnv::new(options, Default::default()),
         );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1024, 768, 60u32, false))
+        caps
+    }
+
+    #[test]
+    fn the_non_dmt_established_timings_can_carry_linux_timings() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x80 | 0x40 | 0x10; // 720x400@70, 720x400@88, 640x480@67
+        base[0x24] = 0x20; // 832x624@75
+        base[0x25] = 0x80; // 1152x870@75
+        let options =
+            DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
+        let caps = established_with(&base, options);
+
+        // (width, height, nominal rate, pixel clock kHz, h total, v total)
+        // Front porches and sync widths, checked apart from the totals (edid-decode's copy of
+        // the 720x400 entries has the same totals with the vertical porches swapped):
+        // (width, height, rate, pixel clock kHz, h total, v total, hfp, hsync, vfp, vsync).
+        let porches = [
+            (18, 108, 12, 2),
+            (18, 108, 21, 2),
+            (64, 64, 3, 3),
+            (32, 64, 1, 3),
+            (48, 128, 3, 3),
+        ];
+        let expected = [
+            (720, 400, 70, 28_320, 900, 449),
+            (720, 400, 88, 35_500, 900, 449),
+            (640, 480, 67, 30_240, 864, 525),
+            (832, 624, 75, 57_284, 1152, 667),
+            (1152, 870, 75, 100_000, 1456, 915),
+        ];
+        for (mode, &(hfp, hsw, vfp, vsw)) in caps.supported_modes.iter().zip(&porches) {
+            assert_eq!(
+                (
+                    mode.h_front_porch,
+                    mode.h_sync_width,
+                    mode.v_front_porch,
+                    mode.v_sync_width
+                ),
+                (hfp, hsw, vfp, vsw),
+                "{}x{}@{:?}",
+                mode.width,
+                mode.height,
+                mode.refresh_rate
+            );
+        }
+        assert_eq!(caps.supported_modes.len(), expected.len());
+        for (mode, &(w, h, rate, pc, h_total, v_total)) in
+            caps.supported_modes.iter().zip(&expected)
+        {
+            assert_eq!((mode.width, mode.height), (w, h));
+            assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(rate)));
+            assert_eq!(mode.pixel_clock_khz, Some(pc));
+            assert_eq!(mode.h_blank.map(|b| mode.width + b), Some(h_total));
+            assert_eq!(mode.v_blank.map(|b| mode.height + b), Some(v_total));
+            assert_eq!(mode.source, None);
+            // The timing's own rate is the nominal one, to the hertz.
+            let total = h_total as u64 * v_total as u64;
+            let actual = (pc as u64 * 1000 + total / 2) / total;
+            assert_eq!(actual, rate as u64, "{w}x{h}@{rate}");
+        }
+        // Sync polarities: 720x400@70 is -hsync +vsync, 1152x870 +/+, the rest -/-.
+        let sync = |m: &VideoMode| m.sync;
+        assert_eq!(
+            sync(&caps.supported_modes[0]),
+            Some(SyncDefinition::DigitalSeparate {
+                h_sync_positive: false,
+                v_sync_positive: true
+            })
         );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1280, 1024, 75u32, false))
+        assert_eq!(
+            sync(&caps.supported_modes[4]),
+            Some(SyncDefinition::DigitalSeparate {
+                h_sync_positive: true,
+                v_sync_positive: true
+            })
+        );
+        for mode in &caps.supported_modes[1..4] {
+            assert_eq!(
+                sync(mode),
+                Some(SyncDefinition::DigitalSeparate {
+                    h_sync_positive: false,
+                    v_sync_positive: false
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn the_1152x870_bit_can_be_read_as_dmt_0x15() {
+        let mut base = [0u8; 128];
+        base[0x25] = 0x80; // 1152x870@75
+        let dmt_0x15 = super::established_dmt_mode(0x15).unwrap();
+        assert_eq!((dmt_0x15.width, dmt_0x15.height), (1152, 864));
+        for non_dmt in [
+            EstablishedNonDmt::SizeAndRate,
+            EstablishedNonDmt::LinuxTimings,
+        ] {
+            let options = DecodeOptions::new()
+                .with_established_1152x870(Established1152x870::Dmt1152x864)
+                .with_established_non_dmt(non_dmt);
+            let caps = established_with(&base, options);
+            assert_eq!(
+                caps.supported_modes,
+                core::slice::from_ref(&dmt_0x15),
+                "{non_dmt:?}"
+            );
+        }
+        // By default it is 1152x870, size and rate only.
+        let caps = established_with(&base, DecodeOptions::new());
+        assert_eq!(
+            caps.supported_modes,
+            [VideoMode::new(1152, 870, 75u32, false)]
+        );
+    }
+
+    #[test]
+    fn the_non_dmt_established_timings_can_be_omitted() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x80 | 0x40 | 0x10 | 0x20; // 720x400@70 and @88, 640x480@67; 640x480@60
+        base[0x24] = 0x20; // 832x624@75
+        base[0x25] = 0x80; // 1152x870@75
+        let omit = DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::Omit);
+        // Only the DMT entry, 640x480@60, is left.
+        let caps = established_with(&base, omit);
+        assert_eq!(
+            caps.supported_modes,
+            [super::established_dmt_mode(0x04).unwrap()]
+        );
+        // Read as DMT 0x15, the 1152x870 bit is not one of them.
+        let caps = established_with(
+            &base,
+            omit.with_established_1152x870(Established1152x870::Dmt1152x864),
+        );
+        assert_eq!(
+            caps.supported_modes,
+            [
+                super::established_dmt_mode(0x04).unwrap(),
+                super::established_dmt_mode(0x15).unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn linux_timings_leave_the_vesa_bits_as_dmt() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x20; // 640x480@60, DMT 0x04
+        let options =
+            DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
+        let caps = established_with(&base, options);
+        assert_eq!(
+            caps.supported_modes,
+            [super::established_dmt_mode(0x04).unwrap()]
         );
     }
 

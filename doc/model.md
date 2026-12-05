@@ -174,7 +174,8 @@ let missed: u16 = caps.modes_dropped(); // beyond MAX_MODES (an upper bound)
 than struct literal syntax:
 
 ```rust
-// Simple mode (established timings, standard timings, SVDs):
+// A mode known by its size and rate only (a standard timing, or an established format
+// VESA DMT does not list):
 let mode = VideoMode::new(1920, 1080, 60, false);
 
 // Full DTD mode with pixel clock, blanking-interval, and sync fields:

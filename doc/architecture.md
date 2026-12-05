@@ -200,13 +200,16 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Four options choose between behaviours that are all legitimate; they never
+**Settings.** Seven options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
 |---|---|---|
 | `vic39_dtd` | `Recognise` | `Never` |
 | `established_interlaced` | `Interlaced`: the standard (VESA E-EDID A.2) | `Progressive`: piaf's earlier reading |
+| `established_non_dmt` | `SizeAndRate`: the five established formats DMT does not list carry no timing, as E-EDID gives them | `LinuxTimings`: Linux DRM's timings for the four, edid-decode's Macintosh mode for 1152 × 870; `Omit`: no mode, as NVIDIA reads them |
+| `established_1152x870` | `AsNamed`: 1152 × 870 @ 75 Hz, as E-EDID names it | `Dmt1152x864`: DMT 0x15, as Linux, the X server and fbdev read it |
+| `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid11`: from EDID 1.1, as Linux reads it; `FromEdid14`: from EDID 1.4, as NVIDIA reads it |
 | `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
 | `type_iii_interlace` | `Honour`: the standard (DisplayID 1.3) | `Ignore`: the timing is progressive |
 
@@ -254,15 +257,31 @@ to the field rate. A Type IX timing whose algorithm gives a computed timing has 
 `v_blank` from it. The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is
 VESA DMT 0x0F, without a source.
 
+**Established timings.** An Established Timings I or II bit that is a DMT entry, and every
+Established Timings III bit (E-EDID A.2 Table 3.36, reduced blanking included), is its DMT
+mode with its timing, without a source: an established timing is not a DMT ID reference.
+The five Established Timings I and II formats DMT does not list carry size and rate only,
+Linux's timings, or no mode, under `established_non_dmt`.
+
 **Merging.** Two modes are one mode when their width, height and scan are equal, their
 rates round to the same hertz, and their frame totals are equal where both are known. A
-DTD's 60.004 Hz and the established 60 Hz entry merge; VIC 20 (1125 lines) and VIC 39 (1250)
+DTD's 60.004 Hz and the established 60 Hz entry merge when their frame totals agree (DMT
+0x10's 1344 × 806 and a DTD of that timing); VIC 20 (1125 lines) and VIC 39 (1250)
 stay apart, and so do VIC 20 and a VIC 39 DTD the EDID does not list as VIC 39 (1251 lines,
 49.96 Hz), whose scans and rounded rates are equal; an interlaced mode whose field rule is
 unknown merges with the same mode with a known rule. An interlaced DTD takes over its VIC's
 entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule is
-applied where DTDs upgrade entries in place, where CTA entries are added, and in the static
-pipeline's mode list. `DisplayCapabilities`'s own "equal in every field" rule is unchanged.
+applied everywhere a mode is added, in both pipelines: where DTDs upgrade entries in place,
+where CTA entries are added, and in `ModeSink::push_mode` for `DisplayCapabilities` and the
+static pipeline's mode list. The first entry for a mode is kept and a later one dropped,
+unless the later one is a DTD and the entry is not, or the later one has a timing (a pixel
+clock) and the entry, an established or standard timing known by its size and rate only,
+has none; then the later one takes the entry's place. So the DMT timing of an established
+timing and a standard timing naming the same mode are one entry, whichever comes first;
+Established Timings III's 1920 × 1200 @ 60 Hz with and without reduced blanking (frame
+totals 1235 and 1245) stay two beside a standard timing naming that size and rate; and two
+declarations of one mode that both carry a timing, such as an established timing and the
+same DMT entry coded in DisplayID, are one entry, the first.
 
 **DisplayID Type II.** The vertical blanking is byte 9 plus one, and the front porch and
 sync width are the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode

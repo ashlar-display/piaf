@@ -7,6 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **Established timings carry their DMT timing.** The eleven Established Timings I and II
+  bits that are VESA DMT entries (VESA E-EDID A.2 Table 3.18 sources ten to VESA and
+  640 × 480 @ 60 Hz, DMT 0x04, to IBM VGA), and every Established Timings III bit
+  (§3.10.3.9, Table 3.36), are VESA DMT entries, so their mode is now `dmt_to_mode`'s, with
+  pixel clock, blanking, porches and sync, where piaf gave size and rate only. As in Linux
+  (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:686`–`:797`), the X server (`3e446104fe60`
+  `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`, `:686`–`:748`), NVIDIA
+  open-gpu-kernel-modules (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:50`–`:131`),
+  fbdev (`4dce97c6c265` `drivers/video/fbdev/core/fbmon.c:430`–`:489`) and edid-decode (v4l-utils
+  `d2e89246cefc` `utils/edid-decode/parse-base-block.cpp:248`–`:333`). No established mode
+  has a `source`, as the 87 Hz one had none: an established timing is not a DMT ID
+  reference. The five IBM and Apple formats DMT does not list (720 × 400 @ 70 and 88 Hz,
+  640 × 480 @ 67 Hz, 832 × 624 @ 75 Hz, 1152 × 870 @ 75 Hz) still carry size and rate only
+  by default (`EstablishedNonDmt`, under Added). What a dependent does:
+  - Code that finds an established mode by comparing it with `VideoMode::new(w, h, rate,
+    false)` no longer matches it: compare `width`, `height` and
+    `refresh_rate.map(RefreshRate::rounded_hz)` instead. No setting restores size and rate
+    only for the DMT bits.
+  - Established Timings III's reduced-blanking bits are their own DMT entries:
+    1920 × 1200 @ 60 Hz RB (DMT 0x44) and 1920 × 1200 @ 60 Hz (0x45), and likewise the
+    1280 × 768, 1440 × 900, 1400 × 1050 and 1680 × 1050 @ 60 Hz pairs, which piaf merged into
+    one mode, are now two. A `StaticDisplayCapabilities<MAX_MODES>` sized to the old count
+    can now drop modes: check `modes_dropped()` and raise `MAX_MODES`.
+- **A mode with a timing takes over the same mode without one.** Where two modes are one
+  mode (equal width, height and scan, rates equal to the hertz, frame totals equal where
+  both are known), the one with a pixel clock is kept, in every pipeline and whichever
+  comes first, and a mode without one is dropped beside it: an established timing and a
+  standard timing naming the same mode are one entry, with the DMT timing, and a VIC takes
+  over a standard timing's entry. Since established modes now have a frame total, one and a
+  Detailed Timing Descriptor of the same size and rate merge only when their totals agree:
+  a DTD with another timing is a mode of its own, beside the established mode. What a
+  dependent does:
+  - Count on a standard timing's entry carrying the timing of the established timing, VIC
+    or DTD naming the same mode, and on a DTD with another timing being a second entry.
+  - `DisplayCapabilities`' `ModeSink::push_mode` merges as `StaticDisplayCapabilities`'
+    does, so the two pipelines give the same modes: a mode pushed when the same mode is
+    already there is dropped, unless it is a DTD and the entry is not, or has a pixel clock
+    and the entry has none, when it takes the entry's place. Before, it dropped only a mode
+    equal in every field, so two declarations of one mode (an established timing and the
+    same DMT entry coded in DisplayID, say) were two entries. A custom handler pushing modes
+    into `DisplayCapabilities` sees the same merging.
+
+### Added
+
+- **`DecodeOptions::established_non_dmt`** (`EstablishedNonDmt`), a setting for the five
+  established timings VESA DMT does not list (720 × 400 @ 70 and 88 Hz, 640 × 480 @ 67 Hz,
+  832 × 624 @ 75 Hz, 1152 × 870 @ 75 Hz). `SizeAndRate`, the default, keeps them as
+  E-EDID A.2 Table 3.18 gives them, without a timing; `LinuxTimings` gives the four
+  720 × 400, 640 × 480 and 832 × 624 formats Linux DRM's timings (`4dce97c6c265`
+  `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`; the X server's values,
+  `3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`), and 1152 × 870 the
+  Macintosh mode edid-decode gives it (v4l-utils `d2e89246cefc`
+  `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's
+  (Linux `4dce97c6c265`) `drivers/video/fbdev/macmodes.c:89`–`:91`). For what Linux and the
+  X server decode, combine it with `Established1152x870::Dmt1152x864`: they read the
+  1152 × 870 bit as DMT 0x15.
+  `Omit` decodes no mode for them, as NVIDIA open-gpu-kernel-modules does
+  (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`;
+  `src/common/modeset/timing/nvtiming.h:2928`). The default is chosen: no two independent
+  implementations give these formats the same timing, and a parsing layer does not supply
+  one the EDID lacks. fbdev's reading, a GTF timing, is not offered, as piaf does not
+  compute GTF timings.
+- **`DecodeOptions::established_1152x870`** (`Established1152x870`), a setting for the
+  established 1152 × 870 @ 75 Hz timing (byte `0x25`, bit 7). `AsNamed`, the default, reads
+  it as the format E-EDID A.2 Table 3.18 names, as edid-decode and libdisplay-info do;
+  `Dmt1152x864` reads it as VESA DMT 0x15, 1152 × 864 @ 75 Hz with its timing, as Linux DRM
+  (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:678`–`:682`, `:735`–`:737`), the X server
+  (`3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:266`–`:270`, `:294`) and fbdev
+  (`4dce97c6c265` `drivers/video/fbdev/core/fbmon.c:490`–`:493`) do.
+- **`DecodeOptions::established_iii_version`** (`EstablishedIiiVersion`), a setting for the
+  EDID versions an Established Timings III descriptor is read in. E-EDID A.2 defines it for
+  EDID 1.4 (§3.10.3.9) and says nothing of an older EDID. `AnyVersion`, the default, reads it
+  in every version, as the X server (`3e446104fe60` `hw/xfree86/ddc/interpret_edid.c:604`–
+  `:606`, `hw/xfree86/modes/xf86EdidModes.c:1042`–`:1045`), edid-decode and libdisplay-info
+  do, and as piaf did; `FromEdid11` reads it from EDID 1.1, as Linux DRM does
+  (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:4006`–`:4008`); `FromEdid14` only from EDID
+  1.4, as NVIDIA open-gpu-kernel-modules does (`a4b95f6a2db0`
+  `src/common/modeset/timing/nvt_edid.c:367`–`:369`).
+
 ## [0.8.1] - 2026-12-04
 
 ### Changed
