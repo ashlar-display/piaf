@@ -19,7 +19,7 @@ alloc = ["display-types/alloc"]
 serde = ["dep:serde", "bitflags/serde", "display-types/serde"]
 
 [dependencies]
-display-types = { default-features = false, version = ">=0.6, <0.8" }
+display-types = { default-features = false, version = ">=0.7.1, <0.8" }
 serde = { version = "1.0", optional = true, features = ["derive"] }
 bitflags = "2.4"
 thiserror = { version = "2.0", default-features = false }
@@ -55,7 +55,3 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
-
-# Local display-types with the DMT code map, until display-types releases it. Not for CI.
-[patch.crates-io]
-display-types = { path = "../display-types" }
