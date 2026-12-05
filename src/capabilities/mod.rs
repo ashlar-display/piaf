@@ -1477,6 +1477,12 @@ mod facts_tests {
         // A DTD offset of 0 leaves no detailed timing slots.
         cta[2] = 0;
         assert!(!rb_fact(none, Some(cta)));
+        // Nor does one inside the header (Linux reads only from 4): from offset 3, a
+        // descriptor starting in the header is not read.
+        let mut in_header = [0u8; 128];
+        in_header[..3].copy_from_slice(&[0x02, 0x03, 3]);
+        in_header[3..21].copy_from_slice(&RANGE_CVT_RB);
+        assert!(!rb_fact(none, Some(in_header)));
         // From offset 110 a slot would end on the checksum byte; Linux counts
         // (127 - offset) / 18 slots, none here.
         let mut late = [0u8; 128];
@@ -1493,6 +1499,11 @@ mod facts_tests {
         vtb[1] = 1;
         vtb[2] = 0;
         assert!(!rb_fact(none, Some(vtb)));
+        // A count above 6 reads the six slots the block has, and no further.
+        let mut sixth = [0u8; 128];
+        sixth[..3].copy_from_slice(&[0x10, 1, 0xFF]);
+        sixth[95..113].copy_from_slice(&RANGE_CVT_RB);
+        assert!(rb_fact(none, Some(sixth)));
     }
 }
 

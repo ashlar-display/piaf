@@ -489,8 +489,10 @@ pub enum StandardAsciiSpaces {
     Unused,
 }
 
-/// How a standard timing's aspect bits `00` are read, for a code VESA DMT does not list (a
-/// code DMT lists is its DMT entry whatever this says).
+/// How a standard timing's aspect bits `00` are read: for a code VESA DMT does not list, and
+/// under a size-and-rate [`StandardDmtMatch`] for every code. Under
+/// [`StandardDmtMatch::ByCode`], the default, a code DMT lists is its DMT entry whatever this
+/// says.
 ///
 /// A setting: it never warns.
 #[non_exhaustive]
@@ -525,7 +527,7 @@ pub enum StandardAspect00 {
 pub enum StandardDmtMatch {
     /// By the 2-byte code, in every EDID version, as the standard has it and edid-decode
     /// (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:612`), fbdev (Linux
-    /// `4dce97c6c265`, `drivers/video/fbdev/core/fbmon.c:504`–`:515`) and libdisplay-info
+    /// `4dce97c6c265`, `drivers/video/fbdev/core/fbmon.c:504`–`:516`) and libdisplay-info
     /// (`548330bca9bd`, `dmt.c:59`–`:67`) match it.
     #[default]
     ByCode,

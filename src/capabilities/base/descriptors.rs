@@ -654,6 +654,31 @@ mod tests {
     }
 
     #[test]
+    fn an_fa_descriptor_reads_dmt_codes_and_aspect_00_as_the_base_block_does_before_edid_1_3() {
+        let mut base = [0u8; 128];
+        base[0x12] = 1;
+        base[0x13] = 2;
+        base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFA, 0x00]);
+        base[0x3B..0x47].fill(0x01);
+        // 81 00: DMT 0x1C's code, so 1280 x 800 @ 60 in EDID 1.2 too. 81 0A: aspect 00 at
+        // 70 Hz, which DMT does not list, 1:1 before EDID 1.3.
+        base[0x3B..0x3F].copy_from_slice(&[0x81, 0x00, 0x81, 0x0A]);
+
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+
+        assert!(
+            caps.supported_modes
+                .contains(&dmt_mode_without_source(0x1C).unwrap())
+        );
+        assert!(
+            caps.supported_modes
+                .contains(&VideoMode::new(1280, 1280, 70u32, false))
+        );
+        assert_eq!(caps.supported_modes.len(), 2);
+    }
+
+    #[test]
     fn test_range_limits_offset_flags() {
         use crate::model::timing::TimingFormula;
 
