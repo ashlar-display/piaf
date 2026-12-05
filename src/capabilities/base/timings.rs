@@ -968,6 +968,16 @@ mod tests {
         let caps = established_with(&base, options);
 
         // (width, height, nominal rate, pixel clock kHz, h total, v total)
+        // Front porches and sync widths, checked apart from the totals (edid-decode's copy of
+        // the 720x400 entries has the same totals with the vertical porches swapped):
+        // (width, height, rate, pixel clock kHz, h total, v total, hfp, hsync, vfp, vsync).
+        let porches = [
+            (18, 108, 12, 2),
+            (18, 108, 21, 2),
+            (64, 64, 3, 3),
+            (32, 64, 1, 3),
+            (48, 128, 3, 3),
+        ];
         let expected = [
             (720, 400, 70, 28_320, 900, 449),
             (720, 400, 88, 35_500, 900, 449),
@@ -975,6 +985,21 @@ mod tests {
             (832, 624, 75, 57_284, 1152, 667),
             (1152, 870, 75, 100_000, 1456, 915),
         ];
+        for (mode, &(hfp, hsw, vfp, vsw)) in caps.supported_modes.iter().zip(&porches) {
+            assert_eq!(
+                (
+                    mode.h_front_porch,
+                    mode.h_sync_width,
+                    mode.v_front_porch,
+                    mode.v_sync_width
+                ),
+                (hfp, hsw, vfp, vsw),
+                "{}x{}@{:?}",
+                mode.width,
+                mode.height,
+                mode.refresh_rate
+            );
+        }
         assert_eq!(caps.supported_modes.len(), expected.len());
         for (mode, &(w, h, rate, pc, h_total, v_total)) in
             caps.supported_modes.iter().zip(&expected)

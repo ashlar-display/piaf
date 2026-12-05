@@ -498,6 +498,93 @@ mod tests {
         );
     }
 
+    /// VESA E-EDID A.2 Table 3.36, transcribed from the standard independently of
+    /// `ET3_DMT_IDS`: (byte, bit mask, width, height, rate, reduced blanking).
+    const TABLE_3_36: &[(usize, u8, u16, u16, u32, bool)] = &[
+        (6, 0x80, 640, 350, 85, false),
+        (6, 0x40, 640, 400, 85, false),
+        (6, 0x20, 720, 400, 85, false),
+        (6, 0x10, 640, 480, 85, false),
+        (6, 0x08, 848, 480, 60, false),
+        (6, 0x04, 800, 600, 85, false),
+        (6, 0x02, 1024, 768, 85, false),
+        (6, 0x01, 1152, 864, 75, false),
+        (7, 0x80, 1280, 768, 60, true),
+        (7, 0x40, 1280, 768, 60, false),
+        (7, 0x20, 1280, 768, 75, false),
+        (7, 0x10, 1280, 768, 85, false),
+        (7, 0x08, 1280, 960, 60, false),
+        (7, 0x04, 1280, 960, 85, false),
+        (7, 0x02, 1280, 1024, 60, false),
+        (7, 0x01, 1280, 1024, 85, false),
+        (8, 0x80, 1360, 768, 60, false),
+        (8, 0x40, 1440, 900, 60, true),
+        (8, 0x20, 1440, 900, 60, false),
+        (8, 0x10, 1440, 900, 75, false),
+        (8, 0x08, 1440, 900, 85, false),
+        (8, 0x04, 1400, 1050, 60, true),
+        (8, 0x02, 1400, 1050, 60, false),
+        (8, 0x01, 1400, 1050, 75, false),
+        (9, 0x80, 1400, 1050, 85, false),
+        (9, 0x40, 1680, 1050, 60, true),
+        (9, 0x20, 1680, 1050, 60, false),
+        (9, 0x10, 1680, 1050, 75, false),
+        (9, 0x08, 1680, 1050, 85, false),
+        (9, 0x04, 1600, 1200, 60, false),
+        (9, 0x02, 1600, 1200, 65, false),
+        (9, 0x01, 1600, 1200, 70, false),
+        (10, 0x80, 1600, 1200, 75, false),
+        (10, 0x40, 1600, 1200, 85, false),
+        (10, 0x20, 1792, 1344, 60, false),
+        (10, 0x10, 1792, 1344, 75, false),
+        (10, 0x08, 1856, 1392, 60, false),
+        (10, 0x04, 1856, 1392, 75, false),
+        (10, 0x02, 1920, 1200, 60, true),
+        (10, 0x01, 1920, 1200, 60, false),
+        (11, 0x80, 1920, 1200, 75, false),
+        (11, 0x40, 1920, 1200, 85, false),
+        (11, 0x20, 1920, 1440, 60, false),
+        (11, 0x10, 1920, 1440, 75, false),
+    ];
+
+    #[test]
+    fn every_et3_bit_decodes_to_its_table_3_36_mode() {
+        // Every defined bit is listed once: bytes 6–10 whole, byte 11 bits 7–4.
+        let mut seen = [0u8; 12];
+        for &(byte, mask, ..) in TABLE_3_36 {
+            assert_eq!(
+                seen[byte] & mask,
+                0,
+                "byte {byte} bit {mask:#04x} listed twice"
+            );
+            seen[byte] |= mask;
+        }
+        assert_eq!(seen[6..], [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xF0]);
+
+        for &(byte, mask, w, h, rate, rb) in TABLE_3_36 {
+            let mut base = [0u8; 128];
+            base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00]);
+            base[0x3B] = 0x0A;
+            base[0x36 + byte] = mask;
+            let mut caps = DisplayCapabilities::default();
+            BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+            assert_eq!(caps.supported_modes.len(), 1, "byte {byte} bit {mask:#04x}");
+            let mode = &caps.supported_modes[0];
+            let at = (byte, mask);
+            assert_eq!((mode.width, mode.height), (w, h), "{at:?}");
+            assert_eq!(
+                mode.refresh_rate.map(|r| r.rounded_hz()),
+                Some(rate),
+                "{at:?}"
+            );
+            assert!(mode.pixel_clock_khz.is_some(), "{at:?}");
+            assert_eq!(mode.source, None, "{at:?}");
+            // DMT's reduced-blanking timings (CVT-RB) have 160 blanking pixels; none of
+            // the normal-blanking timings in this table does.
+            assert_eq!(mode.h_blank == Some(160), rb, "{at:?}");
+        }
+    }
+
     #[test]
     fn et3_keeps_reduced_blanking_apart() {
         let mut base = [0u8; 128];

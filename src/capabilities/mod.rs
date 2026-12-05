@@ -1948,6 +1948,73 @@ mod merge_tests {
     }
 
     #[test]
+    fn a_dtd_with_other_totals_is_a_mode_beside_the_established_one() {
+        // CVT 1024 × 768 @ 60 Hz: 63.5 MHz, 1328 × 798 (DMT 0x10, the established timing, is
+        // 65 MHz, 1344 × 806). Digital separate sync, -hsync +vsync.
+        const DTD_CVT_1024X768: [u8; 18] = [
+            0xCE, 0x18, 0x00, 0x30, 0x41, 0x00, 0x1E, 0x30, 0x30, 0x68, 0x34, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x1C,
+        ];
+        let mut bytes = base_block_with_dtd(&DTD_CVT_1024X768);
+        bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (mut count, mut dmt, mut dtd) = (0, false, false);
+            for mode in modes.filter(|m| m.width == 1024) {
+                count += 1;
+                dmt |= mode.pixel_clock_khz == Some(65_000) && mode.source.is_none();
+                dtd |= mode.pixel_clock_khz == Some(63_500)
+                    && matches!(mode.source, Some(ModeSource::Dtd { .. }));
+            }
+            assert_eq!((count, dmt, dtd), (2, true, true));
+        });
+    }
+
+    #[test]
+    fn et3_can_be_read_from_edid_1_4_only_in_both_pipelines() {
+        use crate::model::options::EstablishedIiiVersion;
+        let mut et3 = [0u8; 18];
+        et3[0..6].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00, 0x0A]);
+        et3[6] = 0x02; // 1024 × 768 @ 85 Hz, DMT 0x13
+        let options =
+            DecodeOptions::new().with_established_iii_version(EstablishedIiiVersion::FromEdid14);
+        // (revision, read under FromEdid14)
+        for (revision, read) in [(3u8, false), (4, true), (5, true)] {
+            let mut bytes = base_block_with_dtd(&et3);
+            bytes[0x13] = revision;
+            seal(&mut bytes);
+            let expected = usize::from(read);
+            let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+            let caps = capabilities_from_edid_static_with_options::<8, _>(
+                &parsed,
+                STANDARD_HANDLERS,
+                options,
+            );
+            let (count, _) = matching(&mut caps.iter_modes(), |m| m.width == 1024);
+            assert_eq!(count, expected, "static, EDID 1.{revision}");
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let library = ExtensionLibrary::with_standard_handlers();
+                let parsed = parse_edid(&bytes, &library).unwrap();
+                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                assert_eq!(
+                    caps.supported_modes.len(),
+                    expected,
+                    "alloc, EDID 1.{revision}"
+                );
+            }
+            // By default it is read in every version.
+            for_each_pipeline(&bytes, |modes| {
+                assert_eq!(
+                    matching(modes, |m| m.width == 1024).0,
+                    1,
+                    "EDID 1.{revision}"
+                );
+            });
+        }
+    }
+
+    #[test]
     fn an_unlisted_vic_39_dtd_does_not_replace_the_sinks_vic_20() {
         // VIC 20 is 1080i50 with 1125 lines; the DTD, read without VIC 39, has 1251.
         let bytes = edid_with_cta_dtd(&[20], &DTD_VIC39);
