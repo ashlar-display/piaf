@@ -112,6 +112,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:4006`–`:4008`); `FromEdid14` only from EDID
   1.4, as NVIDIA open-gpu-kernel-modules does (`a4b95f6a2db0`
   `src/common/modeset/timing/nvt_edid.c:367`–`:369`).
+- **Three settings for standard timings**, each defaulting to VESA E-EDID A.2 Table 3.19 and
+  never touching a code VESA DMT lists:
+  - `DecodeOptions::standard_256_pixels` (`Standard256Pixels`): `Decode`, the default,
+    reads a first byte `01h` with another second byte as 256 pixels wide, as libdisplay-info
+    (`548330bca9bd` `edid.c:340`–`:349`) and Linux DRM do; `Skip` skips it, as edid-decode
+    (v4l-utils `d2e89246cefc` `utils/edid-decode/parse-base-block.cpp:606`–`:610`), fbdev
+    (`4dce97c6c265` `drivers/video/fbdev/core/fbmon.c:519`–`:521`) and NVIDIA
+    open-gpu-kernel-modules (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:465`–`:466`)
+    do.
+  - `DecodeOptions::standard_ascii_spaces` (`StandardAsciiSpaces`): `Decode`, the default,
+    reads `20h 20h` as the timing it codes; `Unused` treats it as unused, as Linux DRM
+    (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:3356`–`:3366`) and the X server
+    (`3e446104fe60` `hw/xfree86/ddc/edid.h:168`–`:170`) do.
+  - `DecodeOptions::standard_aspect_00` (`StandardAspect00`): `ByVersion`, the default, reads
+    aspect `00` as 1:1 before EDID 1.3 and 16:10 from it; `SixteenTen` reads 16:10 in every
+    version, as libdisplay-info does (`edid.c:1484`–`:1497`) and piaf did.
 
 ## [0.8.1] - 2026-12-04
 

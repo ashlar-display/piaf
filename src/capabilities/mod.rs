@@ -1857,6 +1857,61 @@ mod merge_tests {
     }
 
     #[test]
+    fn standard_timing_settings_reach_both_pipelines_and_both_places() {
+        use crate::model::options::{Standard256Pixels, StandardAsciiSpaces, StandardAspect00};
+        // EDID 1.0: bytes 26h-29h hold 01 40 (256 pixels) and 20 20; an FAh descriptor in the
+        // second slot holds A9 00 (1600 pixels, aspect 00: 1:1 before EDID 1.3).
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x26..0x2A].copy_from_slice(&[0x01, 0x40, 0x20, 0x20]);
+        bytes[0x2A..0x36].fill(0x01);
+        bytes[0x48..0x4D].copy_from_slice(&[0x00, 0x00, 0x00, 0xFA, 0x00]);
+        bytes[0x4D..0x59].fill(0x01);
+        bytes[0x4D..0x4F].copy_from_slice(&[0xA9, 0x00]);
+        seal(&mut bytes);
+        let sizes = |options: DecodeOptions| {
+            let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+            let caps = capabilities_from_edid_static_with_options::<8, _>(
+                &parsed,
+                STANDARD_HANDLERS,
+                options,
+            );
+            let mut sizes: [(u16, u16); 3] = [(0, 0); 3];
+            let mut count = 0;
+            for mode in caps.iter_modes() {
+                sizes[count] = (mode.width, mode.height);
+                count += 1;
+            }
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let library = ExtensionLibrary::with_standard_handlers();
+                let parsed = parse_edid(&bytes, &library).unwrap();
+                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                let alloc: [(u16, u16); 3] = core::array::from_fn(|i| {
+                    caps.supported_modes
+                        .get(i)
+                        .map_or((0, 0), |m| (m.width, m.height))
+                });
+                let mut a = alloc;
+                let mut b = sizes;
+                a.sort_unstable();
+                b.sort_unstable();
+                assert_eq!(a, b, "alloc and static differ");
+            }
+            sizes.sort_unstable();
+            (count, sizes)
+        };
+        assert_eq!(
+            sizes(DecodeOptions::new()),
+            (3, [(256, 192), (504, 504), (1600, 1600)])
+        );
+        let options = DecodeOptions::new()
+            .with_standard_256_pixels(Standard256Pixels::Skip)
+            .with_standard_ascii_spaces(StandardAsciiSpaces::Unused)
+            .with_standard_aspect_00(StandardAspect00::SixteenTen);
+        assert_eq!(sizes(options), (1, [(0, 0), (0, 0), (1600, 1000)]));
+    }
+
+    #[test]
     fn the_established_87_hz_timing_can_be_read_as_progressive() {
         use crate::model::options::EstablishedInterlaced;
         let mut bytes = base_block_with_dtd(&[0u8; 18]);

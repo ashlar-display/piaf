@@ -5,9 +5,10 @@ use crate::model::capabilities::{
 };
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
-    DecodeEnv, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading,
-    Established1152x870, EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding,
-    InterlaceReading, InterlacedRateHalfLine, Scan, Vic39Dtd,
+    DecodeEnv, DecodeOptions, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy,
+    DtdInterlaceReading, Established1152x870, EstablishedInterlaced, EstablishedNonDmt, FieldRule,
+    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, Standard256Pixels,
+    StandardAsciiSpaces, StandardAspect00, Vic39Dtd,
 };
 use display_types::cea861::{dmt_id_from_std_code, dmt_to_mode};
 
@@ -185,34 +186,49 @@ pub(super) fn dmt_mode_without_source(id: u16) -> Option<VideoMode> {
 /// `dmt.c:59`–`:67`) match it. That holds in every EDID version: edid-decode and fbdev look
 /// the code up before reading the aspect by version, and libdisplay-info has no version
 /// rule. Any other code is its size and rate only (`VideoMode::new`), its height from the
-/// aspect bits (E-EDID Table 3.19); aspect `00` is 16:10, or 1:1 before EDID 1.3 (note 2 of
-/// Table 3.19; edid-decode `:620`–`:628`, fbdev `:526`–`:530`, Linux
-/// `drivers/gpu/drm/drm_edid.c:3431`–`:3435`, NVIDIA open-gpu-kernel-modules `a4b95f6a2db0`
-/// `src/common/modeset/timing/nvt_edid.c:420`).
-pub(super) fn decode_standard_timing_entry(b1: u8, b2: u8, version: (u8, u8)) -> Option<VideoMode> {
+/// aspect bits (E-EDID Table 3.19), aspect `00` as `options.standard_aspect_00` says.
+/// `options.standard_256_pixels` and `options.standard_ascii_spaces` say whether a first byte
+/// `01h` and the code `20h 20h` are decoded.
+pub(super) fn decode_standard_timing_entry(
+    b1: u8,
+    b2: u8,
+    version: (u8, u8),
+    options: &DecodeOptions,
+) -> Option<VideoMode> {
     if (b1 == 0x01 && b2 == 0x01) || b1 == 0x00 {
         return None;
     }
+    if b1 == 0x01 && options.standard_256_pixels == Standard256Pixels::Skip {
+        return None;
+    }
+    if (b1, b2) == (0x20, 0x20) && options.standard_ascii_spaces == StandardAsciiSpaces::Unused {
+        return None;
+    }
+    let one_to_one = match options.standard_aspect_00 {
+        StandardAspect00::ByVersion => version < (1, 3),
+        StandardAspect00::SixteenTen => false,
+    };
     if let Some(id) = dmt_id_from_std_code([b1, b2]) {
         return dmt_mode_without_source(id);
     }
     let w = (b1 as u16 + 31) * 8;
     let h = match (b2 >> 6) & 0x03 {
-        0x00 if version < (1, 3) => w, // 1:1
-        0x00 => (w * 10) / 16,         // 16:10
-        0x01 => (w * 3) / 4,           // 4:3
-        0x02 => (w * 4) / 5,           // 5:4
-        _ => (w * 9) / 16,             // 16:9
+        0x00 if one_to_one => w, // 1:1
+        0x00 => (w * 10) / 16,   // 16:10
+        0x01 => (w * 3) / 4,     // 4:3
+        0x02 => (w * 4) / 5,     // 5:4
+        _ => (w * 9) / 16,       // 16:9
     };
     Some(VideoMode::new(w, h, (b2 & 0x3F) as u16 + 60, false))
 }
 
 /// Decodes the eight standard timing descriptors (offsets 0x26–0x35, 2 bytes each).
-pub(super) fn decode_standard_timings(base: &[u8; 128], sink: &mut dyn ModeSink) {
+pub(super) fn decode_standard_timings(base: &[u8; 128], sink: &mut dyn ModeSink, env: DecodeEnv) {
     let version = (base[0x12], base[0x13]);
     for i in 0..8 {
         let offset = 0x26 + (i * 2);
-        if let Some(mode) = decode_standard_timing_entry(base[offset], base[offset + 1], version) {
+        let (b1, b2) = (base[offset], base[offset + 1]);
+        if let Some(mode) = decode_standard_timing_entry(b1, b2, version, &env.options) {
             sink.push_mode(mode);
         }
     }
@@ -1879,51 +1895,103 @@ mod tests {
 
     #[test]
     fn a_standard_timing_dmt_lists_is_its_dmt_entry() {
-        use super::{decode_standard_timing_entry, dmt_mode_without_source};
+        use super::{DecodeOptions, decode_standard_timing_entry, dmt_mode_without_source};
         for (code, id) in [
             ([0x61, 0x40], 0x10),
             ([0xD1, 0xC0], 0x52),
             ([0xE1, 0xC0], 0x54),
         ] {
-            let mode = decode_standard_timing_entry(code[0], code[1], (1, 4)).unwrap();
+            let mode =
+                decode_standard_timing_entry(code[0], code[1], (1, 4), &DecodeOptions::new())
+                    .unwrap();
             assert_eq!(mode, dmt_mode_without_source(id).unwrap(), "{code:02x?}");
             assert!(mode.pixel_clock_khz.is_some());
             assert_eq!(mode.source, None);
         }
         // (81, 00)h is 1280 x 800 @ 60 Hz's code: DMT 0x1C, not the reduced-blanking 0x1B.
-        let mode = decode_standard_timing_entry(0x81, 0x00, (1, 4)).unwrap();
+        let mode = decode_standard_timing_entry(0x81, 0x00, (1, 4), &DecodeOptions::new()).unwrap();
         assert_eq!(mode, dmt_mode_without_source(0x1C).unwrap());
     }
 
     #[test]
     fn a_dmt_code_is_its_dmt_entry_before_edid_1_3_too() {
-        use super::{decode_standard_timing_entry, dmt_mode_without_source};
+        use super::{DecodeOptions, decode_standard_timing_entry, dmt_mode_without_source};
         // Aspect bits 00, which mean 1:1 before EDID 1.3; the code is DMT 0x1C's all the same.
-        let mode = decode_standard_timing_entry(0x81, 0x00, (1, 2)).unwrap();
+        let mode = decode_standard_timing_entry(0x81, 0x00, (1, 2), &DecodeOptions::new()).unwrap();
         assert_eq!(mode, dmt_mode_without_source(0x1C).unwrap());
     }
 
     #[test]
     fn a_standard_timing_dmt_does_not_list_is_its_size_and_rate() {
-        use super::{decode_standard_timing_entry, dmt_id_from_std_code};
+        use super::{DecodeOptions, decode_standard_timing_entry, dmt_id_from_std_code};
         // (A9, 00)h: 1600 pixels, aspect 00, 60 Hz; no DMT entry has this code.
         assert_eq!(dmt_id_from_std_code([0xA9, 0x00]), None);
-        let at_1_3 = decode_standard_timing_entry(0xA9, 0x00, (1, 3)).unwrap();
+        let at_1_3 =
+            decode_standard_timing_entry(0xA9, 0x00, (1, 3), &DecodeOptions::new()).unwrap();
         assert_eq!(at_1_3, VideoMode::new(1600, 1000, 60u32, false));
-        let at_1_2 = decode_standard_timing_entry(0xA9, 0x00, (1, 2)).unwrap();
+        let at_1_2 =
+            decode_standard_timing_entry(0xA9, 0x00, (1, 2), &DecodeOptions::new()).unwrap();
         assert_eq!(at_1_2, VideoMode::new(1600, 1600, 60u32, false));
         // 1280 x 1024 (5:4) @ 70 Hz: a size DMT has, at a rate it has no code for.
-        let other_rate = decode_standard_timing_entry(0x81, 0x80 | 10, (1, 4)).unwrap();
+        let other_rate =
+            decode_standard_timing_entry(0x81, 0x80 | 10, (1, 4), &DecodeOptions::new()).unwrap();
         assert_eq!(other_rate, VideoMode::new(1280, 1024, 70u32, false));
     }
 
     #[test]
     fn unused_standard_timing_codes_decode_to_nothing() {
-        use super::decode_standard_timing_entry;
-        assert_eq!(decode_standard_timing_entry(0x01, 0x01, (1, 4)), None);
-        assert_eq!(decode_standard_timing_entry(0x00, 0x40, (1, 4)), None);
+        use super::{DecodeOptions, decode_standard_timing_entry};
+        assert_eq!(
+            decode_standard_timing_entry(0x01, 0x01, (1, 4), &DecodeOptions::new()),
+            None
+        );
+        assert_eq!(
+            decode_standard_timing_entry(0x00, 0x40, (1, 4), &DecodeOptions::new()),
+            None
+        );
         // Byte 1 01h with another byte 2 is 256 pixels (E-EDID Table 3.19).
-        let mode = decode_standard_timing_entry(0x01, 0x40, (1, 4)).unwrap();
+        let mode = decode_standard_timing_entry(0x01, 0x40, (1, 4), &DecodeOptions::new()).unwrap();
         assert_eq!(mode, VideoMode::new(256, 192, 60u32, false));
+    }
+
+    #[test]
+    fn standard_timing_settings_change_only_their_codes() {
+        use super::{
+            DecodeOptions, Standard256Pixels, StandardAsciiSpaces, StandardAspect00,
+            decode_standard_timing_entry, dmt_mode_without_source,
+        };
+        let default = DecodeOptions::new();
+        let decode = |b1, b2, version, options: &DecodeOptions| {
+            decode_standard_timing_entry(b1, b2, version, options)
+        };
+        // Byte 1 01h: 256 pixels by default, skipped under `Skip`.
+        let skip_256 = DecodeOptions::new().with_standard_256_pixels(Standard256Pixels::Skip);
+        assert!(decode(0x01, 0x40, (1, 4), &default).is_some());
+        assert_eq!(decode(0x01, 0x40, (1, 4), &skip_256), None);
+        // 20h 20h: 504 x 315 @ 92 Hz (aspect 00, EDID 1.4) by default, unused under `Unused`.
+        let spaces = DecodeOptions::new().with_standard_ascii_spaces(StandardAsciiSpaces::Unused);
+        assert_eq!(
+            decode(0x20, 0x20, (1, 4), &default),
+            Some(VideoMode::new(504, 315, 92u32, false))
+        );
+        assert_eq!(decode(0x20, 0x20, (1, 4), &spaces), None);
+        // Aspect 00 before EDID 1.3: 1:1 by default, 16:10 under `SixteenTen`.
+        let wide = DecodeOptions::new().with_standard_aspect_00(StandardAspect00::SixteenTen);
+        assert_eq!(
+            decode(0xA9, 0x00, (1, 2), &wide),
+            Some(VideoMode::new(1600, 1000, 60u32, false))
+        );
+        // None of them touches a code DMT lists, or another code.
+        let all = skip_256
+            .with_standard_ascii_spaces(StandardAsciiSpaces::Unused)
+            .with_standard_aspect_00(StandardAspect00::SixteenTen);
+        assert_eq!(
+            decode(0x81, 0x00, (1, 2), &all),
+            dmt_mode_without_source(0x1C)
+        );
+        assert_eq!(
+            decode(0x81, 0x80 | 10, (1, 4), &all),
+            decode(0x81, 0x80 | 10, (1, 4), &default)
+        );
     }
 }

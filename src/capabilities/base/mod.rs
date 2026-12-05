@@ -42,7 +42,7 @@ pub(super) fn decode_base_modes(
     env: DecodeEnv,
 ) -> Option<VideoMode> {
     timings::decode_established_timings(base, sink, env);
-    timings::decode_standard_timings(base, sink);
+    timings::decode_standard_timings(base, sink, env);
     let preferred = timings::decode_detailed_timings(base, sink, env);
     descriptors::decode_descriptors_modes(base, sink, env);
     preferred
@@ -123,7 +123,7 @@ impl ExtensionHandler for BaseBlockHandler {
         descriptors::decode_descriptors_meta(base, caps);
         descriptors::decode_descriptors_modes(base, caps, env);
         timings::decode_established_timings(base, caps, env);
-        timings::decode_standard_timings(base, caps);
+        timings::decode_standard_timings(base, caps, env);
         caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
         timings::preferred_timing_warnings(base, &mut |w| warnings.push(Arc::new(w)));
         // The preferred timing is the first timing descriptor, decoded once for both the

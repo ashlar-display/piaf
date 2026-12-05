@@ -26,8 +26,8 @@ pub use options::{
     DecodeOptions, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DtdBorderPolicy,
     DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts, Established1152x870,
     EstablishedIiiVersion, EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding,
-    InterlaceReading, InterlacedRateHalfLine, Scan, TypeIiiInterlace, TypeIiiRate,
-    TypeIiiRatePolicy, Vic39Dtd,
+    InterlaceReading, InterlacedRateHalfLine, Scan, Standard256Pixels, StandardAsciiSpaces,
+    StandardAspect00, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
 };
 
 /// Private warning storage.
