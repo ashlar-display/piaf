@@ -13,9 +13,11 @@ use display_types::cea861::dmt_to_mode;
 
 /// Decodes the established timings bitmap (bytes 0x23–0x25, 17 predefined modes).
 ///
-/// The eleven bits VESA E-EDID A.2 Table 3.18 sources to VESA are VESA DMT entries
-/// (§3.8: "Factory Supported Modes of VESA DMT"), so their mode is [`dmt_to_mode`]'s, with
-/// its timing. The IBM and Apple formats DMT does not list (720 × 400 @ 70 and 88 Hz,
+/// The eleven bits that are VESA DMT entries are their DMT mode, [`dmt_to_mode`]'s, with its
+/// timing: the ten VESA E-EDID A.2 Table 3.18 sources to VESA, and 640 × 480 @ 60 Hz, which
+/// it sources to "IBM, VGA" and DMT lists as 0x04 (§3.8: the bits are "Factory Supported
+/// Modes of VESA DMT as well as other industry de-facto timings"). The IBM and Apple formats
+/// DMT does not list (720 × 400 @ 70 and 88 Hz,
 /// 640 × 480 @ 67 Hz, 832 × 624 @ 75 Hz, 1152 × 870 @ 75 Hz) carry their size and rate
 /// only: neither the EDID nor the standard gives them a timing. Byte 0x25 bits 6–0 are
 /// manufacturer-specific and are not decoded here.
@@ -83,10 +85,14 @@ pub(super) fn decode_established_timings(
     }
 }
 
-/// Linux's timing for an established format DMT does not list, by its byte and bit:
-/// Linux DRM's (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`)
-/// and, for 1152 × 870, fbdev's Macintosh mode (`drivers/video/fbdev/macmodes.c:89`–`:91`).
-/// The rate is the nominal one Table 3.18 names.
+/// The timing [`EstablishedNonDmt::LinuxTimings`] gives an established format DMT does not
+/// list, by its byte and bit: Linux DRM's for the four 720 × 400, 640 × 480 and 832 × 624
+/// formats (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`), and
+/// for 1152 × 870 the Macintosh mode edid-decode gives it (v4l-utils `d2e89246cefc`,
+/// `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's
+/// `drivers/video/fbdev/macmodes.c:89`–`:91`). The rate is the nominal one Table 3.18 names.
+///
+/// [`EstablishedNonDmt::LinuxTimings`]: crate::model::options::EstablishedNonDmt::LinuxTimings
 fn linux_non_dmt_mode(byte_off: usize, mask: u8) -> Option<VideoMode> {
     // (byte, bit mask, width, height, rate, pixel clock kHz, h front porch, h sync,
     //  h blank, v front porch, v sync, v blank, h sync positive, v sync positive)
@@ -890,7 +896,8 @@ mod tests {
 
     #[test]
     fn every_established_vesa_bit_is_its_dmt_entry() {
-        // (byte, bit mask, DMT ID): the eleven bits E-EDID A.2 Table 3.18 sources to VESA.
+        // (byte, bit mask, DMT ID): the eleven bits that are DMT entries (E-EDID A.2 Table
+        // 3.18 sources ten to VESA and 640x480@60, DMT 0x04, to IBM).
         const VESA: &[(usize, u8, u16)] = &[
             (0x23, 0x20, 0x04),
             (0x23, 0x08, 0x05),

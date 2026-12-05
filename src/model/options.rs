@@ -262,23 +262,39 @@ pub enum EstablishedInterlaced {
 /// bit 7): VESA E-EDID A.2 Table 3.18 names their format and source (IBM, Apple) and gives
 /// no timing, and the implementations that give one disagree.
 ///
+/// What Linux and the X server decode is `LinuxTimings` with
+/// [`Established1152x870::Dmt1152x864`]: they read the 1152 × 870 bit as DMT 0x15, so with
+/// [`Established1152x870::AsNamed`] the 1152 × 870 mode `LinuxTimings` gives is
+/// edid-decode's, not theirs.
+///
+/// Two readings are not offered: NVIDIA open-gpu-kernel-modules emits no mode for these
+/// bits (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`; its
+/// established bit field is 16 bits, without byte `0x25`:
+/// `src/common/modeset/timing/nvtiming.h:2928`), and fbdev computes a VESA GTF timing for
+/// the four it decodes (`drivers/video/fbdev/core/fbmon.c:386`–`:410`, `:421`, `:426`,
+/// `:435`, `:466`, through `fb_get_mode`, GTF: `:1197`).
+///
 /// A setting: it never warns.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EstablishedNonDmt {
     /// Size and rate only, as the EDID and the standard give them: no pixel clock or
-    /// blanking. NVIDIA open-gpu-kernel-modules emits no mode for them (`a4b95f6a2db0`,
-    /// `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`) and libdisplay-info keeps
-    /// them as flags (`548330bca9bd`, `include/libdisplay-info/edid.h:277`–`:298`).
+    /// blanking. libdisplay-info likewise keeps them as flags, without a timing
+    /// (`548330bca9bd`, `include/libdisplay-info/edid.h:277`–`:298`).
     #[default]
     SizeAndRate,
-    /// The timings Linux gives them: Linux DRM's for the four 720 × 400, 640 × 480 and
-    /// 832 × 624 formats (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`,
-    /// `:726`–`:728`, the X server's values: `3e446104fe60`,
-    /// `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`), and fbdev's Macintosh mode for
-    /// 1152 × 870, since DRM reads that bit as 1152 × 864 (`drivers/video/fbdev/macmodes.c:89`–
-    /// `:91`), as edid-decode does (v4l-utils `d2e89246cefc`,
-    /// `utils/edid-decode/parse-base-block.cpp:243`–`:247`). Rates stay the nominal ones.
+    /// Linux DRM's timings for the four 720 × 400, 640 × 480 and 832 × 624 formats
+    /// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`), which are
+    /// the X server's (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`).
+    /// edid-decode copies them except that its two 720 × 400 entries have each other's
+    /// vertical porches and a positive vertical sync at 88 Hz (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:254`–`:257`); these are DRM's.
+    ///
+    /// For 1152 × 870, read as named, the Macintosh mode edid-decode gives it
+    /// (`parse-base-block.cpp:276`–`:277`, copied from fbdev's
+    /// `drivers/video/fbdev/macmodes.c:89`–`:91`, a framebuffer mode table, not an EDID
+    /// reading): the one implementation that gives the bit a 1152 × 870 timing, so a value
+    /// chosen from a single source. Rates stay the nominal ones.
     LinuxTimings,
 }
 

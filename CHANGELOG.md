@@ -12,13 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`DecodeOptions::established_non_dmt`** (`EstablishedNonDmt`), a setting for the five
   established timings VESA DMT does not list (720 × 400 @ 70 and 88 Hz, 640 × 480 @ 67 Hz,
   832 × 624 @ 75 Hz, 1152 × 870 @ 75 Hz). `SizeAndRate`, the default, keeps them as
-  E-EDID A.2 Table 3.18 gives them, without a timing; `LinuxTimings` gives them the timings
-  Linux does, for an integrator replacing Linux or the X server: Linux DRM's for the four
-  (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`; the X server's
-  values, `3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`) and fbdev's
-  Macintosh mode for 1152 × 870 (`drivers/video/fbdev/macmodes.c:89`–`:91`), as edid-decode
-  does. The default is chosen: no two independent implementations give these formats the
-  same timing, and a parsing layer does not supply one the EDID lacks.
+  E-EDID A.2 Table 3.18 gives them, without a timing; `LinuxTimings` gives the four
+  720 × 400, 640 × 480 and 832 × 624 formats Linux DRM's timings (`4dce97c6c265`
+  `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`; the X server's values,
+  `3e446104fe60` `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`), and 1152 × 870 the
+  Macintosh mode edid-decode gives it (v4l-utils `d2e89246cefc`
+  `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's
+  `drivers/video/fbdev/macmodes.c:89`–`:91`). For what Linux and the X server decode, combine
+  it with `Established1152x870::Dmt1152x864`: they read the 1152 × 870 bit as DMT 0x15.
+  The default is chosen: no two independent implementations give these formats the same
+  timing, and a parsing layer does not supply one the EDID lacks. NVIDIA's reading (no mode
+  for these bits) and fbdev's (a GTF timing) are not offered.
 - **`DecodeOptions::established_1152x870`** (`Established1152x870`), a setting for the
   established 1152 × 870 @ 75 Hz timing (byte `0x25`, bit 7). `AsNamed`, the default, reads
   it as the format E-EDID A.2 Table 3.18 names, as edid-decode and libdisplay-info do;
@@ -38,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Established timings carry their DMT timing.** The eleven Established Timings I and II
-  bits VESA E-EDID A.2 Table 3.18 sources to VESA, and every Established Timings III bit
+  bits that are VESA DMT entries (VESA E-EDID A.2 Table 3.18 sources ten to VESA and
+  640 × 480 @ 60 Hz, DMT 0x04, to IBM VGA), and every Established Timings III bit
   (§3.10.3.9, Table 3.36), are VESA DMT entries, so their mode is now `dmt_to_mode`'s, with
   pixel clock, blanking, porches and sync, where piaf gave size and rate only. As in Linux
   (`4dce97c6c265` `drivers/gpu/drm/drm_edid.c:686`–`:797`), the X server (`3e446104fe60`

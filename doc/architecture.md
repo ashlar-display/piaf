@@ -200,13 +200,16 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Four options choose between behaviours that are all legitimate; they never
+**Settings.** Seven options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
 |---|---|---|
 | `vic39_dtd` | `Recognise` | `Never` |
 | `established_interlaced` | `Interlaced`: the standard (VESA E-EDID A.2) | `Progressive`: piaf's earlier reading |
+| `established_non_dmt` | `SizeAndRate`: the five established formats DMT does not list carry no timing, as E-EDID gives them | `LinuxTimings`: Linux DRM's timings for the four, edid-decode's Macintosh mode for 1152 × 870 |
+| `established_1152x870` | `AsNamed`: 1152 × 870 @ 75 Hz, as E-EDID names it | `Dmt1152x864`: DMT 0x15, as Linux, the X server and fbdev read it |
+| `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid14`: only from EDID 1.4, as NVIDIA reads it |
 | `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
 | `type_iii_interlace` | `Honour`: the standard (DisplayID 1.3) | `Ignore`: the timing is progressive |
 
@@ -253,6 +256,12 @@ it is `Interlaced(FieldRule::Unknown)` with no `v_blank`, and a stored frame rat
 to the field rate. A Type IX timing whose algorithm gives a computed timing has its
 `v_blank` from it. The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is
 VESA DMT 0x0F, without a source.
+
+**Established timings.** An Established Timings I or II bit that is a DMT entry, and every
+Established Timings III bit (E-EDID A.2 Table 3.36, reduced blanking included), is its DMT
+mode with its timing, without a source: an established timing is not a DMT ID reference.
+The five Established Timings I and II formats DMT does not list carry size and rate only,
+or Linux's timings under `established_non_dmt`.
 
 **Merging.** Two modes are one mode when their width, height and scan are equal, their
 rates round to the same hertz, and their frame totals are equal where both are known. A

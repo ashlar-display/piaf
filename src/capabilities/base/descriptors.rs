@@ -162,8 +162,9 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
     }
 }
 
-/// Established Timings III: each bit is a DMT entry (VESA E-EDID A.2 §3.10.3.9, Table 3.36), reduced
-/// blanking included where the table marks it "(RB)": (byte, bit mask, DMT ID).
+/// Established Timings III: each bit is a DMT entry (VESA E-EDID A.2 §3.10.3.9, Table
+/// 3.36), reduced blanking included where the table marks it "(RB)": (byte, bit mask, DMT
+/// ID).
 const ET3_DMT_IDS: &[(usize, u8, u16)] = &[
     // Byte 6
     (6, 0x80, 0x01), // 640 × 350 @ 85 Hz
@@ -237,7 +238,8 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
         if read_et3 && descriptor[0..5] == [0x00, 0x00, 0x00, 0xF7, 0x00] && descriptor[5] == 0x0A {
             for &(byte_off, mask, dmt_id) in ET3_DMT_IDS {
                 if descriptor[byte_off] & mask != 0 {
-                    // Every ID in `ET3_DMT_IDS` is in the DMT table (`every_et3_bit_is_a_dmt_entry`).
+                    // Every ID in `ET3_DMT_IDS` is in the DMT table
+                    // (`every_et3_bit_is_a_dmt_entry`).
                     if let Some(mode) = super::timings::established_dmt_mode(dmt_id) {
                         sink.push_mode(mode);
                     }
