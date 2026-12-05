@@ -20,9 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `utils/edid-decode/parse-base-block.cpp:276`–`:277`, from fbdev's
   `drivers/video/fbdev/macmodes.c:89`–`:91`). For what Linux and the X server decode, combine
   it with `Established1152x870::Dmt1152x864`: they read the 1152 × 870 bit as DMT 0x15.
-  The default is chosen: no two independent implementations give these formats the same
-  timing, and a parsing layer does not supply one the EDID lacks. NVIDIA's reading (no mode
-  for these bits) and fbdev's (a GTF timing) are not offered.
+  `Omit` decodes no mode for them, as NVIDIA open-gpu-kernel-modules does
+  (`a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`;
+  `src/common/modeset/timing/nvtiming.h:2928`). The default is chosen: no two independent
+  implementations give these formats the same timing, and a parsing layer does not supply
+  one the EDID lacks. fbdev's reading, a GTF timing, is not offered, as piaf does not
+  compute GTF timings.
 - **`DecodeOptions::established_1152x870`** (`Established1152x870`), a setting for the
   established 1152 × 870 @ 75 Hz timing (byte `0x25`, bit 7). `AsNamed`, the default, reads
   it as the format E-EDID A.2 Table 3.18 names, as edid-decode and libdisplay-info do;

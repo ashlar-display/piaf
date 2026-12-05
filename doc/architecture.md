@@ -207,7 +207,7 @@ warn.
 |---|---|---|
 | `vic39_dtd` | `Recognise` | `Never` |
 | `established_interlaced` | `Interlaced`: the standard (VESA E-EDID A.2) | `Progressive`: piaf's earlier reading |
-| `established_non_dmt` | `SizeAndRate`: the five established formats DMT does not list carry no timing, as E-EDID gives them | `LinuxTimings`: Linux DRM's timings for the four, edid-decode's Macintosh mode for 1152 × 870 |
+| `established_non_dmt` | `SizeAndRate`: the five established formats DMT does not list carry no timing, as E-EDID gives them | `LinuxTimings`: Linux DRM's timings for the four, edid-decode's Macintosh mode for 1152 × 870; `Omit`: no mode, as NVIDIA reads them |
 | `established_1152x870` | `AsNamed`: 1152 × 870 @ 75 Hz, as E-EDID names it | `Dmt1152x864`: DMT 0x15, as Linux, the X server and fbdev read it |
 | `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid14`: only from EDID 1.4, as NVIDIA reads it |
 | `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
@@ -261,7 +261,7 @@ VESA DMT 0x0F, without a source.
 Established Timings III bit (E-EDID A.2 Table 3.36, reduced blanking included), is its DMT
 mode with its timing, without a source: an established timing is not a DMT ID reference.
 The five Established Timings I and II formats DMT does not list carry size and rate only,
-or Linux's timings under `established_non_dmt`.
+Linux's timings, or no mode, under `established_non_dmt`.
 
 **Merging.** Two modes are one mode when their width, height and scan are equal, their
 rates round to the same hertz, and their frame totals are equal where both are known. A

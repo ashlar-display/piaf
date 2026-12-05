@@ -27,7 +27,8 @@ use display_types::cea861::dmt_to_mode;
 /// is `Progressive`, which reads it as a progressive 1024 × 768 @ 87 Hz mode.
 ///
 /// The five formats DMT does not list carry Linux's timings instead when
-/// `env.options.established_non_dmt` is `LinuxTimings` ([`linux_non_dmt_mode`]). The
+/// `env.options.established_non_dmt` is `LinuxTimings` ([`linux_non_dmt_mode`]), and are
+/// not decoded when it is `Omit`. The
 /// 1152 × 870 @ 75 Hz bit is VESA DMT 0x15 (1152 × 864 @ 75 Hz) when
 /// `env.options.established_1152x870` is `Dmt1152x864`.
 ///
@@ -73,6 +74,9 @@ pub(super) fn decode_established_timings(
         };
         let progressive_87 = (byte_off, mask) == (0x24, 0x10)
             && env.options.established_interlaced == EstablishedInterlaced::Progressive;
+        if dmt_id.is_none() && env.options.established_non_dmt == EstablishedNonDmt::Omit {
+            continue;
+        }
         let linux_non_dmt =
             dmt_id.is_none() && env.options.established_non_dmt == EstablishedNonDmt::LinuxTimings;
         let mode = match dmt_id {
@@ -1038,6 +1042,33 @@ mod tests {
         assert_eq!(
             caps.supported_modes,
             [VideoMode::new(1152, 870, 75u32, false)]
+        );
+    }
+
+    #[test]
+    fn the_non_dmt_established_timings_can_be_omitted() {
+        let mut base = [0u8; 128];
+        base[0x23] = 0x80 | 0x40 | 0x10 | 0x20; // 720x400@70 and @88, 640x480@67; 640x480@60
+        base[0x24] = 0x20; // 832x624@75
+        base[0x25] = 0x80; // 1152x870@75
+        let omit = DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::Omit);
+        // Only the DMT entry, 640x480@60, is left.
+        let caps = established_with(&base, omit);
+        assert_eq!(
+            caps.supported_modes,
+            [super::established_dmt_mode(0x04).unwrap()]
+        );
+        // Read as DMT 0x15, the 1152x870 bit is not one of them.
+        let caps = established_with(
+            &base,
+            omit.with_established_1152x870(Established1152x870::Dmt1152x864),
+        );
+        assert_eq!(
+            caps.supported_modes,
+            [
+                super::established_dmt_mode(0x04).unwrap(),
+                super::established_dmt_mode(0x15).unwrap()
+            ]
         );
     }
 

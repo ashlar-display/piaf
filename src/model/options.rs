@@ -267,12 +267,9 @@ pub enum EstablishedInterlaced {
 /// [`Established1152x870::AsNamed`] the 1152 × 870 mode `LinuxTimings` gives is
 /// edid-decode's, not theirs.
 ///
-/// Two readings are not offered: NVIDIA open-gpu-kernel-modules emits no mode for these
-/// bits (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`; its
-/// established bit field is 16 bits, without byte `0x25`:
-/// `src/common/modeset/timing/nvtiming.h:2928`), and fbdev computes a VESA GTF timing for
-/// the four it decodes (`drivers/video/fbdev/core/fbmon.c:386`–`:410`, `:421`, `:426`,
-/// `:435`, `:466`, through `fb_get_mode`, GTF: `:1197`).
+/// One reading is not offered, as piaf does not compute GTF timings: fbdev computes a VESA
+/// GTF timing for the four it decodes (`drivers/video/fbdev/core/fbmon.c:386`–`:410`,
+/// `:421`, `:426`, `:435`, `:466`, through `fb_get_mode`, GTF: `:1197`).
 ///
 /// A setting: it never warns.
 #[non_exhaustive]
@@ -296,6 +293,12 @@ pub enum EstablishedNonDmt {
     /// reading): the one implementation that gives the bit a 1152 × 870 timing, so a value
     /// chosen from a single source. Rates stay the nominal ones.
     LinuxTimings,
+    /// No mode for these bits, as NVIDIA open-gpu-kernel-modules decodes them: its table
+    /// gives the four a zero pixel clock and skips them (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`), and its established bit
+    /// field is 16 bits, without byte `0x25` (`src/common/modeset/timing/nvtiming.h:2928`).
+    /// [`Established1152x870::Dmt1152x864`] still reads that bit as DMT 0x15.
+    Omit,
 }
 
 /// How the established 1152 × 870 @ 75 Hz timing (byte `0x25`, bit 7) is read.
