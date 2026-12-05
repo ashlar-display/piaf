@@ -286,14 +286,18 @@ entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule
 applied everywhere a mode is added, in both pipelines: where DTDs upgrade entries in place,
 where CTA entries are added, and in `ModeSink::push_mode` for `DisplayCapabilities` and the
 static pipeline's mode list. The first entry for a mode is kept and a later one dropped,
-unless the later one is a DTD and the entry is not, or the later one has a timing (a pixel
+unless the later one is a DTD and the entry is not, the later one has a timing (a pixel
 clock) and the entry, an established or standard timing known by its size and rate only,
-has none; then the later one takes the entry's place. So the DMT timing of an established
+has none, or both have a timing and only the later one has a source (a VIC or a DMT ID
+reference over an established or standard timing's DMT entry, which has none); then the
+later one takes the entry's place. So the DMT timing of an established
 timing and a standard timing naming the same mode are one entry, whichever comes first;
 Established Timings III's 1920 × 1200 @ 60 Hz with and without reduced blanking (frame
 totals 1235 and 1245) stay two beside a standard timing naming that size and rate; and two
 declarations of one mode that both carry a timing, such as an established timing and the
-same DMT entry coded in DisplayID, are one entry, the first.
+same DMT entry coded in DisplayID, are one entry: the first, unless only the later one has
+a source, as the DisplayID entry (`ModeSource::DmtId`) does. So a standard timing's DMT
+1920 × 1080 @ 60 Hz and VIC 16 are one entry with `ModeSource::Vic(16)`.
 
 **DisplayID Type II.** The vertical blanking is byte 9 plus one, and the front porch and
 sync width are the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode

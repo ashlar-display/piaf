@@ -2133,7 +2133,7 @@ mod merge_tests {
     }
 
     #[test]
-    fn two_timed_declarations_of_one_mode_keep_the_first_in_both_sinks() {
+    fn of_two_timed_declarations_of_one_mode_the_one_with_a_source_is_kept_in_both_sinks() {
         use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
         // DMT 0x10 as an established timing (no source) and as a DisplayID-coded DMT ID:
         // the same mode, both with a timing, differing in their source.
@@ -2145,18 +2145,55 @@ mod merge_tests {
         let (established, coded) = (established.unwrap(), coded.unwrap());
         assert_ne!(established, coded);
 
-        let mut static_caps = StaticDisplayCapabilities::<4>::default();
-        static_caps.push_mode(established.clone());
-        static_caps.push_mode(coded.clone());
-        let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
-        assert_eq!((count, first), (1, Some(&established)));
-        #[cfg(any(feature = "alloc", feature = "std"))]
-        {
-            let mut caps = DisplayCapabilities::default();
-            caps.push_mode(established.clone());
-            caps.push_mode(coded);
-            assert_eq!(caps.supported_modes, [established]);
+        for order in [[&established, &coded], [&coded, &established]] {
+            let mut static_caps = StaticDisplayCapabilities::<4>::default();
+            for mode in order {
+                static_caps.push_mode(mode.clone());
+            }
+            let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
+            assert_eq!((count, first), (1, Some(&coded)));
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let mut caps = DisplayCapabilities::default();
+                for mode in order {
+                    caps.push_mode(mode.clone());
+                }
+                assert_eq!(caps.supported_modes, core::slice::from_ref(&coded));
+            }
         }
+        // Two timed declarations that both have a source: the first is kept.
+        let vic = display_types::cea861::vic_to_mode(16).unwrap();
+        let dmt = display_types::cea861::dmt_to_mode(0x52).unwrap();
+        let mut static_caps = StaticDisplayCapabilities::<4>::default();
+        static_caps.push_mode(dmt.clone());
+        static_caps.push_mode(vic);
+        let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
+        assert_eq!((count, first), (1, Some(&dmt)));
+    }
+
+    #[test]
+    fn a_vic_keeps_its_source_beside_a_standard_timing_of_its_mode_in_every_pipeline() {
+        // Standard timings D1 C0 (1920 x 1080 @ 60, DMT 0x52) and 81 C0 (1280 x 720 @ 60,
+        // DMT 0x55) in the base block, VICs 16 and 4 in the CTA block's Video Data Block.
+        let mut bytes = edid_with_cta_dtd(&[0x10, 0x04], &[0u8; 18]);
+        bytes[0x26..0x36].fill(0x01);
+        bytes[0x26..0x2A].copy_from_slice(&[0xD1, 0xC0, 0x81, 0xC0]);
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let modes: [Option<&VideoMode>; 2] = {
+                let mut found = [None; 2];
+                for m in modes {
+                    match m.width {
+                        1920 => found[0] = Some(m),
+                        1280 => found[1] = Some(m),
+                        _ => {}
+                    }
+                }
+                found
+            };
+            assert_eq!(modes[0].and_then(|m| m.source), Some(ModeSource::Vic(16)));
+            assert_eq!(modes[1].and_then(|m| m.source), Some(ModeSource::Vic(4)));
+        });
     }
 
     #[test]

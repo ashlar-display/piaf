@@ -61,7 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   both are known), the one with a pixel clock is kept, in every pipeline and whichever
   comes first, and a mode without one is dropped beside it: an established timing and a
   standard timing naming the same mode are one entry, with the DMT timing, and a VIC takes
-  over the entry of a standard timing DMT does not list. Since established modes now have a
+  over the entry of a standard timing DMT does not list. Of two with a pixel clock, one with
+  a source (`ModeSource::Vic`, `DmtId`) takes over one without, the DMT entry of an
+  established or standard timing, whichever comes first, so a VIC keeps its source beside a
+  standard timing of its mode (`D1 C0` and VIC 16 are one entry, `ModeSource::Vic(16)`).
+  Since established modes now have a
   frame total, one and a Detailed Timing Descriptor of the same size and rate merge only
   when their totals agree: a DTD with another timing is a mode of its own, beside the
   established mode. What a dependent does:
@@ -70,11 +74,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a second entry.
   - `DisplayCapabilities`' `ModeSink::push_mode` merges as `StaticDisplayCapabilities`'
     does, so the two pipelines give the same modes: a mode pushed when the same mode is
-    already there is dropped, unless it is a DTD and the entry is not, or has a pixel clock
-    and the entry has none, when it takes the entry's place. Before, it dropped only a mode
+    already there is dropped, unless it is a DTD and the entry is not, has a pixel clock
+    and the entry has none, or has a source where both have a pixel clock and the entry has
+    none, when it takes the entry's place. Before, it dropped only a mode
     equal in every field, so two declarations of one mode (an established timing and the
-    same DMT entry coded in DisplayID, say) were two entries. A custom handler pushing modes
-    into `DisplayCapabilities` sees the same merging.
+    same DMT entry coded in DisplayID, say) were two entries; now they are one, the
+    DisplayID entry with `ModeSource::DmtId`. A custom handler pushing modes into
+    `DisplayCapabilities` sees the same merging.
+  - Read a VIC from `mode.source` as before: a standard timing or Established Timings III
+    bit naming the same mode no longer takes it away.
 
 ### Added
 
