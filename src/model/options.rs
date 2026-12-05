@@ -40,6 +40,8 @@ pub struct DecodeOptions {
     pub interlaced_rate_half_line: InterlacedRateHalfLine,
     /// Whether the interlace flag of a DisplayID Type III timing is honoured.
     pub type_iii_interlace: TypeIiiInterlace,
+    /// Whether a standard timing whose first byte is `00h` (248 pixels wide) is decoded.
+    pub standard_248_pixels: Standard248Pixels,
     /// Whether a standard timing whose first byte is `01h` (256 pixels wide) is decoded.
     pub standard_256_pixels: Standard256Pixels,
     /// Whether the standard timing code `20h 20h` is decoded or unused.
@@ -65,6 +67,7 @@ impl DecodeOptions {
             established_iii_version: EstablishedIiiVersion::AnyVersion,
             interlaced_rate_half_line: InterlacedRateHalfLine::Include,
             type_iii_interlace: TypeIiiInterlace::Honour,
+            standard_248_pixels: Standard248Pixels::Unused,
             standard_256_pixels: Standard256Pixels::Decode,
             standard_ascii_spaces: StandardAsciiSpaces::Decode,
             standard_aspect_00: StandardAspect00::ByVersion,
@@ -135,6 +138,12 @@ impl DecodeOptions {
     /// Sets the half-line setting for interlaced rates, returning the updated options.
     pub const fn with_interlaced_rate_half_line(mut self, setting: InterlacedRateHalfLine) -> Self {
         self.interlaced_rate_half_line = setting;
+        self
+    }
+
+    /// Sets the setting for standard timings 248 pixels wide, returning the updated options.
+    pub const fn with_standard_248_pixels(mut self, setting: Standard248Pixels) -> Self {
+        self.standard_248_pixels = setting;
         self
     }
 
@@ -419,6 +428,29 @@ pub enum TypeIiiInterlace {
     Ignore,
 }
 
+/// Whether a standard timing whose first byte is `00h`, and second byte is not `00h`, is
+/// decoded: by the formula of VESA E-EDID A.2 Table 3.19 it would be 248 pixels wide, but the
+/// table marks a first byte `00h` "Reserved: Do not use". `00 00` is unused in every
+/// reading.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Standard248Pixels {
+    /// Unused, as the standard reserves it and edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:606`–`:610`), fbdev (Linux `4dce97c6c265`,
+    /// `drivers/video/fbdev/core/fbmon.c:519`–`:521`) and libdisplay-info (`548330bca9bd`,
+    /// `edid.c:344`–`:349`) skip it.
+    #[default]
+    Unused,
+    /// Decoded, 248 pixels wide, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:3360`–`:3366`, `:3423`–`:3427`), the X server
+    /// (`3e446104fe60`, `hw/xfree86/ddc/edid.h:168`–`:172`) and NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:465`–`:466`,
+    /// `nvt_dmt.c:201`–`:203`) read it.
+    Decode,
+}
+
 /// Whether a standard timing whose first byte is `01h`, and second byte is not `01h`, is
 /// decoded: by VESA E-EDID A.2 Table 3.19 it is 256 pixels wide (`01 01` is unused).
 ///
@@ -599,6 +631,7 @@ mod tests {
             InterlacedRateHalfLine::Include
         );
         assert_eq!(options.type_iii_interlace, TypeIiiInterlace::Honour);
+        assert_eq!(options.standard_248_pixels, Standard248Pixels::Unused);
         assert_eq!(options.standard_256_pixels, Standard256Pixels::Decode);
         assert_eq!(options.standard_ascii_spaces, StandardAsciiSpaces::Decode);
         assert_eq!(options.standard_aspect_00, StandardAspect00::ByVersion);
@@ -622,6 +655,7 @@ mod tests {
             .with_established_iii_version(EstablishedIiiVersion::FromEdid14)
             .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
             .with_type_iii_interlace(TypeIiiInterlace::Ignore)
+            .with_standard_248_pixels(Standard248Pixels::Decode)
             .with_standard_256_pixels(Standard256Pixels::Skip)
             .with_standard_ascii_spaces(StandardAsciiSpaces::Unused)
             .with_standard_aspect_00(StandardAspect00::SixteenTen)
@@ -657,6 +691,7 @@ mod tests {
             InterlacedRateHalfLine::Omit
         );
         assert_eq!(options.type_iii_interlace, TypeIiiInterlace::Ignore);
+        assert_eq!(options.standard_248_pixels, Standard248Pixels::Decode);
         assert_eq!(options.standard_256_pixels, Standard256Pixels::Skip);
         assert_eq!(options.standard_ascii_spaces, StandardAsciiSpaces::Unused);
         assert_eq!(options.standard_aspect_00, StandardAspect00::SixteenTen);

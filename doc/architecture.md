@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Eleven options choose between behaviours that are all legitimate; they never
+**Settings.** Twelve options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -212,6 +212,7 @@ warn.
 | `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid11`: from EDID 1.1, as Linux reads it; `FromEdid14`: from EDID 1.4, as NVIDIA reads it |
 | `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
 | `type_iii_interlace` | `Honour`: the standard (DisplayID 1.3) | `Ignore`: the timing is progressive |
+| `standard_248_pixels` | `Unused`: a standard timing with first byte `00h` is unused, as the standard reserves it | `Decode`: 248 pixels wide, as Linux DRM, the X server and NVIDIA read it |
 | `standard_256_pixels` | `Decode`: a standard timing with first byte `01h` is 256 pixels wide, the standard (VESA E-EDID A.2) | `Skip`: as edid-decode, fbdev and NVIDIA skip it |
 | `standard_ascii_spaces` | `Decode`: the code `20h 20h` is a timing, the standard | `Unused`: as Linux and the X server treat it |
 | `standard_aspect_00` | `ByVersion`: aspect `00` is 1:1 before EDID 1.3, the standard | `SixteenTen`: 16:10 in every version, as libdisplay-info reads it |
@@ -272,8 +273,11 @@ Identifier descriptor (`0xFA`), whose 2-byte code VESA DMT lists (DMT 1.13 Table
 display-types' `dmt_id_from_std_code`) is that DMT mode, with its timing and without a
 source, in every EDID version: the code names the entry, so `(81, 00)h` is 0x1C, not the
 reduced-blanking 0x1B. Any other code is its size and rate only, its height from the aspect
-bits, `00` being 1:1 before EDID 1.3 and 16:10 from 1.3. `01 01` and a first byte `00` are
-unused; a first byte `01` with another second byte is 256 pixels.
+bits, `00` being 1:1 before EDID 1.3 and 16:10 from 1.3. `01 01` and `00 00` are unused. By
+default a first byte `00` is unused too, and a first byte `01` with another second byte is
+256 pixels; the settings above (`standard_248_pixels`, `standard_256_pixels`,
+`standard_ascii_spaces`, `standard_aspect_00` and `standard_dmt_match`) give the other
+readings.
 
 **Merging.** Two modes are one mode when their width, height and scan are equal, their
 rates round to the same hertz, and their frame totals are equal where both are known. A

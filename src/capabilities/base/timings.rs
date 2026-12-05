@@ -7,8 +7,8 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
     DecodeEnv, DecodeOptions, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy,
     DtdInterlaceReading, Established1152x870, EstablishedInterlaced, EstablishedNonDmt, FieldRule,
-    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, Standard256Pixels,
-    StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, Vic39Dtd,
+    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, Standard248Pixels,
+    Standard256Pixels, StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, Vic39Dtd,
 };
 use display_types::cea861::{dmt_id_from_std_code, dmt_to_mode};
 
@@ -176,7 +176,8 @@ pub(super) fn dmt_mode_without_source(id: u16) -> Option<VideoMode> {
 /// Decodes a single 2-byte standard timing entry into a [`VideoMode`], in an EDID of
 /// `version` (byte 12h, byte 13h).
 ///
-/// Returns `None` for unused entries (`0x01 0x01` or a zero first byte).
+/// Returns `None` for unused entries: `0x01 0x01`, `0x00 0x00`, and a first byte `0x00`
+/// unless `options.standard_248_pixels` decodes it (248 pixels wide).
 ///
 /// A code VESA DMT lists is its DMT entry, with the entry's timing and no source
 /// (`dmt_id_from_std_code`, DMT 1.13 Table 2-1): VESA E-EDID A.2 §3.9 identifies a standard
@@ -199,7 +200,10 @@ pub(super) fn decode_standard_timing_entry(
     reduced_blanking: bool,
     options: &DecodeOptions,
 ) -> Option<VideoMode> {
-    if (b1 == 0x01 && b2 == 0x01) || b1 == 0x00 {
+    if (b1, b2) == (0x01, 0x01) || (b1, b2) == (0x00, 0x00) {
+        return None;
+    }
+    if b1 == 0x00 && options.standard_248_pixels == Standard248Pixels::Unused {
         return None;
     }
     if b1 == 0x01 && options.standard_256_pixels == Standard256Pixels::Skip {
@@ -2060,13 +2064,21 @@ mod tests {
     #[test]
     fn standard_timing_settings_change_only_their_codes() {
         use super::{
-            DecodeOptions, Standard256Pixels, StandardAsciiSpaces, StandardAspect00,
-            decode_standard_timing_entry, dmt_mode_without_source,
+            DecodeOptions, Standard248Pixels, Standard256Pixels, StandardAsciiSpaces,
+            StandardAspect00, decode_standard_timing_entry, dmt_mode_without_source,
         };
         let default = DecodeOptions::new();
         let decode = |b1, b2, version, options: &DecodeOptions| {
             decode_standard_timing_entry(b1, b2, version, false, options)
         };
+        // Byte 1 00h: unused by default, 248 pixels under `Decode`; 00 00 unused either way.
+        let decode_248 = DecodeOptions::new().with_standard_248_pixels(Standard248Pixels::Decode);
+        assert_eq!(decode(0x00, 0x40, (1, 4), &default), None);
+        assert_eq!(
+            decode(0x00, 0x40, (1, 4), &decode_248),
+            Some(VideoMode::new(248, 186, 60u32, false))
+        );
+        assert_eq!(decode(0x00, 0x00, (1, 4), &decode_248), None);
         // Byte 1 01h: 256 pixels by default, skipped under `Skip`.
         let skip_256 = DecodeOptions::new().with_standard_256_pixels(Standard256Pixels::Skip);
         assert!(decode(0x01, 0x40, (1, 4), &default).is_some());
