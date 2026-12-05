@@ -1913,6 +1913,41 @@ mod merge_tests {
     }
 
     #[test]
+    fn an_established_and_a_standard_timing_of_one_mode_merge_into_the_timed_one() {
+        let mut bytes = base_block_with_dtd(&[0u8; 18]);
+        bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz, DMT 0x10
+        bytes[0x26..0x28].copy_from_slice(&[0x61, 0x40]); // standard: 1024 × 768 @ 60 Hz
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (count, mode) = matching(modes, |m| m.width == 1024);
+            assert_eq!(count, 1);
+            assert_eq!(mode.unwrap().pixel_clock_khz, Some(65_000));
+        });
+    }
+
+    #[test]
+    fn et3_reduced_blanking_pair_stays_two_timed_modes_beside_a_standard_timing() {
+        // Established Timings III with 1920 × 1200 @ 60 Hz RB (DMT 0x44) and normal (0x45),
+        // and a standard timing 1920 × 1200 @ 60 Hz (D1 00) known by size and rate only. The
+        // bare static pipeline decodes the standard timing before the descriptor.
+        let mut et3 = [0u8; 18];
+        et3[0..6].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00, 0x0A]);
+        et3[10] = 0x02 | 0x01;
+        let mut bytes = base_block_with_dtd(&et3);
+        bytes[0x26..0x28].copy_from_slice(&[0xD1, 0x00]);
+        seal(&mut bytes);
+        for_each_pipeline(&bytes, |modes| {
+            let (mut count, mut rb, mut normal) = (0, false, false);
+            for mode in modes.filter(|m| m.width == 1920) {
+                count += 1;
+                rb |= mode.pixel_clock_khz == Some(154_000);
+                normal |= mode.pixel_clock_khz == Some(193_250);
+            }
+            assert_eq!((count, rb, normal), (2, true, true));
+        });
+    }
+
+    #[test]
     fn an_unlisted_vic_39_dtd_does_not_replace_the_sinks_vic_20() {
         // VIC 20 is 1080i50 with 1125 lines; the DTD, read without VIC 39, has 1251.
         let bytes = edid_with_cta_dtd(&[20], &DTD_VIC39);

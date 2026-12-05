@@ -54,7 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   established mode has a `source`, as the 87 Hz one had none: an established timing is not
   a DMT ID reference. An established mode and a Detailed Timing Descriptor of the same size
   and rate now merge only when their frame totals agree; a DTD with another timing is a
-  mode of its own.
+  mode of its own. A mode with a timing now takes over an entry that is the same mode
+  without one (a standard timing, known by size and rate only), in every pipeline and
+  whichever comes first, and a mode without a timing is dropped beside it: an established
+  timing and a standard timing naming the same mode are one entry, with the DMT timing.
 
 ## [0.8.1] - 2026-12-04
 

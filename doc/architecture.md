@@ -262,7 +262,13 @@ stay apart, and so do VIC 20 and a VIC 39 DTD the EDID does not list as VIC 39 (
 unknown merges with the same mode with a known rule. An interlaced DTD takes over its VIC's
 entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule is
 applied where DTDs upgrade entries in place, where CTA entries are added, and in the static
-pipeline's mode list. `DisplayCapabilities`'s own "equal in every field" rule is unchanged.
+pipeline's mode list. A mode with a timing (a pixel clock) takes over an entry that is the
+same mode without one, an established or standard timing known by its size and rate only,
+whichever comes first, and a mode without a timing is dropped when the same mode is there:
+the DMT timing of an established timing and a standard timing naming the same mode are one
+entry, and Established Timings III's 1920 × 1200 @ 60 Hz with and without reduced blanking
+(frame totals 1235 and 1245) stay two beside a standard timing naming that size and rate.
+Otherwise `DisplayCapabilities` keeps its own "equal in every field" rule.
 
 **DisplayID Type II.** The vertical blanking is byte 9 plus one, and the front porch and
 sync width are the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode

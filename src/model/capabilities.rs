@@ -130,13 +130,24 @@ impl ModeSink for StaticContext<'_> {
 
 /// `ModeSink` implementation for `DisplayCapabilities` (alloc/std builds only).
 ///
-/// `push_mode` drops a mode equal in every field to one already present (full
-/// `PartialEq`, so modes with the same resolution and rate but different timing details
-/// are both kept). `push_warning` delegates to the inherent `push_warning` method from
-/// display-types.
+/// `push_mode` merges a mode with a timing and one without, as the static pipeline does: a
+/// mode without a timing (no pixel clock) is dropped when an entry is the same mode (see
+/// `same_mode`), and a mode with a timing takes over an entry without one. Otherwise it
+/// drops a mode equal in every field to one already present (full `PartialEq`, so modes
+/// with the same resolution and rate but different timing details are both kept).
+/// `push_warning` delegates to the inherent `push_warning` method from display-types.
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ModeSink for DisplayCapabilities {
     fn push_mode(&mut self, mode: VideoMode) {
+        if !has_timing(&mode) {
+            if !self.supported_modes.iter().any(|m| same_mode(m, &mode)) {
+                self.supported_modes.push(mode);
+            }
+            return;
+        }
+        let Some(mode) = replace_untimed(&mut self.supported_modes, mode) else {
+            return;
+        };
         if !self.supported_modes.contains(&mode) {
             self.supported_modes.push(mode);
         }
@@ -427,6 +438,39 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
     }
 }
 
+/// Whether a mode carries a timing (a pixel clock), as a DTD, a VIC or a DMT entry does, and
+/// an established or standard timing known by its size and rate only does not.
+pub(crate) fn has_timing(mode: &VideoMode) -> bool {
+    mode.pixel_clock_khz.is_some()
+}
+
+/// If `mode` has a timing and an entry of `modes` is the same mode without one, puts `mode`
+/// in its place and returns `None`; otherwise hands `mode` back.
+#[cfg(any(feature = "alloc", feature = "std"))]
+pub(crate) fn replace_untimed(modes: &mut [VideoMode], mode: VideoMode) -> Option<VideoMode> {
+    if !has_timing(&mode) {
+        return Some(mode);
+    }
+    match modes
+        .iter_mut()
+        .find(|m| !has_timing(m) && same_mode(m, &mode))
+    {
+        Some(existing) => {
+            *existing = mode;
+            None
+        }
+        None => Some(mode),
+    }
+}
+
+/// Whether `new` takes over `existing`, an entry that is the same mode, in the static
+/// pipeline's list: a DTD takes over an entry from any other source, and a mode with a
+/// timing takes over one without. Otherwise the first entry is kept.
+fn takes_over(new: &VideoMode, existing: &VideoMode) -> bool {
+    let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));
+    (is_dtd(new) && !is_dtd(existing)) || (has_timing(new) && !has_timing(existing))
+}
+
 /// Whether two modes are one mode for the purpose of merging.
 ///
 /// They are when their width and height are equal, their scans agree, their refresh rates
@@ -468,10 +512,12 @@ impl<const MAX_MODES: usize> ModeSink for StaticDisplayCapabilities<MAX_MODES> {
         // source (an established, standard or VIC mode), as the alloc pipeline's
         // `decode_dtd_slot` does: the DTD carries the full timing, and DTDs often come
         // after those entries (base block, CTA block). An earlier DTD's entry is kept.
-        let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));
+        // A mode with a timing also takes over an entry without one (an established or
+        // standard timing known by its size and rate only), whatever the order they come
+        // in; see `takes_over`.
         for existing in self.supported_modes[..self.num_modes].iter_mut().flatten() {
             if same_mode(existing, &mode) {
-                if is_dtd(&mode) && !is_dtd(existing) {
+                if takes_over(&mode, existing) {
                     *existing = mode;
                 }
                 return;
