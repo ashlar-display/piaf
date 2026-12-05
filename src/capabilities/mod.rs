@@ -354,12 +354,51 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 /// decoder reads it; edid-decode scans nothing there (v4l-utils `d2e89246cefc`,
 /// `utils/edid-decode/parse-cta-block.cpp:3030`–`:3056`), so for such a block piaf can
 /// recognise VIC 39 where edid-decode does not.
+///
+/// `range_limits_cvt_reduced_blanking` is true when a Display Range Limits descriptor
+/// declaring CVT reduced blanking is in one of the slots Linux DRM walks for it
+/// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3173`–`:3200`): the base block's four, a
+/// CTA-861 block's from its DTD offset (`:3146`–`:3158`) and a version 1 VTB-EXT block's
+/// (`:3161`–`:3171`). A descriptor is one when its pixel clock and byte 2 are 0 and byte 3 is
+/// `FDh` (`:3125`–`:3134`), byte 10 is `04h` (CVT support) and byte 15 has bit 4 (CVT
+/// reduced blanking) (`:3203`–`:3216`).
 pub fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
+    let base = edid.base_block();
+    let in_base = base[0x36..0x7E]
+        .chunks_exact(18)
+        .any(declares_cvt_reduced_blanking);
+    let in_extensions = edid.extension_blocks().any(|ext| match ext[0] {
+        0x02 => {
+            let offset = ext[2] as usize;
+            (4..=127).contains(&offset)
+                && ext[offset..]
+                    .chunks_exact(18)
+                    .take((127 - offset) / 18)
+                    .any(declares_cvt_reduced_blanking)
+        }
+        0x10 => {
+            ext[1] == 1
+                && ext[5..]
+                    .chunks_exact(18)
+                    .take(usize::from(ext[2].min(6)))
+                    .any(declares_cvt_reduced_blanking)
+        }
+        _ => false,
+    });
     EdidFacts {
         cta_lists_vic_39: edid
             .extension_blocks()
             .any(|ext| ext[0] == 0x02 && collection_lists_vic_39(ext)),
+        range_limits_cvt_reduced_blanking: in_base || in_extensions,
     }
+}
+
+/// Whether an 18-byte descriptor is a Display Range Limits descriptor declaring CVT support
+/// and CVT reduced blanking.
+fn declares_cvt_reduced_blanking(descriptor: &[u8]) -> bool {
+    descriptor[0..4] == [0x00, 0x00, 0x00, 0xFD]
+        && descriptor[10] == 0x04
+        && descriptor[15] & 0x10 != 0
 }
 
 fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
@@ -1548,7 +1587,13 @@ mod merge_tests {
     ];
 
     fn env(options: DecodeOptions, cta_lists_vic_39: bool) -> crate::model::options::DecodeEnv {
-        crate::model::options::DecodeEnv::new(options, EdidFacts { cta_lists_vic_39 })
+        crate::model::options::DecodeEnv::new(
+            options,
+            EdidFacts {
+                cta_lists_vic_39,
+                ..EdidFacts::new()
+            },
+        )
     }
 
     /// Decodes `dtd`, returning the mode and the warnings, which are collected in a fixed

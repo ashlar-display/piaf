@@ -307,6 +307,7 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
                     descriptor[base_off],
                     descriptor[base_off + 1],
                     version,
+                    super::timings::monitor_supports_reduced_blanking(base, &env),
                     &env.options,
                 ) {
                     sink.push_mode(mode);

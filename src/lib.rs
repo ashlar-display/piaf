@@ -68,12 +68,12 @@ pub use model::{
     KnownExtensions, MAX_STATIC_WARNINGS, ManufactureDate, ManufacturerId, ModeSink, ModeSource,
     MonitorString, OperatingMode, ParsedEdidRef, PhysicalOrientation, PowerSequencing, RefreshRate,
     RotationCapability, Scan, ScanDirection, ScreenSize, Standard256Pixels, StandardAsciiSpaces,
-    StandardAspect00, StaticContext, StaticDisplayCapabilities, StaticExtensionHandler, StereoMode,
-    StereoSyncInterface, StereoTimingCode, StereoTimingCodeType, StereoTimingScopeV2,
-    StereoViewingMode, SubpixelLayout, SyncDefinition, TileBezelInfo, TileTopologyBehavior,
-    TimingFormula, TransferPointEncoding, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy,
-    TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface, VideoMode, WhitePoint,
-    ZeroPixelLocation,
+    StandardAspect00, StandardDmtMatch, StaticContext, StaticDisplayCapabilities,
+    StaticExtensionHandler, StereoMode, StereoSyncInterface, StereoTimingCode,
+    StereoTimingCodeType, StereoTimingScopeV2, StereoViewingMode, SubpixelLayout, SyncDefinition,
+    TileBezelInfo, TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIiiInterlace,
+    TypeIiiRate, TypeIiiRatePolicy, TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface,
+    VideoMode, WhitePoint, ZeroPixelLocation,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::{DisplayIdTransferCharacteristic, TransferCurve};
