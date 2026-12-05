@@ -27,11 +27,29 @@ pub struct DecodeOptions {
     pub vic39_dtd: Vic39Dtd,
     /// Whether the established 1024 × 768 @ 87 Hz timing is interlaced.
     pub established_interlaced: EstablishedInterlaced,
+    /// What the established timings VESA DMT does not list carry: size and rate only,
+    /// Linux's timings, or no mode.
+    pub established_non_dmt: EstablishedNonDmt,
+    /// Whether the established 1152 × 870 @ 75 Hz timing is read as named or as VESA DMT
+    /// 1152 × 864 @ 75 Hz.
+    pub established_1152x870: Established1152x870,
+    /// In which EDID versions an Established Timings III descriptor is read.
+    pub established_iii_version: EstablishedIiiVersion,
     /// Whether the rate of an interlaced Detailed Timing Descriptor or DisplayID detailed
     /// timing includes the half line of the frame total.
     pub interlaced_rate_half_line: InterlacedRateHalfLine,
     /// Whether the interlace flag of a DisplayID Type III timing is honoured.
     pub type_iii_interlace: TypeIiiInterlace,
+    /// Whether a standard timing whose first byte is `00h` (248 pixels wide) is decoded.
+    pub standard_248_pixels: Standard248Pixels,
+    /// Whether a standard timing whose first byte is `01h` (256 pixels wide) is decoded.
+    pub standard_256_pixels: Standard256Pixels,
+    /// Whether the standard timing code `20h 20h` is decoded or unused.
+    pub standard_ascii_spaces: StandardAsciiSpaces,
+    /// How a standard timing's aspect bits `00` are read.
+    pub standard_aspect_00: StandardAspect00,
+    /// How a standard timing is matched to a VESA DMT entry.
+    pub standard_dmt_match: StandardDmtMatch,
 }
 
 impl DecodeOptions {
@@ -44,8 +62,16 @@ impl DecodeOptions {
             type_iii_rate_policy: TypeIiiRatePolicy::Unsettled,
             vic39_dtd: Vic39Dtd::Recognise,
             established_interlaced: EstablishedInterlaced::Interlaced,
+            established_non_dmt: EstablishedNonDmt::SizeAndRate,
+            established_1152x870: Established1152x870::AsNamed,
+            established_iii_version: EstablishedIiiVersion::AnyVersion,
             interlaced_rate_half_line: InterlacedRateHalfLine::Include,
             type_iii_interlace: TypeIiiInterlace::Honour,
+            standard_248_pixels: Standard248Pixels::Unused,
+            standard_256_pixels: Standard256Pixels::Decode,
+            standard_ascii_spaces: StandardAsciiSpaces::Decode,
+            standard_aspect_00: StandardAspect00::ByVersion,
+            standard_dmt_match: StandardDmtMatch::ByCode,
         }
     }
 
@@ -88,9 +114,60 @@ impl DecodeOptions {
         self
     }
 
+    /// Sets the setting for the established timings DMT does not list, returning the updated
+    /// options.
+    pub const fn with_established_non_dmt(mut self, setting: EstablishedNonDmt) -> Self {
+        self.established_non_dmt = setting;
+        self
+    }
+
+    /// Sets the setting for the established 1152 × 870 @ 75 Hz timing, returning the updated
+    /// options.
+    pub const fn with_established_1152x870(mut self, setting: Established1152x870) -> Self {
+        self.established_1152x870 = setting;
+        self
+    }
+
+    /// Sets the EDID versions an Established Timings III descriptor is read in, returning the
+    /// updated options.
+    pub const fn with_established_iii_version(mut self, setting: EstablishedIiiVersion) -> Self {
+        self.established_iii_version = setting;
+        self
+    }
+
     /// Sets the half-line setting for interlaced rates, returning the updated options.
     pub const fn with_interlaced_rate_half_line(mut self, setting: InterlacedRateHalfLine) -> Self {
         self.interlaced_rate_half_line = setting;
+        self
+    }
+
+    /// Sets the setting for standard timings 248 pixels wide, returning the updated options.
+    pub const fn with_standard_248_pixels(mut self, setting: Standard248Pixels) -> Self {
+        self.standard_248_pixels = setting;
+        self
+    }
+
+    /// Sets the setting for standard timings 256 pixels wide, returning the updated options.
+    pub const fn with_standard_256_pixels(mut self, setting: Standard256Pixels) -> Self {
+        self.standard_256_pixels = setting;
+        self
+    }
+
+    /// Sets the setting for the standard timing code `20h 20h`, returning the updated options.
+    pub const fn with_standard_ascii_spaces(mut self, setting: StandardAsciiSpaces) -> Self {
+        self.standard_ascii_spaces = setting;
+        self
+    }
+
+    /// Sets the reading of a standard timing's aspect `00`, returning the updated options.
+    pub const fn with_standard_aspect_00(mut self, setting: StandardAspect00) -> Self {
+        self.standard_aspect_00 = setting;
+        self
+    }
+
+    /// Sets how a standard timing is matched to a DMT entry, returning the updated options.
+    pub const fn with_standard_dmt_match(mut self, setting: StandardDmtMatch) -> Self {
+        self.standard_dmt_match = setting;
         self
     }
 
@@ -223,6 +300,101 @@ pub enum EstablishedInterlaced {
     Progressive,
 }
 
+/// What the five established timings VESA DMT does not list carry.
+///
+/// They are 720 × 400 @ 70 Hz (byte `0x23`, bit 7) and @ 88 Hz (bit 6), 640 × 480 @ 67 Hz
+/// (bit 4), 832 × 624 @ 75 Hz (byte `0x24`, bit 5) and 1152 × 870 @ 75 Hz (byte `0x25`,
+/// bit 7): VESA E-EDID A.2 Table 3.18 names their format and source (IBM, Apple) and gives
+/// no timing, and the implementations that give one disagree.
+///
+/// What Linux and the X server decode is `LinuxTimings` with
+/// [`Established1152x870::Dmt1152x864`]: they read the 1152 × 870 bit as DMT 0x15, so with
+/// [`Established1152x870::AsNamed`] the 1152 × 870 mode `LinuxTimings` gives is
+/// edid-decode's, not theirs.
+///
+/// One reading is not offered, as piaf does not compute GTF timings: fbdev computes a VESA
+/// GTF timing for the four it decodes (Linux `4dce97c6c265`,
+/// `drivers/video/fbdev/core/fbmon.c:386`–`:410`,
+/// `:421`, `:426`, `:435`, `:466`, through `fb_get_mode`, GTF: `:1197`).
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EstablishedNonDmt {
+    /// Size and rate only, as the EDID and the standard give them: no pixel clock or
+    /// blanking. libdisplay-info likewise keeps them as flags, without a timing
+    /// (`548330bca9bd`, `include/libdisplay-info/edid.h:277`–`:298`).
+    #[default]
+    SizeAndRate,
+    /// Linux DRM's timings for the four 720 × 400, 640 × 480 and 832 × 624 formats
+    /// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:699`–`:710`, `:726`–`:728`), which are
+    /// the X server's (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:277`–`:295`).
+    /// edid-decode copies them except that its two 720 × 400 entries have each other's
+    /// vertical porches and a positive vertical sync at 88 Hz (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:254`–`:257`); these are DRM's.
+    ///
+    /// For 1152 × 870, read as named, the Macintosh mode edid-decode gives it
+    /// (`parse-base-block.cpp:276`–`:277`, copied from fbdev's (Linux `4dce97c6c265`)
+    /// `drivers/video/fbdev/macmodes.c:89`–`:91`, a framebuffer mode table, not an EDID
+    /// reading): the one implementation that gives the bit a 1152 × 870 timing, so a value
+    /// chosen from a single source. Rates stay the nominal ones.
+    LinuxTimings,
+    /// No mode for these bits, as NVIDIA open-gpu-kernel-modules decodes them: its table
+    /// gives the four a zero pixel clock and skips them (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:50`–`:76`, `:348`), and its established bit
+    /// field is 16 bits, without byte `0x25` (`src/common/modeset/timing/nvtiming.h:2928`).
+    /// [`Established1152x870::Dmt1152x864`] still reads that bit as DMT 0x15.
+    Omit,
+}
+
+/// How the established 1152 × 870 @ 75 Hz timing (byte `0x25`, bit 7) is read.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Established1152x870 {
+    /// 1152 × 870 @ 75 Hz, the format VESA E-EDID A.2 Table 3.18 names ("Apple, Mac II"),
+    /// as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:243`–`:247`) and libdisplay-info
+    /// (`548330bca9bd`, `include/libdisplay-info/edid.h:298`) read it. DMT does not list it,
+    /// so [`EstablishedNonDmt`] decides whether it carries a timing.
+    #[default]
+    AsNamed,
+    /// VESA DMT 0x15, 1152 × 864 @ 75 Hz, with its timing, as Linux DRM ("we use the x864
+    /// DMT mode": `4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:678`–`:682`, `:735`–`:737`),
+    /// the X server (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:266`–`:270`, `:294`)
+    /// and fbdev (Linux `4dce97c6c265`, `drivers/video/fbdev/core/fbmon.c:490`–`:493`,
+    /// `vesa_modes[17]`) read it.
+    /// [`EstablishedNonDmt`] does not apply to it then.
+    Dmt1152x864,
+}
+
+/// In which EDID versions an Established Timings III descriptor (tag `0xF7`) is read.
+///
+/// VESA E-EDID A.2 defines the descriptor for EDID 1.4 (§3.10.3.9) and says nothing of one in
+/// an older EDID.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EstablishedIiiVersion {
+    /// In every EDID version, as the X server (`3e446104fe60`,
+    /// `hw/xfree86/ddc/interpret_edid.c:604`–`:606`, `hw/xfree86/modes/xf86EdidModes.c:1042`–
+    /// `:1045`), edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:1269`–`:1282`, which flags it below 1.4 as a
+    /// conformance failure) and libdisplay-info (`548330bca9bd`, `edid.c:826`, likewise)
+    /// read it.
+    #[default]
+    AnyVersion,
+    /// From EDID 1.1, as Linux DRM reads it (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:4006`–`:4008`: `if (edid->revision >= 1)`).
+    FromEdid11,
+    /// Only in EDID 1.4 and later, as NVIDIA open-gpu-kernel-modules does ("ESTIII block in
+    /// ldd only supported in EDID1.4 and above": `a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:367`–`:369`).
+    FromEdid14,
+}
+
 /// Whether the refresh rate of an interlaced Detailed Timing Descriptor or DisplayID
 /// detailed timing includes the half line of the frame total.
 ///
@@ -256,6 +428,143 @@ pub enum TypeIiiInterlace {
     Ignore,
 }
 
+/// Whether a standard timing whose first byte is `00h`, and second byte is not `00h`, is
+/// decoded: by the formula of VESA E-EDID A.2 Table 3.19 it would be 248 pixels wide, but the
+/// table marks a first byte `00h` "Reserved: Do not use". `00 00` is unused in every
+/// reading.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Standard248Pixels {
+    /// Unused, as the standard reserves it and edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:606`–`:610`), fbdev (Linux `4dce97c6c265`,
+    /// `drivers/video/fbdev/core/fbmon.c:519`–`:521`) and libdisplay-info (`548330bca9bd`,
+    /// `edid.c:344`–`:349`) skip it.
+    #[default]
+    Unused,
+    /// Decoded, 248 pixels wide, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:3360`–`:3366`, `:3423`–`:3427`), the X server
+    /// (`3e446104fe60`, `hw/xfree86/ddc/edid.h:168`–`:172`) and NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:465`–`:466`,
+    /// `nvt_dmt.c:201`–`:203`) read it.
+    Decode,
+}
+
+/// Whether a standard timing whose first byte is `01h`, and second byte is not `01h`, is
+/// decoded: by VESA E-EDID A.2 Table 3.19 it is 256 pixels wide (`01 01` is unused).
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Standard256Pixels {
+    /// Decoded, 256 pixels wide, as the standard has it and libdisplay-info (`548330bca9bd`,
+    /// `edid.c:340`–`:349`) and Linux DRM / the X server (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:3356`–`:3366`) read it.
+    #[default]
+    Decode,
+    /// Skipped, as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:606`–`:610`), fbdev (Linux `4dce97c6c265`,
+    /// `drivers/video/fbdev/core/fbmon.c:519`–`:521`) and NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:465`–`:466`) skip it.
+    Skip,
+}
+
+/// Whether the standard timing code `20h 20h` is decoded or unused.
+///
+/// By VESA E-EDID A.2 Table 3.19 it is 504 pixels wide at 92 Hz, with aspect bits `00` (504 × 315
+/// from EDID 1.3); only `01 01` is unused.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StandardAsciiSpaces {
+    /// Decoded, as the standard has it and every implementation surveyed but one lineage
+    /// reads it.
+    #[default]
+    Decode,
+    /// Unused, as Linux DRM (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3356`–`:3366`:
+    /// "Some old monitors fill with ascii space (0x20) instead") and the X server
+    /// (`3e446104fe60`, `hw/xfree86/ddc/edid.h:168`–`:170`) treat it.
+    Unused,
+}
+
+/// How a standard timing's aspect bits `00` are read: for a code VESA DMT does not list, and
+/// under a size-and-rate [`StandardDmtMatch`] for every code. Under
+/// [`StandardDmtMatch::ByCode`], the default, a code DMT lists is its DMT entry whatever this
+/// says.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StandardAspect00 {
+    /// 16:10 from EDID 1.3, 1:1 before it, as note 2 of VESA E-EDID A.2 Table 3.19 records
+    /// and edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:620`–`:628`), fbdev (Linux `4dce97c6c265`,
+    /// `drivers/video/fbdev/core/fbmon.c:526`–`:530`), Linux DRM
+    /// (`drivers/gpu/drm/drm_edid.c:3431`–`:3435`) and NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:420`) read it.
+    #[default]
+    ByVersion,
+    /// 16:10 in every EDID version, as libdisplay-info reads it (`548330bca9bd`,
+    /// `edid.c:1484`–`:1497`).
+    SixteenTen,
+}
+
+/// How a standard timing is matched to a VESA DMT entry.
+///
+/// VESA E-EDID A.2 §3.9 identifies a standard timing "by a unique 2-byte code" and refers to
+/// VESA DMT for the codes of DMT timings (DMT 1.13 Table 2-1). The size-and-rate readings
+/// instead look up the size and rate the code decodes to (aspect `00` as
+/// [`StandardAspect00`] says), so an entry DMT gives no 2-byte code can match, and they choose
+/// between an entry with reduced blanking and one without where DMT has both for a size and
+/// rate. A standard timing that matches no entry is its size and rate only, in every
+/// reading.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StandardDmtMatch {
+    /// By the 2-byte code, in every EDID version, as the standard has it and edid-decode
+    /// (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:612`), fbdev (Linux
+    /// `4dce97c6c265`, `drivers/video/fbdev/core/fbmon.c:504`–`:516`) and libdisplay-info
+    /// (`548330bca9bd`, `dmt.c:59`–`:67`) match it.
+    #[default]
+    ByCode,
+    /// By size and rate as Linux DRM does (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3474`–
+    /// `:3483`): when the monitor supports reduced blanking, an entry with it first, then one
+    /// without; otherwise only an entry without it.
+    ///
+    /// - An entry has reduced blanking when its horizontal blanking is 160, its sync ends 80
+    ///   pixels after the active area and is 32 wide, and its vertical front porch is 3
+    ///   (`mode_is_rb`, `:3080`–`:3086`). DMT's 1600 × 900 and 2048 × 1152 @ 60 Hz (0x53,
+    ///   0x54), which DMT marks reduced blanking with a wider blanking, are without it here.
+    /// - The monitor supports reduced blanking, in EDID 1.4 and later, when a Display Range
+    ///   Limits descriptor declares CVT support and CVT reduced blanking
+    ///   ([`EdidFacts::range_limits_cvt_reduced_blanking`]; `:3203`–`:3216`); before EDID 1.4,
+    ///   when its input is digital ("For EDID 1.3, we guess, badly.", `:3218`–`:3230`).
+    /// - The rate is the entry's computed from its pixel clock and totals, rounded to the
+    ///   hertz, twice the frame rate for an interlaced entry (`drm_mode_find_dmt`,
+    ///   `:3100`–`:3122`, `drivers/gpu/drm/drm_modes.c:1287`–`:1308`). So DMT's 640 × 480 @
+    ///   72 Hz (0x05, 72.8 Hz) matches no standard timing, and 1024 × 768 @ 87 Hz matches the
+    ///   interlaced 0x0F.
+    ///
+    /// The X server, whose code Linux's comes from, matches the same entries
+    /// (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:53`–`:68`, `:417`–`:445`) for those
+    /// its table has: it stops at 0x50, and computes a timing for 1280 × 720, 1600 × 900,
+    /// 1920 × 1080 and 2048 × 1152 @ 60 Hz, which piaf does not.
+    SizeAndRateReducedWhenSupported,
+    /// By size and rate as NVIDIA open-gpu-kernel-modules does (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_dmt.c:229`–`:265`, `:268`–`:303`: "if we couldn't find
+    /// a DMT with regular blanking, try the DMT with reduced blanking next"): an entry without
+    /// reduced blanking first, then one with it, whatever the monitor supports. The rate is the
+    /// entry's nominal one and only progressive entries match (NVIDIA lists 0x0F at 43 Hz,
+    /// `nvt_dmt.c:67`), so 640 × 480 @ 72 Hz matches 0x05 and 1024 × 768 @ 87 Hz matches
+    /// nothing. NVIDIA's table also holds two 640 × 400 timings of its own (ID 0,
+    /// `nvt_dmt.c:147`–`:154`); piaf has none, and reads those codes as size and rate.
+    SizeAndRateNormalFirst,
+}
+
 /// Facts about an EDID that decoders need before they reach the block that carries them.
 ///
 /// Gathered once, before the base block is decoded.
@@ -265,6 +574,9 @@ pub struct EdidFacts {
     /// A CTA-861 extension block's Video Data Block lists VIC 39, with or without the
     /// native bit.
     pub cta_lists_vic_39: bool,
+    /// A Display Range Limits descriptor declares CVT support and CVT reduced blanking, in one
+    /// of the slots Linux DRM looks in ([`edid_facts`][crate::edid_facts]).
+    pub range_limits_cvt_reduced_blanking: bool,
 }
 
 impl EdidFacts {
@@ -272,6 +584,7 @@ impl EdidFacts {
     pub const fn new() -> Self {
         Self {
             cta_lists_vic_39: false,
+            range_limits_cvt_reduced_blanking: false,
         }
     }
 }
@@ -309,11 +622,22 @@ mod tests {
             options.established_interlaced,
             EstablishedInterlaced::Interlaced
         );
+        assert_eq!(options.established_non_dmt, EstablishedNonDmt::SizeAndRate);
+        assert_eq!(options.established_1152x870, Established1152x870::AsNamed);
+        assert_eq!(
+            options.established_iii_version,
+            EstablishedIiiVersion::AnyVersion
+        );
         assert_eq!(
             options.interlaced_rate_half_line,
             InterlacedRateHalfLine::Include
         );
         assert_eq!(options.type_iii_interlace, TypeIiiInterlace::Honour);
+        assert_eq!(options.standard_248_pixels, Standard248Pixels::Unused);
+        assert_eq!(options.standard_256_pixels, Standard256Pixels::Decode);
+        assert_eq!(options.standard_ascii_spaces, StandardAsciiSpaces::Decode);
+        assert_eq!(options.standard_aspect_00, StandardAspect00::ByVersion);
+        assert_eq!(options.standard_dmt_match, StandardDmtMatch::ByCode);
     }
 
     #[test]
@@ -328,8 +652,16 @@ mod tests {
             .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame))
             .with_vic39_dtd(Vic39Dtd::Never)
             .with_established_interlaced(EstablishedInterlaced::Progressive)
+            .with_established_non_dmt(EstablishedNonDmt::LinuxTimings)
+            .with_established_1152x870(Established1152x870::Dmt1152x864)
+            .with_established_iii_version(EstablishedIiiVersion::FromEdid14)
             .with_interlaced_rate_half_line(InterlacedRateHalfLine::Omit)
-            .with_type_iii_interlace(TypeIiiInterlace::Ignore);
+            .with_type_iii_interlace(TypeIiiInterlace::Ignore)
+            .with_standard_248_pixels(Standard248Pixels::Decode)
+            .with_standard_256_pixels(Standard256Pixels::Skip)
+            .with_standard_ascii_spaces(StandardAsciiSpaces::Unused)
+            .with_standard_aspect_00(StandardAspect00::SixteenTen)
+            .with_standard_dmt_match(StandardDmtMatch::SizeAndRateNormalFirst);
         assert_eq!(
             options.dtd_interlace_policy,
             DtdInterlacePolicy::Fixed(DtdInterlaceReading::FieldLinesAtCeaSizes)
@@ -347,10 +679,27 @@ mod tests {
             options.established_interlaced,
             EstablishedInterlaced::Progressive
         );
+        assert_eq!(options.established_non_dmt, EstablishedNonDmt::LinuxTimings);
+        assert_eq!(
+            options.established_1152x870,
+            Established1152x870::Dmt1152x864
+        );
+        assert_eq!(
+            options.established_iii_version,
+            EstablishedIiiVersion::FromEdid14
+        );
         assert_eq!(
             options.interlaced_rate_half_line,
             InterlacedRateHalfLine::Omit
         );
         assert_eq!(options.type_iii_interlace, TypeIiiInterlace::Ignore);
+        assert_eq!(options.standard_248_pixels, Standard248Pixels::Decode);
+        assert_eq!(options.standard_256_pixels, Standard256Pixels::Skip);
+        assert_eq!(options.standard_ascii_spaces, StandardAsciiSpaces::Unused);
+        assert_eq!(options.standard_aspect_00, StandardAspect00::SixteenTen);
+        assert_eq!(
+            options.standard_dmt_match,
+            StandardDmtMatch::SizeAndRateNormalFirst
+        );
     }
 }

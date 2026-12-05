@@ -414,6 +414,34 @@ fn static_1080p60_entries(bytes: &[u8]) -> Vec<piaf::VideoMode> {
 }
 
 /// The same mode list from both pipelines, compared in full (sorted by identity).
+#[test]
+fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
+    // Its established and standard timings name the same modes (640×480, 800×600 and
+    // 1024×768 @ 60 Hz): each must be one mode, with its DMT timing, in both pipelines.
+    let bytes = load("testdata/edge/lg_tv_sscr2_gsm.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    let alloc_caps = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
+    let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+    let static_caps: StaticDisplayCapabilities<64> =
+        capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
+    assert_eq!(static_caps.modes_dropped(), 0);
+    let key = |m: &&piaf::VideoMode| (m.width, m.height, m.refresh_rate, m.is_interlaced());
+    let mut alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
+    alloc_modes.sort_by_key(key);
+    static_modes.sort_by_key(key);
+    assert_eq!(alloc_modes, static_modes);
+    for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
+        let at_60: Vec<_> = alloc_modes
+            .iter()
+            .filter(|m| (m.width, m.height) == (w, h))
+            .filter(|m| m.refresh_rate.map(|r| r.rounded_hz()) == Some(60))
+            .collect();
+        assert_eq!(at_60.len(), 1, "{w}x{h}");
+        assert!(at_60[0].pixel_clock_khz.is_some(), "{w}x{h}");
+    }
+}
+
 fn assert_same_modes_as_alloc(bytes: &[u8]) {
     let library = ExtensionLibrary::with_standard_handlers();
     let alloc_caps = capabilities_from_edid(&parse_edid(bytes, &library).unwrap(), &library);
