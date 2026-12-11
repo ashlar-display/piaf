@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Dtd { block, area: DtdArea::Descriptors, index }`; `Vic` and `DmtId` are gone, and a
   source's code is read with `vic()`, `hdmi_vic()` and `dmt_id()`. display-types' changelog
   maps the old variants to the new ones.
+- **An SVD's source is `Svd { block, index, vic }`, and a YCbCr 4:2:0 Video Data Block
+  VIC's `Y420Vdb { block, index, vic }`** (both were `Vic(n)`, so a 4:2:0-only VIC looked
+  like an SVD). `block` is the CTA-861 extension holding the data block; `index` is the
+  VIC's position in `Cea861Capabilities::vics` or `y420_vics`, one list across the EDID's
+  CTA-861 blocks, so it finds the SVD's native flag. In both pipelines. As for a DTD, a
+  VIC decoded without a block number has no source: from `ExtensionHandler::process` called
+  directly, and from a DisplayID CTA block (`0x81`), whose handler passes none.
 
 ### Added
 

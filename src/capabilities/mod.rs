@@ -324,15 +324,20 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     {
-        use crate::model::capabilities::StaticContext;
+        use crate::model::capabilities::{CtaVicCounts, StaticContext};
+        // One call per block: the VIC counts go from each context to the next, so an
+        // SVD's index counts the SVDs of the CTA-861 blocks before it.
+        let mut cta_vic_counts = CtaVicCounts::default();
         for (ext, number) in parsed.extension_blocks().zip(1..=u8::MAX) {
             if let Some(handler) = handlers.iter().find(|h| h.tag() == ext[0]) {
                 let numbers = [number];
                 let mut ctx = StaticContext::new(&mut caps)
                     .with_options(options)
                     .with_facts(facts)
-                    .with_block_numbers(&numbers);
+                    .with_block_numbers(&numbers)
+                    .with_cta_vic_counts(cta_vic_counts);
                 handler.process(&[ext], &mut ctx);
+                cta_vic_counts = ctx.cta_vic_counts();
             }
         }
     }
@@ -505,6 +510,67 @@ mod tests {
         caps.get_extension_data::<crate::capabilities::Cea861Capabilities>(0x02)
             .unwrap()
             .hf_eeodb_extension_count
+    }
+
+    /// The alloc pipeline gives an SVD and a Y420 VDB VIC the sources the static pipeline
+    /// gives them, and each index is the VIC's position in `vics` or `y420_vics`.
+    #[test]
+    fn cta_vic_sources_are_positions_in_the_vic_lists() {
+        use crate::model::capabilities::Vic;
+        let bytes = static_tests::edid_with_two_cta_blocks();
+        let library = ExtensionLibrary::with_standard_handlers();
+        let caps = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
+        let cea = caps
+            .get_extension_data::<crate::capabilities::Cea861Capabilities>(0x02)
+            .unwrap();
+
+        let svd = |block, index, vic| ModeSource::Svd {
+            block,
+            index,
+            vic: Vic::new(vic),
+        };
+        let y420 = |block, index, vic| ModeSource::Y420Vdb {
+            block,
+            index,
+            vic: Vic::new(vic),
+        };
+        let expected = [
+            svd(1, 0, 16),
+            svd(1, 1, 4),
+            y420(1, 0, 96),
+            y420(1, 1, 97),
+            svd(2, 2, 31),
+            svd(2, 3, 5),
+            y420(2, 2, 101),
+        ];
+        assert!(
+            caps.supported_modes
+                .iter()
+                .map(|m| m.source)
+                .eq(expected.map(Some))
+        );
+        for source in expected {
+            let vic = source.vic().map(|v| v.get());
+            let listed = match source {
+                ModeSource::Svd { index, .. } => cea.vics.get(usize::from(index)).map(|v| v.0),
+                ModeSource::Y420Vdb { index, .. } => cea.y420_vics.get(usize::from(index)).copied(),
+                _ => unreachable!(),
+            };
+            assert_eq!(listed.map(u16::from), vic, "{source:?}");
+        }
+    }
+
+    /// Without block numbers (a handler called through `process`), an SVD or a Y420 VDB VIC
+    /// has no source, as a DTD has none.
+    #[test]
+    fn cta_vics_have_no_source_without_block_numbers() {
+        let bytes = static_tests::edid_with_two_cta_blocks();
+        let block: &[u8; 128] = bytes[128..256].try_into().unwrap();
+        let mut caps = DisplayCapabilities::default();
+        ExtensionHandler::process(&Cea861Handler, &[block], &mut caps, &mut Vec::new());
+
+        assert_eq!(caps.supported_modes.len(), 4);
+        assert!(caps.supported_modes.iter().all(|m| m.source.is_none()));
     }
 
     #[test]
@@ -765,7 +831,7 @@ mod tests {
 #[cfg(test)]
 mod static_tests {
     use super::*;
-    use crate::model::capabilities::{DtdArea, ModeSource, StaticContext, VideoMode};
+    use crate::model::capabilities::{DtdArea, ModeSource, StaticContext, Vic, VideoMode};
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionTagRegistry;
     use crate::parser::parse_edid;
@@ -834,6 +900,77 @@ mod static_tests {
         let caps = capabilities_from_edid_static::<8, _>(&parsed, &[&StaticBlockNumberRecorder]);
 
         assert!(caps.iter_modes().map(|m| m.width).eq([1, 3]));
+    }
+
+    /// A base block and two CTA-861 extensions, each with a Video Data Block and a YCbCr
+    /// 4:2:0 Video Data Block: block 1 declares SVDs 16, 4 and Y420 VICs 96, 97; block 2
+    /// SVDs 31, 5 and Y420 VIC 101. Every VIC names a different mode, so none merge.
+    pub(super) fn edid_with_two_cta_blocks() -> [u8; 384] {
+        let mut bytes = [0u8; 384];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1; // EDID 1.x
+        bytes[126] = 2;
+        let declared: [(&[u8], &[u8]); 2] = [(&[16, 4], &[96, 97]), (&[31, 5], &[101])];
+        for (block, (svds, y420)) in bytes[128..].chunks_exact_mut(128).zip(declared) {
+            block[0] = 0x02; // CTA-861
+            block[1] = 0x03;
+            let mut at = 4;
+            block[at] = (0x02 << 5) | svds.len() as u8; // Video Data Block
+            block[at + 1..at + 1 + svds.len()].copy_from_slice(svds);
+            at += 1 + svds.len();
+            block[at] = (0x07 << 5) | (1 + y420.len() as u8); // Extended Tag Data Block
+            block[at + 1] = 0x0E; // YCbCr 4:2:0 Video Data Block
+            block[at + 2..at + 2 + y420.len()].copy_from_slice(y420);
+            at += 2 + y420.len();
+            block[2] = at as u8; // DTDs (none) start after the collection
+        }
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        bytes
+    }
+
+    fn svd(block: u8, index: u8, vic: u16) -> Option<ModeSource> {
+        Some(ModeSource::Svd {
+            block,
+            index,
+            vic: Vic::new(vic),
+        })
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    fn y420(block: u8, index: u8, vic: u16) -> Option<ModeSource> {
+        Some(ModeSource::Y420Vdb {
+            block,
+            index,
+            vic: Vic::new(vic),
+        })
+    }
+
+    /// An SVD's index counts the SVDs of the CTA-861 blocks before its own, and a Y420 VDB
+    /// VIC's the Y420 VDB VICs, as positions in `vics` and `y420_vics`. Without `alloc` the
+    /// dispatch calls the handler once per block (with a new context each time); Y420 VDBs
+    /// are decoded with `alloc` only.
+    #[test]
+    fn static_cta_vic_sources_count_across_blocks() {
+        let bytes = edid_with_two_cta_blocks();
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        let expected = [svd(1, 0, 16), svd(1, 1, 4), svd(2, 2, 31), svd(2, 3, 5)];
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        let expected = [
+            svd(1, 0, 16),
+            svd(1, 1, 4),
+            y420(1, 0, 96),
+            y420(1, 1, 97),
+            svd(2, 2, 31),
+            svd(2, 3, 5),
+            y420(2, 2, 101),
+        ];
+        assert!(caps.iter_modes().map(|m| m.source).eq(expected));
     }
 
     #[test]

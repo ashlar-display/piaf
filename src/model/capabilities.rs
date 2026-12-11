@@ -54,6 +54,22 @@ pub struct StaticContext<'a> {
     options: DecodeOptions,
     facts: EdidFacts,
     block_numbers: &'a [u8],
+    cta_vic_counts: CtaVicCounts,
+}
+
+/// How many VICs the CTA-861 extension blocks before the current one declared, so the
+/// static pipeline numbers an SVD or a Y420 VDB VIC by its position in
+/// `Cea861Capabilities::vics` or `y420_vics`, as the alloc pipeline does.
+///
+/// Without `alloc` the dispatch calls the CTA-861 handler once per block, each with a new
+/// [`StaticContext`], and carries the counts from one context to the next.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CtaVicCounts {
+    /// SVDs, decoded into a mode or not.
+    pub(crate) svds: usize,
+    /// Y420 Video Data Block VICs, decoded into a mode or not.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    pub(crate) y420_vics: usize,
 }
 
 impl<'a> StaticContext<'a> {
@@ -65,6 +81,7 @@ impl<'a> StaticContext<'a> {
             options: DecodeOptions::new(),
             facts: EdidFacts::default(),
             block_numbers: &[],
+            cta_vic_counts: CtaVicCounts::default(),
         }
     }
 
@@ -112,6 +129,23 @@ impl<'a> StaticContext<'a> {
     /// The options and facts the decoders take.
     pub(crate) fn env(&self) -> DecodeEnv {
         DecodeEnv::new(self.options, self.facts)
+    }
+
+    /// Sets the VICs counted so far, returning the updated context.
+    #[cfg(not(any(feature = "alloc", feature = "std")))]
+    pub(crate) fn with_cta_vic_counts(mut self, counts: CtaVicCounts) -> Self {
+        self.cta_vic_counts = counts;
+        self
+    }
+
+    /// The VICs counted so far.
+    pub(crate) fn cta_vic_counts(&self) -> CtaVicCounts {
+        self.cta_vic_counts
+    }
+
+    /// Records the VICs counted after the handler's blocks.
+    pub(crate) fn set_cta_vic_counts(&mut self, counts: CtaVicCounts) {
+        self.cta_vic_counts = counts;
     }
 
     /// Pushes a decoded video mode. Duplicate modes are silently ignored.

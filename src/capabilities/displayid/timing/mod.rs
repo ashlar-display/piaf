@@ -9,7 +9,7 @@ use super::{
     for_each_data_block,
 };
 use crate::capabilities::cea861::cea861_collection_into_sink;
-use crate::model::capabilities::ModeSink;
+use crate::model::capabilities::{CtaVicCounts, ModeSink};
 use crate::model::options::DecodeEnv;
 use coded::{
     decode_cta_video_timing_block, decode_type_iv_block, decode_type_viii_block,
@@ -68,8 +68,10 @@ pub(super) fn process_data_blocks(
                 TAG_V2_CTA_DISPLAYID => {
                     // CTA DisplayID Block — payload is a CTA-861 data block collection.
                     // Mode-producing entries (VICs, VTB-EXT, T7/T8/T10VTDB, Y420) are
-                    // emitted; CTA metadata is dropped on the static path.
-                    cea861_collection_into_sink(block_payload, sink, env);
+                    // emitted; CTA metadata is dropped on the static path. No block number
+                    // reaches here, so they have no source and count no position.
+                    let mut counts = CtaVicCounts::default();
+                    cea861_collection_into_sink(block_payload, None, &mut counts, sink, env);
                 }
                 _ => {}
             }
