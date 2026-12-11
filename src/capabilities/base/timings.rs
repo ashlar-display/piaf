@@ -1,7 +1,8 @@
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::same_mode;
 use crate::model::capabilities::{
-    DisplayCapabilities, ModeSink, ModeSource, RefreshRate, StereoMode, SyncDefinition, VideoMode,
+    DisplayCapabilities, DtdArea, ModeSink, ModeSource, RefreshRate, StereoMode, SyncDefinition,
+    VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
@@ -830,10 +831,16 @@ pub(crate) fn decode_dtd_slot_into_sink(
     }
 }
 
-/// Sets `mode`'s source to `Dtd { block, index }`, or leaves it unset without a `block`.
+/// Sets `mode`'s source to `Dtd { block, area: Descriptors, index }`, or leaves it unset
+/// without a `block`. Every caller decodes the 18-byte descriptors of the base block or a
+/// CTA extension.
 fn with_dtd_source(mode: VideoMode, block: Option<u8>, index: u8) -> VideoMode {
     match block {
-        Some(block) => mode.with_source(ModeSource::Dtd { block, index }),
+        Some(block) => mode.with_source(ModeSource::Dtd {
+            block,
+            area: DtdArea::Descriptors,
+            index,
+        }),
         None => mode,
     }
 }
