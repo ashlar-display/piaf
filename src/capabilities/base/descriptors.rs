@@ -1,6 +1,7 @@
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::VideoMode;
+use crate::model::capabilities::{EstablishedIiiTimings, ModeSource};
 use crate::model::color::ChromaticityPoint;
 use crate::model::color::{ColorManagementData, DcmChannel, DisplayGamma, WhitePoint};
 use crate::model::manufacture::MonitorString;
@@ -9,6 +10,7 @@ use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
     TimingFormula,
 };
+use display_types::cea861::dmt_to_mode;
 
 fn decode_timing_formula(bytes: &[u8]) -> Option<TimingFormula> {
     match bytes[10] {
@@ -162,61 +164,15 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
     }
 }
 
-/// Established Timings III: each bit is a DMT entry (VESA E-EDID A.2 §3.10.3.9, Table
-/// 3.36), reduced blanking included where the table marks it "(RB)": (byte, bit mask, DMT
-/// ID).
-const ET3_DMT_IDS: &[(usize, u8, u16)] = &[
-    // Byte 6
-    (6, 0x80, 0x01), // 640 × 350 @ 85 Hz
-    (6, 0x40, 0x02), // 640 × 400 @ 85 Hz
-    (6, 0x20, 0x03), // 720 × 400 @ 85 Hz
-    (6, 0x10, 0x07), // 640 × 480 @ 85 Hz
-    (6, 0x08, 0x0E), // 848 × 480 @ 60 Hz
-    (6, 0x04, 0x0C), // 800 × 600 @ 85 Hz
-    (6, 0x02, 0x13), // 1024 × 768 @ 85 Hz
-    (6, 0x01, 0x15), // 1152 × 864 @ 75 Hz
-    // Byte 7
-    (7, 0x80, 0x16), // 1280 × 768 @ 60 Hz (RB)
-    (7, 0x40, 0x17), // 1280 × 768 @ 60 Hz
-    (7, 0x20, 0x18), // 1280 × 768 @ 75 Hz
-    (7, 0x10, 0x19), // 1280 × 768 @ 85 Hz
-    (7, 0x08, 0x20), // 1280 × 960 @ 60 Hz
-    (7, 0x04, 0x21), // 1280 × 960 @ 85 Hz
-    (7, 0x02, 0x23), // 1280 × 1024 @ 60 Hz
-    (7, 0x01, 0x25), // 1280 × 1024 @ 85 Hz
-    // Byte 8
-    (8, 0x80, 0x27), // 1360 × 768 @ 60 Hz
-    (8, 0x40, 0x2E), // 1440 × 900 @ 60 Hz (RB)
-    (8, 0x20, 0x2F), // 1440 × 900 @ 60 Hz
-    (8, 0x10, 0x30), // 1440 × 900 @ 75 Hz
-    (8, 0x08, 0x31), // 1440 × 900 @ 85 Hz
-    (8, 0x04, 0x29), // 1400 × 1050 @ 60 Hz (RB)
-    (8, 0x02, 0x2A), // 1400 × 1050 @ 60 Hz
-    (8, 0x01, 0x2B), // 1400 × 1050 @ 75 Hz
-    // Byte 9
-    (9, 0x80, 0x2C), // 1400 × 1050 @ 85 Hz
-    (9, 0x40, 0x39), // 1680 × 1050 @ 60 Hz (RB)
-    (9, 0x20, 0x3A), // 1680 × 1050 @ 60 Hz
-    (9, 0x10, 0x3B), // 1680 × 1050 @ 75 Hz
-    (9, 0x08, 0x3C), // 1680 × 1050 @ 85 Hz
-    (9, 0x04, 0x33), // 1600 × 1200 @ 60 Hz
-    (9, 0x02, 0x34), // 1600 × 1200 @ 65 Hz
-    (9, 0x01, 0x35), // 1600 × 1200 @ 70 Hz
-    // Byte 10
-    (10, 0x80, 0x36), // 1600 × 1200 @ 75 Hz
-    (10, 0x40, 0x37), // 1600 × 1200 @ 85 Hz
-    (10, 0x20, 0x3E), // 1792 × 1344 @ 60 Hz
-    (10, 0x10, 0x3F), // 1792 × 1344 @ 75 Hz
-    (10, 0x08, 0x41), // 1856 × 1392 @ 60 Hz
-    (10, 0x04, 0x42), // 1856 × 1392 @ 75 Hz
-    (10, 0x02, 0x44), // 1920 × 1200 @ 60 Hz (RB)
-    (10, 0x01, 0x45), // 1920 × 1200 @ 60 Hz
-    // Byte 11 (bits 3-0 reserved)
-    (11, 0x80, 0x46), // 1920 × 1200 @ 75 Hz
-    (11, 0x40, 0x47), // 1920 × 1200 @ 85 Hz
-    (11, 0x20, 0x49), // 1920 × 1440 @ 60 Hz
-    (11, 0x10, 0x4A), // 1920 × 1440 @ 75 Hz
-];
+/// The Established Timings III descriptor's tag, byte 3 (VESA E-EDID A.2 §3.10.3.9).
+const TAG_ESTABLISHED_III: u8 = 0xF7;
+
+/// The only Established Timings III revision, byte 5 (VESA E-EDID A.2 §3.10.3.9).
+const ESTABLISHED_III_REVISION: u8 = 0x0A;
+
+/// The Established Timings III timing bits, descriptor bytes 6–11 (VESA E-EDID A.2 Table
+/// 3.36), read with [`EstablishedIiiTimings::from_bytes`].
+const ESTABLISHED_III_TIMINGS: core::ops::Range<usize> = 6..12;
 
 /// Decodes mode-producing monitor descriptor slots: Established Timings III (`0xF7`),
 /// CVT 3-Byte Code (`0xF8`), and Additional Standard Timing (`0xFA`).
@@ -237,16 +193,20 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
         let offset = 0x36 + (i * 18);
         let descriptor = &base[offset..offset + 18];
 
-        // Established Timings III Descriptor: tag 0xF7
-        // Byte 5 must be revision 0x0A. Bytes 6-11 are a 44-bit timing bitmap.
-        if read_et3 && descriptor[0..5] == [0x00, 0x00, 0x00, 0xF7, 0x00] && descriptor[5] == 0x0A {
-            for &(byte_off, mask, dmt_id) in ET3_DMT_IDS {
-                if descriptor[byte_off] & mask != 0 {
-                    // Every ID in `ET3_DMT_IDS` is in the DMT table
-                    // (`every_et3_bit_is_a_dmt_entry`).
-                    if let Some(mode) = super::timings::dmt_mode_without_source(dmt_id) {
-                        sink.push_mode(mode);
-                    }
+        // Established Timings III Descriptor: each set bit is its DMT mode, sourced by the
+        // slot and the bit.
+        if read_et3
+            && descriptor[0..5] == [0x00, 0x00, 0x00, TAG_ESTABLISHED_III, 0x00]
+            && descriptor[5] == ESTABLISHED_III_REVISION
+        {
+            let bytes: [u8; 6] = descriptor[ESTABLISHED_III_TIMINGS]
+                .try_into()
+                .expect("an 18-byte descriptor holds bytes 6–11");
+            for timing in EstablishedIiiTimings::from_bytes(bytes).timings() {
+                // Every Table 3.36 timing is in the DMT table (`every_et3_bit_is_a_dmt_entry`).
+                if let Some(mode) = dmt_to_mode(timing.dmt_id().get()) {
+                    let slot = i as u8; // 0–3
+                    sink.push_mode(mode.with_source(ModeSource::EstablishedIii { slot, timing }));
                 }
             }
         }
@@ -320,13 +280,84 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
 #[cfg(test)]
 #[cfg(any(feature = "alloc", feature = "std"))]
 mod tests {
-    use super::ET3_DMT_IDS;
     use crate::capabilities::base::BaseBlockHandler;
     use crate::capabilities::base::timings::dmt_mode_without_source;
-    use crate::model::capabilities::{DisplayCapabilities, RefreshRate, VideoMode};
+    use crate::model::capabilities::{
+        DisplayCapabilities, EstablishedIiiTiming, ModeSource, RefreshRate, VideoMode,
+    };
+
+    /// DMT `id`'s mode as the Established Timings III descriptor in `slot` declares it. The
+    /// timing is found by its DMT ID, unique in Table 3.36, so the bit's address is left to
+    /// the test's own bytes.
+    fn et3(slot: u8, id: u16) -> VideoMode {
+        let timing = EstablishedIiiTiming::ALL
+            .into_iter()
+            .find(|t| t.dmt_id().get() == id)
+            .expect("a Table 3.36 DMT ID");
+        dmt_mode_without_source(id)
+            .unwrap()
+            .with_source(ModeSource::EstablishedIii { slot, timing })
+    }
     use crate::model::color::{ChromaticityPoint, DisplayGamma};
     use crate::model::extension::ExtensionHandler;
     use crate::model::prelude::Vec;
+
+    /// Established Timings III: each bit is a DMT entry (VESA E-EDID A.2 §3.10.3.9, Table
+    /// 3.36), reduced blanking included where the table marks it "(RB)": (byte, bit mask, DMT
+    /// ID). Transcribed from the standard independently of display-types'
+    /// `EstablishedIiiTiming::dmt_id`, which the decoder uses.
+    const ET3_DMT_IDS: &[(usize, u8, u16)] = &[
+        // Byte 6
+        (6, 0x80, 0x01), // 640 × 350 @ 85 Hz
+        (6, 0x40, 0x02), // 640 × 400 @ 85 Hz
+        (6, 0x20, 0x03), // 720 × 400 @ 85 Hz
+        (6, 0x10, 0x07), // 640 × 480 @ 85 Hz
+        (6, 0x08, 0x0E), // 848 × 480 @ 60 Hz
+        (6, 0x04, 0x0C), // 800 × 600 @ 85 Hz
+        (6, 0x02, 0x13), // 1024 × 768 @ 85 Hz
+        (6, 0x01, 0x15), // 1152 × 864 @ 75 Hz
+        // Byte 7
+        (7, 0x80, 0x16), // 1280 × 768 @ 60 Hz (RB)
+        (7, 0x40, 0x17), // 1280 × 768 @ 60 Hz
+        (7, 0x20, 0x18), // 1280 × 768 @ 75 Hz
+        (7, 0x10, 0x19), // 1280 × 768 @ 85 Hz
+        (7, 0x08, 0x20), // 1280 × 960 @ 60 Hz
+        (7, 0x04, 0x21), // 1280 × 960 @ 85 Hz
+        (7, 0x02, 0x23), // 1280 × 1024 @ 60 Hz
+        (7, 0x01, 0x25), // 1280 × 1024 @ 85 Hz
+        // Byte 8
+        (8, 0x80, 0x27), // 1360 × 768 @ 60 Hz
+        (8, 0x40, 0x2E), // 1440 × 900 @ 60 Hz (RB)
+        (8, 0x20, 0x2F), // 1440 × 900 @ 60 Hz
+        (8, 0x10, 0x30), // 1440 × 900 @ 75 Hz
+        (8, 0x08, 0x31), // 1440 × 900 @ 85 Hz
+        (8, 0x04, 0x29), // 1400 × 1050 @ 60 Hz (RB)
+        (8, 0x02, 0x2A), // 1400 × 1050 @ 60 Hz
+        (8, 0x01, 0x2B), // 1400 × 1050 @ 75 Hz
+        // Byte 9
+        (9, 0x80, 0x2C), // 1400 × 1050 @ 85 Hz
+        (9, 0x40, 0x39), // 1680 × 1050 @ 60 Hz (RB)
+        (9, 0x20, 0x3A), // 1680 × 1050 @ 60 Hz
+        (9, 0x10, 0x3B), // 1680 × 1050 @ 75 Hz
+        (9, 0x08, 0x3C), // 1680 × 1050 @ 85 Hz
+        (9, 0x04, 0x33), // 1600 × 1200 @ 60 Hz
+        (9, 0x02, 0x34), // 1600 × 1200 @ 65 Hz
+        (9, 0x01, 0x35), // 1600 × 1200 @ 70 Hz
+        // Byte 10
+        (10, 0x80, 0x36), // 1600 × 1200 @ 75 Hz
+        (10, 0x40, 0x37), // 1600 × 1200 @ 85 Hz
+        (10, 0x20, 0x3E), // 1792 × 1344 @ 60 Hz
+        (10, 0x10, 0x3F), // 1792 × 1344 @ 75 Hz
+        (10, 0x08, 0x41), // 1856 × 1392 @ 60 Hz
+        (10, 0x04, 0x42), // 1856 × 1392 @ 75 Hz
+        (10, 0x02, 0x44), // 1920 × 1200 @ 60 Hz (RB)
+        (10, 0x01, 0x45), // 1920 × 1200 @ 60 Hz
+        // Byte 11 (bits 3-0 reserved)
+        (11, 0x80, 0x46), // 1920 × 1200 @ 75 Hz
+        (11, 0x40, 0x47), // 1920 × 1200 @ 85 Hz
+        (11, 0x20, 0x49), // 1920 × 1440 @ 60 Hz
+        (11, 0x10, 0x4A), // 1920 × 1440 @ 75 Hz
+    ];
 
     #[test]
     fn test_additional_white_point() {
@@ -446,9 +477,22 @@ mod tests {
 
         let expected: Vec<VideoMode> = [0x13, 0x15, 0x23, 0x33]
             .into_iter()
-            .map(|id| dmt_mode_without_source(id).unwrap())
+            .map(|id| et3(0, id))
             .collect();
         assert_eq!(caps.supported_modes, expected);
+    }
+
+    #[test]
+    fn et3_source_names_its_descriptor_slot() {
+        let mut base = [0u8; 128];
+        let slot_2 = 0x36 + 2 * 18;
+        base[slot_2..slot_2 + 5].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00]);
+        base[slot_2 + 5] = 0x0A;
+        base[slot_2 + 6] = 0x02; // 1024x768@85, DMT 0x13
+
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+        assert_eq!(caps.supported_modes, [et3(2, 0x13)]);
     }
 
     #[test]
@@ -461,8 +505,7 @@ mod tests {
             base[0x36 + byte] = mask;
             let mut caps = DisplayCapabilities::default();
             BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-            let expected = dmt_mode_without_source(id).expect("a DMT ID");
-            assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
+            assert_eq!(caps.supported_modes, [et3(0, id)], "DMT 0x{id:02X}");
         }
     }
 
@@ -484,7 +527,7 @@ mod tests {
             );
             caps.supported_modes
         };
-        let dmt_0x13 = dmt_mode_without_source(0x13).unwrap();
+        let dmt_0x13 = et3(0, 0x13);
         for revision in [3, 4] {
             base[19] = revision;
             assert_eq!(
@@ -598,7 +641,13 @@ mod tests {
                 "{at:?}"
             );
             assert!(mode.pixel_clock_khz.is_some(), "{at:?}");
-            assert_eq!(mode.source, None, "{at:?}");
+            assert!(
+                matches!(
+                    mode.source,
+                    Some(ModeSource::EstablishedIii { slot: 0, .. })
+                ),
+                "{at:?}"
+            );
             // DMT's reduced-blanking timings (CVT-RB) have 160 blanking pixels; none of
             // the normal-blanking timings in this table does.
             assert_eq!(mode.h_blank == Some(160), rb, "{at:?}");
@@ -615,13 +664,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(
-            caps.supported_modes,
-            [
-                dmt_mode_without_source(0x44).unwrap(),
-                dmt_mode_without_source(0x45).unwrap()
-            ]
-        );
+        assert_eq!(caps.supported_modes, [et3(0, 0x44), et3(0, 0x45)]);
     }
 
     #[test]

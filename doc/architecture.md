@@ -266,8 +266,10 @@ VESA DMT 0x0F.
 Established Timings III bit (E-EDID A.2 Table 3.36, reduced blanking included), is its DMT
 mode with its timing. The five Established Timings I and II formats DMT does not list carry
 size and rate only, Linux's timings, or no mode, under `established_non_dmt`. An
-Established Timings I or II mode's source is its bit, `ModeSource::Established { timing }`,
-whatever the options decode it as; an Established Timings III mode has no source.
+established mode's source is its bit: `ModeSource::Established { timing }` for
+Established Timings I or II, whatever the options decode it as, and
+`ModeSource::EstablishedIii { slot, timing }` for Established Timings III, `slot` being the
+descriptor's (0–3).
 
 **Standard timings.** A standard timing, in bytes `0x26`–`0x35` or a Standard Timing
 Identifier descriptor (`0xFA`), whose 2-byte code VESA DMT lists (DMT 1.13 Table 2-1,

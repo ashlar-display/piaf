@@ -203,8 +203,8 @@ fn linux_non_dmt_mode(timing: EstablishedTiming) -> Option<VideoMode> {
         })
 }
 
-/// The DMT mode a standard or Established Timings III timing stands for, without a source: neither is
-/// a DMT ID reference.
+/// The DMT mode a standard timing stands for, without a source: it is not a DMT ID
+/// reference.
 pub(super) fn dmt_mode_without_source(id: u16) -> Option<VideoMode> {
     dmt_to_mode(id).map(|mut mode| {
         mode.source = None;

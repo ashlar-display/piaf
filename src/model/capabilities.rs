@@ -490,8 +490,8 @@ pub(crate) fn merge_mode(modes: &mut crate::model::prelude::Vec<VideoMode>, mode
 
 /// Whether `new` takes over `existing`, an entry that is the same mode: a DTD takes over an
 /// entry from any other source, a mode with a timing takes over one without, and of two
-/// with a timing, a mode with a source takes over one without (a standard or Established
-/// Timings III timing's DMT entry), so a VIC or a DMT ID reference keeps its source. Otherwise the first
+/// with a timing, a mode with a source takes over one without (a standard timing's DMT
+/// entry), so a VIC or a DMT ID reference keeps its source. Otherwise the first
 /// entry is kept.
 fn takes_over(new: &VideoMode, existing: &VideoMode) -> bool {
     let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));
