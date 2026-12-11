@@ -1,7 +1,7 @@
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::VideoMode;
-use crate::model::capabilities::{EstablishedIiiTimings, ModeSource};
+use crate::model::capabilities::{DescriptorPlace, EstablishedIiiTimings, ModeSource};
 use crate::model::color::ChromaticityPoint;
 use crate::model::color::{ColorManagementData, DcmChannel, DisplayGamma, WhitePoint};
 use crate::model::manufacture::MonitorString;
@@ -174,6 +174,13 @@ const ESTABLISHED_III_REVISION: u8 = 0x0A;
 /// 3.36), read with [`EstablishedIiiTimings::from_bytes`].
 const ESTABLISHED_III_TIMINGS: core::ops::Range<usize> = 6..12;
 
+/// The Standard Timing Identifier descriptor's tag, byte 3 (VESA E-EDID A.2 §3.10.3.6).
+const TAG_STANDARD_TIMINGS: u8 = 0xFA;
+
+/// A Standard Timing Identifier descriptor's six codes, bytes 5–16, two bytes each (VESA
+/// E-EDID A.2 §3.10.3.6).
+const STANDARD_TIMING_CODES: core::ops::Range<usize> = 5..17;
+
 /// Decodes mode-producing monitor descriptor slots: Established Timings III (`0xF7`),
 /// CVT 3-Byte Code (`0xF8`), and Additional Standard Timing (`0xFA`).
 ///
@@ -258,19 +265,22 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
             }
         }
 
-        // Additional Standard Timing Descriptor: tag 0xFA
-        // Bytes 5-16 contain up to 6 standard timing entries (2 bytes each).
-        if descriptor[0..4] == [0x00, 0x00, 0x00, 0xFA] {
-            for j in 0..6 {
-                let base_off = 5 + (j * 2);
+        // Standard Timing Identifier descriptor: each code sourced by the slot and its
+        // position (0–5).
+        if descriptor[0..4] == [0x00, 0x00, 0x00, TAG_STANDARD_TIMINGS] {
+            let place = Some(DescriptorPlace::Descriptor { slot: i as u8 });
+            let codes = descriptor[STANDARD_TIMING_CODES].chunks_exact(2);
+            for (index, code) in (0u8..).zip(codes) {
+                let (b1, b2) = (code[0], code[1]);
                 if let Some(mode) = super::timings::decode_standard_timing_entry(
-                    descriptor[base_off],
-                    descriptor[base_off + 1],
+                    b1,
+                    b2,
                     version,
                     super::timings::monitor_supports_reduced_blanking(base, &env),
                     &env.options,
                 ) {
-                    sink.push_mode(mode);
+                    let source = super::timings::standard_source(place, index, [b1, b2]);
+                    sink.push_mode(mode.with_source(source));
                 }
             }
         }
@@ -297,6 +307,16 @@ mod tests {
         dmt_mode_without_source(id)
             .unwrap()
             .with_source(ModeSource::EstablishedIii { slot, timing })
+    }
+
+    /// The source of the code at `index` in an FAh descriptor in slot 0, `dmt_id` being the
+    /// DMT ID DMT 1.13 Table 2-1 gives its code.
+    fn standard_in_slot_0(index: u8, dmt_id: Option<u16>) -> ModeSource {
+        ModeSource::Standard {
+            place: Some(crate::model::capabilities::DescriptorPlace::Descriptor { slot: 0 }),
+            index,
+            dmt_id: dmt_id.map(crate::model::capabilities::DmtId::new),
+        }
     }
     use crate::model::color::{ChromaticityPoint, DisplayGamma};
     use crate::model::extension::ExtensionHandler;
@@ -689,9 +709,12 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        // Both codes are DMT's (0x52 and 0x55), so both carry its timing.
-        for id in [0x52, 0x55] {
-            let expected = dmt_mode_without_source(id).unwrap();
+        // Both codes are DMT's (0x52 and 0x55), so both carry its timing; each is sourced by
+        // the descriptor's slot and its position, with the code's DMT ID.
+        for (index, id) in [(0, 0x52), (1, 0x55)] {
+            let expected = dmt_mode_without_source(id)
+                .unwrap()
+                .with_source(standard_in_slot_0(index, Some(id)));
             assert!(caps.supported_modes.contains(&expected), "DMT ID {id:#04x}");
         }
     }
@@ -710,14 +733,14 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert!(
-            caps.supported_modes
-                .contains(&dmt_mode_without_source(0x1C).unwrap())
-        );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1280, 1280, 70u32, false))
-        );
+        let dmt_0x1c = dmt_mode_without_source(0x1C)
+            .unwrap()
+            .with_source(standard_in_slot_0(0, Some(0x1C)));
+        // 81 0A is no DMT code: no DMT ID on the source.
+        let one_to_one =
+            VideoMode::new(1280, 1280, 70u32, false).with_source(standard_in_slot_0(1, None));
+        assert!(caps.supported_modes.contains(&dmt_0x1c));
+        assert!(caps.supported_modes.contains(&one_to_one));
         assert_eq!(caps.supported_modes.len(), 2);
     }
 

@@ -1,8 +1,8 @@
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::same_mode;
 use crate::model::capabilities::{
-    DisplayCapabilities, DtdArea, EstablishedTiming, EstablishedTimings, ModeSink, ModeSource,
-    RefreshRate, StereoMode, SyncDefinition, VideoMode,
+    DescriptorPlace, DisplayCapabilities, DmtId, DtdArea, EstablishedTiming, EstablishedTimings,
+    ModeSink, ModeSource, RefreshRate, StereoMode, SyncDefinition, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
@@ -203,8 +203,8 @@ fn linux_non_dmt_mode(timing: EstablishedTiming) -> Option<VideoMode> {
         })
 }
 
-/// The DMT mode a standard timing stands for, without a source: it is not a DMT ID
-/// reference.
+/// The DMT mode a standard timing stands for, without a source; its caller gives it the
+/// timing's ([`standard_source`]).
 pub(super) fn dmt_mode_without_source(id: u16) -> Option<VideoMode> {
     dmt_to_mode(id).map(|mut mode| {
         mode.source = None;
@@ -356,17 +356,36 @@ fn linux_rate(m: &VideoMode) -> Option<u16> {
     u16::try_from((numerator + denominator / 2) / denominator).ok()
 }
 
-/// Decodes the eight standard timing descriptors (offsets 0x26–0x35, 2 bytes each).
+/// The base block's eight standard timings, bytes 26h–35h, two bytes each (VESA E-EDID A.2
+/// §3.9).
+const STANDARD_TIMINGS: core::ops::Range<usize> = 0x26..0x36;
+
+/// The source of the standard timing `code` at `index` in `place` (`None` for bytes
+/// 26h–35h). Its DMT ID is DMT 1.13 Table 2-1's for the code (`dmt_id_from_std_code`),
+/// whatever mode the options decode the code as.
+pub(super) fn standard_source(
+    place: Option<DescriptorPlace>,
+    index: u8,
+    code: [u8; 2],
+) -> ModeSource {
+    ModeSource::Standard {
+        place,
+        index,
+        dmt_id: dmt_id_from_std_code(code).map(DmtId::new),
+    }
+}
+
+/// Decodes the eight standard timings (bytes 26h–35h), each with the source
+/// [`ModeSource::Standard`], `place` `None` and `index` its position (0–7).
 pub(super) fn decode_standard_timings(base: &[u8; 128], sink: &mut dyn ModeSink, env: DecodeEnv) {
     let version = (base[0x12], base[0x13]);
     let reduced_blanking = monitor_supports_reduced_blanking(base, &env);
-    for i in 0..8 {
-        let offset = 0x26 + (i * 2);
-        let (b1, b2) = (base[offset], base[offset + 1]);
+    for (index, code) in (0u8..).zip(base[STANDARD_TIMINGS].chunks_exact(2)) {
+        let (b1, b2) = (code[0], code[1]);
         if let Some(mode) =
             decode_standard_timing_entry(b1, b2, version, reduced_blanking, &env.options)
         {
-            sink.push_mode(mode);
+            sink.push_mode(mode.with_source(standard_source(None, index, [b1, b2])));
         }
     }
 }
@@ -2239,5 +2258,38 @@ mod tests {
         assert_eq!(d(0x45, 0x7C, false, &nvidia), dmt(0x0D));
         // 1600 x 900 @ 60 (A9 C0): Linux's test calls 0x53 not RB, so it matches either way.
         assert_eq!(d(0xA9, 0xC0, false, &linux), dmt(0x53));
+    }
+
+    /// A standard timing's source is its position in bytes 26h–35h, unused codes counted,
+    /// and the DMT ID Table 2-1 gives its code, whatever DMT entry an option decodes it as.
+    #[test]
+    fn standard_timing_sources_are_positions_and_table_2_1_ids() {
+        use super::{DecodeOptions, StandardDmtMatch, decode_standard_timings};
+        use crate::model::capabilities::DmtId;
+        let mut base = [0u8; 128];
+        (base[0x12], base[0x13]) = (1, 4); // EDID 1.4: aspect 00 is 16:10
+        base[0x26..0x36].fill(0x01);
+        // Index 0 unused; 1: 81 00, DMT 0x1C's code; 2: 61 5B, 1024 x 768 @ 87, no DMT code.
+        base[0x28..0x2C].copy_from_slice(&[0x81, 0x00, 0x61, 0x5B]);
+        let linux = DecodeOptions::new()
+            .with_standard_dmt_match(StandardDmtMatch::SizeAndRateReducedWhenSupported);
+        let mut caps = DisplayCapabilities::default();
+        decode_standard_timings(&base, &mut caps, DecodeEnv::new(linux, Default::default()));
+
+        let standard = |index, id: Option<u16>| ModeSource::Standard {
+            place: None,
+            index,
+            dmt_id: id.map(DmtId::new),
+        };
+        let dmt = |id| super::dmt_mode_without_source(id).unwrap();
+        assert_eq!(
+            caps.supported_modes,
+            [
+                dmt(0x1C).with_source(standard(1, Some(0x1C))),
+                // Linux's size-and-rate match finds the interlaced DMT 0x0F; the code is not
+                // its code, so the source has no DMT ID.
+                dmt(0x0F).with_source(standard(2, None)),
+            ]
+        );
     }
 }

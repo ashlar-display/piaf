@@ -1699,7 +1699,9 @@ mod facts_tests {
 #[cfg(test)]
 mod merge_tests {
     use super::*;
-    use crate::model::capabilities::{DtdArea, EstablishedTiming, ModeSource, Vic, VideoMode};
+    use crate::model::capabilities::{
+        DmtId, DtdArea, EstablishedTiming, ModeSource, Vic, VideoMode,
+    };
     use crate::parser::parse_edid;
 
     /// The source of the established `timing`'s bit.
@@ -2343,8 +2345,8 @@ mod merge_tests {
     #[test]
     fn of_two_timed_declarations_of_one_mode_the_one_with_a_source_is_kept_in_both_sinks() {
         use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
-        // DMT 0x10 without a source (as a standard timing has it) and as a DisplayID-coded
-        // DMT ID: the same mode, both with a timing, differing in their source.
+        // DMT 0x10 without a source (a mode built by hand) and as a DisplayID-coded DMT ID:
+        // the same mode, both with a timing, differing in their source.
         let established = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
             m.source = None;
             m
@@ -2380,9 +2382,10 @@ mod merge_tests {
     }
 
     #[test]
-    fn a_vic_keeps_its_source_beside_a_standard_timing_of_its_mode_in_every_pipeline() {
+    fn of_a_standard_timing_and_a_vic_of_one_mode_the_first_is_kept_in_every_pipeline() {
         // Standard timings D1 C0 (1920 x 1080 @ 60, DMT 0x52) and 81 C0 (1280 x 720 @ 60,
         // DMT 0x55) in the base block, VICs 16 and 4 in the CTA block's Video Data Block.
+        // Both kinds have a source, so the merge keeps the first: the base block's.
         let mut bytes = edid_with_cta_dtd(&[0x10, 0x04], &[0u8; 18]);
         bytes[0x26..0x36].fill(0x01);
         bytes[0x26..0x2A].copy_from_slice(&[0xD1, 0xC0, 0x81, 0xC0]);
@@ -2399,9 +2402,13 @@ mod merge_tests {
                 }
                 found
             };
-            let vic = |m: Option<&VideoMode>| m.and_then(|m| m.source).and_then(|s| s.vic());
-            assert_eq!(vic(modes[0]), Some(Vic::new(16)));
-            assert_eq!(vic(modes[1]), Some(Vic::new(4)));
+            let standard = |index, id| ModeSource::Standard {
+                place: None,
+                index,
+                dmt_id: Some(DmtId::new(id)),
+            };
+            assert_eq!(modes[0].and_then(|m| m.source), Some(standard(0, 0x52)));
+            assert_eq!(modes[1].and_then(|m| m.source), Some(standard(1, 0x55)));
         });
     }
 

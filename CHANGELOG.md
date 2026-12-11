@@ -24,9 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **An Established Timings I or II mode's source is `Established { timing }`, and an
   Established Timings III mode's `EstablishedIii { slot, timing }`** (both had none): the
   bit, and for III the descriptor slot (0–3), the same under every `established_*` option,
-  which change only the mode a bit decodes to. Merging follows: of a timed established
-  mode and a coded DMT ID of the same mode (DisplayID), the first one is kept, where the
-  coded one was kept before.
+  which change only the mode a bit decodes to.
+- **A standard timing's source is `Standard { place, index, dmt_id }`** (it had none):
+  `place` `None` for bytes 26h–35h, or the FAh descriptor's slot; `index` the code's
+  position there, unused codes counted; `dmt_id` the DMT ID DMT 1.13 Table 2-1 gives the
+  code, `None` for a code DMT does not list, whatever `standard_dmt_match` decodes it as.
+- **Merging follows the new sources:** of two timed declarations of one mode that both have
+  a source, the first is kept. So an established or standard timing's DMT entry is no
+  longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
 
 ### Added
 
