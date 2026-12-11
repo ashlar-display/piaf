@@ -6,6 +6,12 @@ use crate::model::warnings::InlineWarnings;
 pub use display_types::{
     CvtAlgorithm, ModeSource, RefreshRate, StereoMode, SyncDefinition, TypeIxStereoMode, VideoMode,
 };
+// `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
+pub use display_types::{
+    CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea,
+    EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings, HdmiVic,
+    TimingCode, Vic,
+};
 // From its module: display-types re-exports it at the root only with `alloc`.
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use display_types::ExtensionData;
