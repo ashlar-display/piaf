@@ -32,11 +32,10 @@ use crate::capabilities::base::timings::{decode_dtd_slot_into_sink, is_timing_de
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::StaticContext;
-#[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::VideoMode;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::merge_mode;
-use crate::model::capabilities::{CtaVicCounts, ModeSource, Vic};
+use crate::model::capabilities::{CtaVicCounts, ModeSource, TimingCode, Vic};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
@@ -319,10 +318,25 @@ fn handle_video_data_block(
         });
         cea_caps.vics.push((vic, native));
 
-        if let Some(mut mode) = vic_to_mode(vic) {
-            mode.source = source;
-            push_mode_dedup(&mut caps.supported_modes, mode);
+        match vic_declaration(vic, source) {
+            Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
+            Err(warning) => caps.push_warning(warning),
         }
+    }
+}
+
+/// The mode a declared VIC names, with the declaration's `source`; for a VIC the table does
+/// not list, no mode but [`EdidWarning::UnknownTimingCode`].
+fn vic_declaration(vic: u8, source: Option<ModeSource>) -> Result<VideoMode, EdidWarning> {
+    match vic_to_mode(vic) {
+        Some(mut mode) => {
+            mode.source = source;
+            Ok(mode)
+        }
+        None => Err(EdidWarning::UnknownTimingCode {
+            code: TimingCode::Vic(Vic::new(u16::from(vic))),
+            mode_source: source,
+        }),
     }
 }
 
@@ -393,11 +407,12 @@ fn handle_extended_tag_block(
             let vics = parse_y420_vdb(block_data);
             let start = cea_caps.y420_vics.len();
             for (i, &vic) in vics.iter().enumerate() {
-                if let Some(mut mode) = vic_to_mode(vic) {
-                    mode.source = cta_vic_source(block, start + i, vic, |block, index, vic| {
-                        ModeSource::Y420Vdb { block, index, vic }
-                    });
-                    push_mode_dedup(&mut caps.supported_modes, mode);
+                let source = cta_vic_source(block, start + i, vic, |block, index, vic| {
+                    ModeSource::Y420Vdb { block, index, vic }
+                });
+                match vic_declaration(vic, source) {
+                    Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
+                    Err(warning) => caps.push_warning(warning),
                 }
             }
             cea_caps.y420_vics.extend(vics);
@@ -518,9 +533,9 @@ pub(crate) fn cea861_collection_into_sink(
                     ModeSource::Svd { block, index, vic }
                 });
                 counts.svds += 1;
-                if let Some(mut mode) = vic_to_mode(vic) {
-                    mode.source = source;
-                    sink.push_mode(mode);
+                match vic_declaration(vic, source) {
+                    Ok(mode) => sink.push_mode(mode),
+                    Err(warning) => sink.push_warning(warning),
                 }
             }
         } else if tag == 0x07 {
@@ -546,9 +561,9 @@ pub(crate) fn cea861_collection_into_sink(
                                 ModeSource::Y420Vdb { block, index, vic }
                             });
                         counts.y420_vics += 1;
-                        if let Some(mut mode) = vic_to_mode(vic) {
-                            mode.source = source;
-                            sink.push_mode(mode);
+                        match vic_declaration(vic, source) {
+                            Ok(mode) => sink.push_mode(mode),
+                            Err(warning) => sink.push_warning(warning),
                         }
                     }
                 }
@@ -1025,6 +1040,72 @@ mod tests {
 
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
         assert!(cea.vics.is_empty());
+    }
+
+    /// A VIC the table does not list gives no mode and an `UnknownTimingCode` warning with
+    /// its source, in both pipelines; an SVD keeps its place in `vics`, so the next SVD's
+    /// index is unchanged.
+    #[test]
+    fn unknown_vics_warn_and_keep_their_place() {
+        use crate::alloc::string::ToString;
+        use crate::model::options::DecodeOptions;
+        let mut ext = [0u8; 128];
+        ext[0] = 0x02;
+        ext[1] = 3;
+        ext[2] = 13;
+        // SVDs: VIC 16, then `0x80 0xFF` (read as VIC 255, native), then VIC 4.
+        ext[4] = (2 << 5) | 4;
+        ext[5..9].copy_from_slice(&[16, 0x80, 0xFF, 4]);
+        // YCbCr 4:2:0 Video Data Block: `0x80 0xFE` (VIC 254).
+        ext[9] = (7 << 5) | 3;
+        ext[10..13].copy_from_slice(&[0x0E, 0x80, 0xFE]);
+
+        let svd = |index, vic| ModeSource::Svd {
+            block: 1,
+            index,
+            vic: Vic::new(vic),
+        };
+        let unknown = |source: ModeSource| EdidWarning::UnknownTimingCode {
+            code: TimingCode::Vic(source.vic().unwrap()),
+            mode_source: Some(source),
+        };
+        let warnings = [
+            unknown(svd(1, 255)),
+            unknown(ModeSource::Y420Vdb {
+                block: 1,
+                index: 0,
+                vic: Vic::new(254),
+            }),
+        ];
+        let sources = [Some(svd(0, 16)), Some(svd(2, 4))];
+
+        let mut caps = DisplayCapabilities::default();
+        let ctx = HandlerContext::new(DecodeOptions::new(), &[1]);
+        Cea861Handler.process_in_context(&[&ext], &mut caps, &mut Vec::new(), &ctx);
+        let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+        assert_eq!(cea.vics, vec![(16, false), (255, true), (4, false)]);
+        assert_eq!(cea.y420_vics, vec![254]);
+        assert_eq!(edid_warnings(&caps), warnings);
+        assert!(caps.supported_modes.iter().map(|m| m.source).eq(sources));
+
+        let mut sink = Collect::default();
+        let mut counts = CtaVicCounts::default();
+        cea861_process_into_sink(&ext, &mut sink, Some(1), &mut counts, DecodeEnv::default());
+        assert_eq!(sink.0, warnings);
+        assert!(sink.1.iter().map(|m| m.source).eq(sources));
+
+        assert_eq!(
+            warnings[0].to_string(),
+            "block 1, SVD 2 (VIC 255) names no known timing; no mode decoded"
+        );
+        let without_block = EdidWarning::UnknownTimingCode {
+            code: TimingCode::Vic(Vic::new(0)),
+            mode_source: None,
+        };
+        assert_eq!(
+            without_block.to_string(),
+            "VIC 0 names no known timing; no mode decoded"
+        );
     }
 
     #[test]

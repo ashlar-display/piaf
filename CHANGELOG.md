@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DisplayIdContainer`, `DisplayIdTiming`, `TimingCode`, the codes `Vic`, `HdmiVic` and
   `DmtId`, and the established-timing and CVT-rate types), so a caller builds and matches a
   source without naming display-types.
+- **`EdidWarning::UnknownTimingCode { code, mode_source }`**: an SVD or a YCbCr 4:2:0 Video
+  Data Block VIC that piaf's VIC table does not list was skipped without a word; it still
+  gives no mode, and now this warning, with the code and the declaration's source. An SVD
+  keeps its place in `Cea861Capabilities::vics`, as before.
 
 ### Internal
 

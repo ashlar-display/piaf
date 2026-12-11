@@ -79,6 +79,18 @@ fn edid_warning_struct_variants() {
         v_front_porch: 5,
         v_sync_width: 6,
     });
+    assert_round_trips(EdidWarning::UnknownTimingCode {
+        code: TimingCode::Vic(Vic::new(255)),
+        mode_source: Some(ModeSource::Svd {
+            block: 1,
+            index: 3,
+            vic: Vic::new(255),
+        }),
+    });
+    assert_round_trips(EdidWarning::UnknownTimingCode {
+        code: TimingCode::Vic(Vic::new(0)),
+        mode_source: None,
+    });
 }
 
 #[test]
