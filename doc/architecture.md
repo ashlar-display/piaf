@@ -260,13 +260,14 @@ hold the front porch and sync, and `v_blank` stays `None`.
 it is `Interlaced(FieldRule::Unknown)` with no `v_blank`, and a stored frame rate is doubled
 to the field rate. A Type IX timing whose algorithm gives a computed timing has its
 `v_blank` from it. The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is
-VESA DMT 0x0F, without a source.
+VESA DMT 0x0F.
 
 **Established timings.** An Established Timings I or II bit that is a DMT entry, and every
 Established Timings III bit (E-EDID A.2 Table 3.36, reduced blanking included), is its DMT
-mode with its timing, without a source: an established timing is not a DMT ID reference.
-The five Established Timings I and II formats DMT does not list carry size and rate only,
-Linux's timings, or no mode, under `established_non_dmt`.
+mode with its timing. The five Established Timings I and II formats DMT does not list carry
+size and rate only, Linux's timings, or no mode, under `established_non_dmt`. An
+Established Timings I or II mode's source is its bit, `ModeSource::Established { timing }`,
+whatever the options decode it as; an Established Timings III mode has no source.
 
 **Standard timings.** A standard timing, in bytes `0x26`–`0x35` or a Standard Timing
 Identifier descriptor (`0xFA`), whose 2-byte code VESA DMT lists (DMT 1.13 Table 2-1,

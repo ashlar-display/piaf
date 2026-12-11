@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   CTA-861 blocks, so it finds the SVD's native flag. In both pipelines. As for a DTD, a
   VIC decoded without a block number has no source: from `ExtensionHandler::process` called
   directly, and from a DisplayID CTA block (`0x81`), whose handler passes none.
+- **An Established Timings I or II mode's source is `Established { timing }`** (it had
+  none): the bit, the same under every `established_*` option, which change only the mode
+  it decodes to. Merging follows: of a timed established mode and a coded DMT ID of the
+  same mode (DisplayID), the first one is kept, where the coded one was kept before.
 
 ### Added
 

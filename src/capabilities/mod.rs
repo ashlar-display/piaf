@@ -1699,8 +1699,13 @@ mod facts_tests {
 #[cfg(test)]
 mod merge_tests {
     use super::*;
-    use crate::model::capabilities::{DtdArea, ModeSource, Vic, VideoMode};
+    use crate::model::capabilities::{DtdArea, EstablishedTiming, ModeSource, Vic, VideoMode};
     use crate::parser::parse_edid;
+
+    /// The source of the established `timing`'s bit.
+    fn established(timing: EstablishedTiming) -> ModeSource {
+        ModeSource::Established { timing }
+    }
 
     /// 1920×1080 progressive, 148.5 MHz, 2200 × 1125 total, front porch 4, sync 5.
     const DTD_1080P60: [u8; 18] = [
@@ -2158,14 +2163,12 @@ mod merge_tests {
     }
 
     #[test]
-    fn the_established_87_hz_timing_is_dmt_0x0f_without_a_source() {
+    fn the_established_87_hz_timing_is_dmt_0x0f() {
         let mut bytes = base_block_with_dtd(&[0u8; 18]);
         bytes[0x24] = 0x10; // established: 1024 × 768 @ 87 Hz interlaced
         seal(&mut bytes);
-        let expected = display_types::cea861::dmt_to_mode(0x0F).map(|mut mode| {
-            mode.source = None;
-            mode
-        });
+        let expected = display_types::cea861::dmt_to_mode(0x0F)
+            .map(|mode| mode.with_source(established(EstablishedTiming::M1024x768At87I)));
         for_each_pipeline(&bytes, |modes| {
             let (count, mode) = matching(modes, |m| m.width == 1024);
             assert_eq!(count, 1);
@@ -2290,18 +2293,18 @@ mod merge_tests {
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
         let caps =
             capabilities_from_edid_static_with_options::<8, _>(&parsed, STANDARD_HANDLERS, options);
+        // Progressive changes the mode, not the source.
+        let expected = VideoMode::new(1024, 768, 87u32, false)
+            .with_source(established(EstablishedTiming::M1024x768At87I));
         let (count, mode) = matching(&mut caps.iter_modes(), |m| m.width == 1024);
         assert_eq!(count, 1);
-        assert_eq!(mode, Some(&VideoMode::new(1024, 768, 87u32, false)));
+        assert_eq!(mode, Some(&expected));
         #[cfg(any(feature = "alloc", feature = "std"))]
         {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(&bytes, &library).unwrap();
             let caps = capabilities_from_edid_with_options(&parsed, &library, options);
-            assert_eq!(
-                caps.supported_modes,
-                [VideoMode::new(1024, 768, 87u32, false)]
-            );
+            assert_eq!(caps.supported_modes, [expected]);
         }
     }
 
@@ -2331,15 +2334,17 @@ mod merge_tests {
         for_each_pipeline(&bytes, |modes| {
             let (count, mode) = matching(modes, |m| m.width == 720);
             assert_eq!(count, 1);
-            assert_eq!(mode, Some(&VideoMode::new(720, 400, 70u32, false)));
+            let expected = VideoMode::new(720, 400, 70u32, false)
+                .with_source(established(EstablishedTiming::M720x400At70));
+            assert_eq!(mode, Some(&expected));
         });
     }
 
     #[test]
     fn of_two_timed_declarations_of_one_mode_the_one_with_a_source_is_kept_in_both_sinks() {
         use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
-        // DMT 0x10 as an established timing (no source) and as a DisplayID-coded DMT ID:
-        // the same mode, both with a timing, differing in their source.
+        // DMT 0x10 without a source (as a standard timing has it) and as a DisplayID-coded
+        // DMT ID: the same mode, both with a timing, differing in their source.
         let established = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
             m.source = None;
             m
@@ -2450,7 +2455,8 @@ mod merge_tests {
             let (mut count, mut dmt, mut dtd) = (0, false, false);
             for mode in modes.filter(|m| m.width == 1024) {
                 count += 1;
-                dmt |= mode.pixel_clock_khz == Some(65_000) && mode.source.is_none();
+                dmt |= mode.pixel_clock_khz == Some(65_000)
+                    && mode.source == Some(established(EstablishedTiming::M1024x768At60));
                 dtd |= mode.pixel_clock_khz == Some(63_500)
                     && matches!(mode.source, Some(ModeSource::Dtd { .. }));
             }
