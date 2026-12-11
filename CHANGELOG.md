@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **`ModeSource` is display-types 0.8's**, which piaf re-exports: one variant per kind of
+  declaration, each saying where in the EDID the declaration sits. A DTD's source is
+  `Dtd { block, area: DtdArea::Descriptors, index }`; `Vic` and `DmtId` are gone, and a
+  source's code is read with `vic()`, `hdmi_vic()` and `dmt_id()`. display-types' changelog
+  maps the old variants to the new ones.
+
+### Added
+
+- **`ModeSource`'s parts are re-exported at the crate root** (`DtdArea`, `DescriptorPlace`,
+  `DisplayIdContainer`, `DisplayIdTiming`, `TimingCode`, the codes `Vic`, `HdmiVic` and
+  `DmtId`, and the established-timing and CVT-rate types), so a caller builds and matches a
+  source without naming display-types.
+
 ### Internal
 
 - **Release Prep calls the shared workflow in `ashlar-display/.github`** (pinned to v1.0.0),

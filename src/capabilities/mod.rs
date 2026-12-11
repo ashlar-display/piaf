@@ -449,7 +449,7 @@ fn blocks_with_tag<T: EdidSource>(edid: &T, tag: u8) -> (Vec<&[u8; 128]>, Vec<u8
 #[cfg(any(feature = "alloc", feature = "std"))]
 mod tests {
     use super::*;
-    use crate::model::capabilities::{ModeSource, VideoMode};
+    use crate::model::capabilities::{DtdArea, ModeSource, VideoMode};
     use crate::model::extension::{ExtensionHandler, ExtensionTagRegistry};
     use crate::parser::parse_edid;
 
@@ -664,8 +664,24 @@ mod tests {
         assert_eq!(
             dtd_sources(&caps),
             [
-                (1920, 2, Some(ModeSource::Dtd { block: 0, index: 0 })),
-                (2560, 2, Some(ModeSource::Dtd { block: 1, index: 1 })),
+                (
+                    1920,
+                    2,
+                    Some(ModeSource::Dtd {
+                        block: 0,
+                        area: DtdArea::Descriptors,
+                        index: 0
+                    })
+                ),
+                (
+                    2560,
+                    2,
+                    Some(ModeSource::Dtd {
+                        block: 1,
+                        area: DtdArea::Descriptors,
+                        index: 1
+                    })
+                ),
             ]
         );
     }
@@ -749,7 +765,7 @@ mod tests {
 #[cfg(test)]
 mod static_tests {
     use super::*;
-    use crate::model::capabilities::{ModeSource, StaticContext, VideoMode};
+    use crate::model::capabilities::{DtdArea, ModeSource, StaticContext, VideoMode};
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionTagRegistry;
     use crate::parser::parse_edid;
@@ -923,8 +939,24 @@ mod static_tests {
             .filter(|m| matches!(m.source, Some(ModeSource::Dtd { .. })))
             .map(|m| (m.width, m.h_border, m.source));
         assert!(dtds.eq([
-            (1920, 2, Some(ModeSource::Dtd { block: 0, index: 0 })),
-            (2560, 2, Some(ModeSource::Dtd { block: 1, index: 1 })),
+            (
+                1920,
+                2,
+                Some(ModeSource::Dtd {
+                    block: 0,
+                    area: DtdArea::Descriptors,
+                    index: 0
+                })
+            ),
+            (
+                2560,
+                2,
+                Some(ModeSource::Dtd {
+                    block: 1,
+                    area: DtdArea::Descriptors,
+                    index: 1
+                })
+            ),
         ]));
     }
 
@@ -949,7 +981,11 @@ mod static_tests {
         assert_eq!((preferred.width, preferred.h_border), (1920, 2));
         assert_eq!(
             preferred.source,
-            Some(ModeSource::Dtd { block: 0, index: 0 })
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
         );
         assert!(caps.iter_modes().any(|m| m == preferred));
         // Its border warning is reported once, not once per use.
@@ -1092,7 +1128,11 @@ mod static_tests {
         assert_eq!((preferred.width, preferred.h_border), (1920, 2));
         assert_eq!(
             preferred.source,
-            Some(ModeSource::Dtd { block: 0, index: 0 })
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
         );
         let from_static = capabilities_from_edid_static::<8, _>(&parsed, &[]).preferred_timing;
         assert_eq!(caps.preferred_timing, from_static);
@@ -1204,7 +1244,14 @@ mod static_tests {
         let entry = entries.next().unwrap();
         assert!(entries.next().is_none());
         assert_eq!(entry.pixel_clock_khz, Some(148_500));
-        assert_eq!(entry.source, Some(ModeSource::Dtd { block: 0, index: 0 }));
+        assert_eq!(
+            entry.source,
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
+        );
     }
 
     /// A display descriptor before the base block's first timing does not shift its
@@ -1221,7 +1268,11 @@ mod static_tests {
         ]); // 1920×1080 @ 60 Hz in slot 1
         let sum = bytes[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
         bytes[127] = 0u8.wrapping_sub(sum);
-        let first_dtd = Some(ModeSource::Dtd { block: 0, index: 0 });
+        let first_dtd = Some(ModeSource::Dtd {
+            block: 0,
+            area: DtdArea::Descriptors,
+            index: 0,
+        });
 
         let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
         let caps = capabilities_from_edid_static::<8, _>(&parsed, &[]);
@@ -1511,7 +1562,7 @@ mod facts_tests {
 #[cfg(test)]
 mod merge_tests {
     use super::*;
-    use crate::model::capabilities::{ModeSource, VideoMode};
+    use crate::model::capabilities::{DtdArea, ModeSource, Vic, VideoMode};
     use crate::parser::parse_edid;
 
     /// 1920×1080 progressive, 148.5 MHz, 2200 × 1125 total, front porch 4, sync 5.
@@ -1613,9 +1664,9 @@ mod merge_tests {
         for_each_pipeline(&bytes, |modes| {
             let (mut vic_20, mut vic_39) = (0, 0);
             for mode in modes {
-                match mode.source {
-                    Some(ModeSource::Vic(20)) => vic_20 += 1,
-                    Some(ModeSource::Vic(39)) => vic_39 += 1,
+                match mode.source.and_then(|s| s.vic()).map(Vic::get) {
+                    Some(20) => vic_20 += 1,
+                    Some(39) => vic_39 += 1,
                     _ => {}
                 }
             }
@@ -1960,7 +2011,11 @@ mod merge_tests {
             assert_eq!(count, 1);
             assert!(matches!(
                 mode.unwrap().source,
-                Some(ModeSource::Dtd { block: 1, index: 0 })
+                Some(ModeSource::Dtd {
+                    block: 1,
+                    area: DtdArea::Descriptors,
+                    index: 0
+                })
             ));
         });
     }
@@ -2202,8 +2257,9 @@ mod merge_tests {
                 }
                 found
             };
-            assert_eq!(modes[0].and_then(|m| m.source), Some(ModeSource::Vic(16)));
-            assert_eq!(modes[1].and_then(|m| m.source), Some(ModeSource::Vic(4)));
+            let vic = |m: Option<&VideoMode>| m.and_then(|m| m.source).and_then(|s| s.vic());
+            assert_eq!(vic(modes[0]), Some(Vic::new(16)));
+            assert_eq!(vic(modes[1]), Some(Vic::new(4)));
         });
     }
 
@@ -2319,8 +2375,8 @@ mod merge_tests {
             for mode in modes {
                 count += 1;
                 match mode.source {
-                    Some(ModeSource::Vic(20)) => vic_20 = mode.pixel_clock_khz,
                     Some(ModeSource::Dtd { .. }) => dtd = mode.pixel_clock_khz,
+                    Some(s) if s.vic() == Some(Vic::new(20)) => vic_20 = mode.pixel_clock_khz,
                     _ => {}
                 }
             }
