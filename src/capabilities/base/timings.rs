@@ -1004,7 +1004,9 @@ pub(crate) fn is_timing_descriptor(slot: &[u8]) -> bool {
 mod tests {
     use crate::capabilities::base::BaseBlockHandler;
     use crate::model::capabilities::SyncDefinition;
-    use crate::model::capabilities::{DisplayCapabilities, ModeSource, RefreshRate, VideoMode};
+    use crate::model::capabilities::{
+        DisplayCapabilities, DtdArea, ModeSource, RefreshRate, VideoMode,
+    };
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionHandler;
     use crate::model::options::{
@@ -1562,7 +1564,11 @@ mod tests {
         assert_eq!((preferred.width, preferred.height), (1920, 1080));
         assert_eq!(
             preferred.source,
-            Some(ModeSource::Dtd { block: 0, index: 0 })
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
         );
     }
 
@@ -1576,7 +1582,11 @@ mod tests {
         assert_eq!(preferred.pixel_clock_khz, Some(148_500));
         assert_eq!(
             preferred.source,
-            Some(ModeSource::Dtd { block: 0, index: 0 })
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
         );
         // The same mode as in the list.
         assert_eq!(caps.supported_modes, core::slice::from_ref(preferred));
