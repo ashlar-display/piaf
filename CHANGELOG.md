@@ -16,14 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   maps the old variants to the new ones.
 - **An SVD's source is `Svd { block, index, vic }`, and a YCbCr 4:2:0 Video Data Block
   VIC's `Y420Vdb { block, index, vic }`** (both were `Vic(n)`, so a 4:2:0-only VIC looked
-  like an SVD). `block` is the CTA-861 extension holding the data block; `index` is the
-  VIC's position in `Cea861Capabilities::vics` or `y420_vics`, one list across the EDID's
-  CTA-861 blocks, so it finds the SVD's native flag. In both pipelines, which number alike
-  when the CTA-861 handler runs before the DisplayID handler, as in the standard handler
-  sets; with DisplayID's first, the alloc pipeline's positions count the VICs of DisplayID's
-  CTA blocks (`0x81`) and the static pipeline's do not. As for a DTD, a
-  VIC decoded without a block number has no source: from `ExtensionHandler::process` called
-  directly, and from a DisplayID CTA block (`0x81`), whose handler passes none.
+  like an SVD). `block` is the EDID block holding the data block, a CTA-861 extension or a
+  DisplayID extension's CTA block (`0x81`); `index` is the VIC's position in
+  `Cea861Capabilities::vics` or `y420_vics`, one list across the EDID's CTA-861 data, so it
+  finds the SVD's native flag. In both pipelines, which number alike in alloc builds; in
+  bare `no_std`, which numbers in block order, wherever the CTA-861 extensions come before
+  the DisplayID extensions holding CTA blocks. As for a DTD, a VIC decoded without a block
+  number (`ExtensionHandler::process` called directly) has no source.
 - **An Established Timings I or II mode's source is `Established { timing }`, and an
   Established Timings III mode's `EstablishedIii { slot, timing }`** (both had none): the
   bit, and for III the descriptor slot (0–3), the same under every `established_*` option,
@@ -57,8 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `t7_vtdb` and `t8_vtdb`: `block` the CTA extension, `index` the position among the
   collection's timings of that type (a T7VTDB's one descriptor counted whether or not it
   decodes, each code a T8VTDB reads, each T10VTDB descriptor), and a T8VTDB's `code` its DMT
-  code. Inside a DisplayID CTA block (`0x81`) they have no source yet. These blocks are
-  decoded in alloc builds only, as before.
+  code; inside a DisplayID CTA block (`0x81`), `block` is the DisplayID extension. These
+  blocks are decoded in alloc builds only, as before.
 - **Merging follows the new sources:** of two timed declarations of one mode that both have
   a source, the first is kept. So an established or standard timing's DMT entry is no
   longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.

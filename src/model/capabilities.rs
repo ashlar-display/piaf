@@ -64,19 +64,18 @@ pub struct StaticContext<'a> {
     cta_vic_counts: CtaVicCounts,
 }
 
-/// How many VICs the CTA-861 extension blocks before the current one declared, so the
-/// static pipeline numbers an SVD or a Y420 VDB VIC by its position in
-/// `Cea861Capabilities::vics` or `y420_vics`, as the alloc pipeline does.
+/// How many VICs the CTA-861 data block collections decoded so far declared (CTA-861
+/// extensions and the CTA blocks inside DisplayID, `0x81`), so the static pipeline numbers
+/// an SVD or a Y420 VDB VIC by its position in `Cea861Capabilities::vics` or `y420_vics`, as
+/// the alloc pipeline does.
 ///
-/// Without `alloc` the dispatch calls the CTA-861 handler once per block, each with a new
-/// [`StaticContext`], and carries the counts from one context to the next.
-///
-/// Only CTA-861 extensions are counted, not the CTA blocks inside DisplayID (`0x81`), whose
-/// VICs the alloc pipeline appends to the same lists. So the two pipelines number alike
-/// when the CTA-861 handler runs before the DisplayID handler, as in
-/// [`STANDARD_HANDLERS`][crate::STANDARD_HANDLERS] and
-/// [`ExtensionLibrary::with_standard_handlers`][crate::ExtensionLibrary::with_standard_handlers];
-/// a library that runs DisplayID's first shifts the alloc positions and not these.
+/// The alloc pipeline appends to those lists in handler order: every CTA-861 extension's
+/// VICs, then every DisplayID extension's, with the standard handlers. With `alloc`, the
+/// static pipeline carries the counts from one handler's [`StaticContext`] to the next, so
+/// it numbers in the same order. Without `alloc` the dispatch calls a handler once per
+/// block, each with a new context, and carries the counts from block to block, in block
+/// order: the same numbers wherever the CTA-861 extensions come before the DisplayID
+/// extensions holding CTA blocks.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CtaVicCounts {
     /// SVDs, decoded into a mode or not.
@@ -146,7 +145,6 @@ impl<'a> StaticContext<'a> {
     }
 
     /// Sets the VICs counted so far, returning the updated context.
-    #[cfg(not(any(feature = "alloc", feature = "std")))]
     pub(crate) fn with_cta_vic_counts(mut self, counts: CtaVicCounts) -> Self {
         self.cta_vic_counts = counts;
         self
