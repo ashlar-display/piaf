@@ -481,7 +481,8 @@ fn handle_extended_tag_block(
 ///
 /// An SVD's or Y420 VDB VIC's source counts its position from `counts`, the VICs the
 /// collections before this one declared, as the alloc pipeline counts positions in
-/// `vics` and `y420_vics`; `counts` is advanced by this collection's VICs.
+/// `vics` and `y420_vics` when the CTA-861 handler runs first (see `CtaVicCounts`);
+/// `counts` is advanced by this collection's VICs.
 pub(crate) fn cea861_collection_into_sink(
     collection: &[u8],
     block: Option<u8>,

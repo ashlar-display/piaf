@@ -63,6 +63,13 @@ pub struct StaticContext<'a> {
 ///
 /// Without `alloc` the dispatch calls the CTA-861 handler once per block, each with a new
 /// [`StaticContext`], and carries the counts from one context to the next.
+///
+/// Only CTA-861 extensions are counted, not the CTA blocks inside DisplayID (`0x81`), whose
+/// VICs the alloc pipeline appends to the same lists. So the two pipelines number alike
+/// when the CTA-861 handler runs before the DisplayID handler, as in
+/// [`STANDARD_HANDLERS`][crate::STANDARD_HANDLERS] and
+/// [`ExtensionLibrary::with_standard_handlers`][crate::ExtensionLibrary::with_standard_handlers];
+/// a library that runs DisplayID's first shifts the alloc positions and not these.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CtaVicCounts {
     /// SVDs, decoded into a mode or not.
