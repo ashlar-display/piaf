@@ -45,11 +45,12 @@ struct Positions {
     cta_timings: usize,
 }
 
-/// The source of the declaration of `timing` at `*position` in a DisplayID section in EDID
-/// block `block`, with its `code` for the coded types; advances `*position`. `None` without
-/// a block number, or past position 255 (`index` is a `u8`).
-fn section_source(
+/// The source of the declaration of `timing` at `*position` in `container` in EDID block
+/// `block`, with its `code` for the coded types; advances `*position`. `None` without a
+/// block number, or past position 255 (`index` is a `u8`).
+pub(crate) fn displayid_source(
     block: Option<u8>,
+    container: DisplayIdContainer,
     timing: DisplayIdTiming,
     position: &mut usize,
     code: Option<TimingCode>,
@@ -58,11 +59,21 @@ fn section_source(
     *position += 1;
     Some(ModeSource::DisplayId {
         block: block?,
-        container: DisplayIdContainer::Section,
+        container,
         timing,
         index: index?,
         code,
     })
+}
+
+/// [`displayid_source`] for a declaration in a DisplayID section.
+fn section_source(
+    block: Option<u8>,
+    timing: DisplayIdTiming,
+    position: &mut usize,
+    code: Option<TimingCode>,
+) -> Option<ModeSource> {
+    displayid_source(block, DisplayIdContainer::Section, timing, position, code)
 }
 
 /// A sink that gives the mode a descriptor decoder pushes (at most one per descriptor) the

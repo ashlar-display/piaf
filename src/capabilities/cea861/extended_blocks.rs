@@ -1,6 +1,9 @@
 use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
-use crate::capabilities::displayid::decode_type_vii_descriptor_to_mode;
-use crate::model::capabilities::{CvtRates, DescriptorPlace, DtdArea, ModeSource, VideoMode};
+use crate::capabilities::displayid::{decode_type_vii_descriptor_to_mode, displayid_source};
+use crate::model::capabilities::{
+    CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea, ModeSource,
+    TimingCode, VideoMode,
+};
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::DecodeEnv;
 use crate::model::prelude::Vec;
@@ -439,8 +442,11 @@ pub(super) fn parse_vendor_specific_block(block_data: &[u8]) -> Option<VendorSpe
 /// `T7HSP` / `T7VSP` mirror the polarity bits already encoded in the descriptor body
 /// (bit 15 of the H/V Front Porch fields) and are not read here — the descriptor is the
 /// authoritative source.
+///
+/// The mode is given `source`, the data block's.
 pub(super) fn parse_t7vtdb(
     block_data: &[u8],
+    source: Option<ModeSource>,
     env: DecodeEnv,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<T7VtdbBlock> {
@@ -454,7 +460,8 @@ pub(super) fn parse_t7vtdb(
     let descriptor: &[u8; 20] = block_data[2..22]
         .try_into()
         .expect("slice length checked above");
-    let mode = decode_type_vii_descriptor_to_mode(descriptor, 0, env, warn)?;
+    let mut mode = decode_type_vii_descriptor_to_mode(descriptor, 0, env, warn)?;
+    mode.source = source;
 
     Some(T7VtdbBlock::new(version, mode, y420))
 }
@@ -469,7 +476,16 @@ use display_types::cea861::dmt_to_mode;
 ///
 /// Returns `None` for an empty payload or a non-DMT `Code_Type` (CTA-861 only
 /// defines `Code_Type = 0x00` for DMT).
-pub(super) fn parse_t8vtdb(block_data: &[u8]) -> Option<T8VtdbBlock> {
+///
+/// Each code read takes `*position` among the CTA block's Type VIII codes; a code's timing
+/// is sourced `DisplayId { container: CtaDataBlock, .. }` in EDID block `block`, and a code
+/// DMT does not list gives [`EdidWarning::UnknownTimingCode`] through `warn`.
+pub(super) fn parse_t8vtdb(
+    block_data: &[u8],
+    block: Option<u8>,
+    position: &mut usize,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Option<T8VtdbBlock> {
     // block_data[0]: Code_Type[7:6] | T8Y420[5] | F34[4]=0 | TCS[3] | Block_Rev[2:0]
     let header = *block_data.first()?;
     let code_type = (header >> 6) & 0x03;
@@ -483,25 +499,38 @@ pub(super) fn parse_t8vtdb(block_data: &[u8]) -> Option<T8VtdbBlock> {
     let payload = &block_data[1..];
     let mut codes: Vec<u16> = Vec::new();
     let mut timings: Vec<VideoMode> = Vec::new();
+    let mut read = |code: u16| {
+        codes.push(code);
+        let timing_code = TimingCode::Dmt(DmtId::new(code));
+        let source = displayid_source(
+            block,
+            DisplayIdContainer::CtaDataBlock,
+            DisplayIdTiming::TypeVIII,
+            position,
+            Some(timing_code),
+        );
+        match dmt_to_mode(code) {
+            Some(mut mode) => {
+                mode.source = source;
+                timings.push(mode);
+            }
+            None => warn(EdidWarning::UnknownTimingCode {
+                code: timing_code,
+                mode_source: source,
+            }),
+        }
+    };
 
     if tcs {
         // 2-byte codes stored LSB-first; trailing incomplete pairs are ignored.
         let mut i = 0;
         while i + 2 <= payload.len() {
-            let code = u16::from_le_bytes([payload[i], payload[i + 1]]);
-            codes.push(code);
-            if let Some(mode) = dmt_to_mode(code) {
-                timings.push(mode);
-            }
+            read(u16::from_le_bytes([payload[i], payload[i + 1]]));
             i += 2;
         }
     } else {
         for &byte in payload {
-            let code = byte as u16;
-            codes.push(code);
-            if let Some(mode) = dmt_to_mode(code) {
-                timings.push(mode);
-            }
+            read(u16::from(byte));
         }
     }
 
@@ -1674,7 +1703,7 @@ mod tests {
     #[test]
     fn test_t7vtdb_1080p60() {
         let d = t7_1080p60();
-        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).unwrap();
+        let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert_eq!(t7.version, 2);
         assert_eq!(t7.mode.width, 1920);
         assert_eq!(t7.mode.height, 1080);
@@ -1687,7 +1716,7 @@ mod tests {
     fn test_t7vtdb_y420_flag() {
         let mut d = t7_1080p60();
         d[1] = 0x40; // T7Y420 = bit 6
-        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).unwrap();
+        let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert!(t7.y420);
     }
 
@@ -1701,7 +1730,7 @@ mod tests {
         d[18] = 0x01; // V front porch 2
         d[20] = 0x04; // V sync width 5
         let mut warnings = Vec::new();
-        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |w| warnings.push(w)).unwrap();
+        let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |w| warnings.push(w)).unwrap();
         let mode = &t7.mode;
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.v_blank, Some(22));
@@ -1718,7 +1747,7 @@ mod tests {
     #[test]
     fn test_t7vtdb_too_short_returns_none() {
         let d = [0u8; 21];
-        assert!(parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).is_none());
+        assert!(parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     #[test]
@@ -1727,7 +1756,7 @@ mod tests {
         d[2] = 0;
         d[3] = 0;
         d[4] = 0;
-        assert!(parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).is_none());
+        assert!(parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     #[test]
@@ -1738,7 +1767,7 @@ mod tests {
         let mut d = t7_1080p60();
         d[6] = 0xFF;
         d[7] = 0xFF;
-        assert!(parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).is_none());
+        assert!(parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     #[test]
@@ -1763,7 +1792,7 @@ mod tests {
         d[14] = 0xCF;
         d[15] = 0x02;
         d[16] = 0x1D;
-        let t7 = parse_t7vtdb(&d, DecodeEnv::default(), &mut |_| {}).unwrap();
+        let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert_eq!(t7.mode.width, 1280);
         assert_eq!(t7.mode.height, 720);
         assert_eq!(t7.mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -1775,7 +1804,7 @@ mod tests {
     fn test_t8vtdb_single_1080p60() {
         // header: Code_Type=0, y420=0, TCS=0, Rev=0 → 0x00; code 0x52 = 1920×1080@60
         let data = [0x00u8, 0x52];
-        let t8 = parse_t8vtdb(&data).unwrap();
+        let t8 = parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).unwrap();
         assert_eq!(t8.version, 0);
         assert!(!t8.y420);
         assert_eq!(t8.codes, vec![0x52]);
@@ -1790,7 +1819,7 @@ mod tests {
     fn test_t8vtdb_multiple_codes() {
         // codes 0x04 (640×480@60), 0x09 (800×600@60), 0x10 (1024×768@60)
         let data = [0x00u8, 0x04, 0x09, 0x10];
-        let t8 = parse_t8vtdb(&data).unwrap();
+        let t8 = parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).unwrap();
         assert_eq!(t8.codes, vec![0x04, 0x09, 0x10]);
         assert_eq!(t8.timings.len(), 3);
         assert_eq!(t8.timings[0].width, 640);
@@ -1802,7 +1831,7 @@ mod tests {
     fn test_t8vtdb_interlaced_0x0f() {
         // 0x0F = 1024×768@87 Hz, interlaced
         let data = [0x00u8, 0x0F];
-        let t8 = parse_t8vtdb(&data).unwrap();
+        let t8 = parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).unwrap();
         assert_eq!(t8.timings[0].width, 1024);
         assert_eq!(t8.timings[0].height, 768);
         assert_eq!(t8.timings[0].refresh_rate, Some(RefreshRate::integral(87)));
@@ -1813,7 +1842,7 @@ mod tests {
     fn test_t8vtdb_two_byte_codes() {
         // TCS=1: header bit 3 set → 0x08; code 0x0052 = 1920×1080@60 stored LSB-first
         let data = [0x08u8, 0x52, 0x00];
-        let t8 = parse_t8vtdb(&data).unwrap();
+        let t8 = parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).unwrap();
         assert_eq!(t8.codes, vec![0x0052]);
         assert_eq!(t8.timings[0].width, 1920);
         assert_eq!(t8.timings[0].refresh_rate, Some(RefreshRate::integral(60)));
@@ -1823,7 +1852,7 @@ mod tests {
     fn test_t8vtdb_two_byte_codes_odd_trailing_byte_ignored() {
         // TCS=1; 3 payload bytes → one complete 2-byte code plus one orphan byte
         let data = [0x08u8, 0x52, 0x00, 0x55];
-        let t8 = parse_t8vtdb(&data).unwrap();
+        let t8 = parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).unwrap();
         assert_eq!(t8.codes, vec![0x0052]); // trailing 0x55 ignored
     }
 
@@ -1831,7 +1860,7 @@ mod tests {
     fn test_t8vtdb_unknown_code_in_codes_but_not_timings() {
         // 0xFF is not a defined DMT ID
         let data = [0x00u8, 0xFF];
-        let t8 = parse_t8vtdb(&data).unwrap();
+        let t8 = parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).unwrap();
         assert_eq!(t8.codes, vec![0xFF]);
         assert!(t8.timings.is_empty());
     }
@@ -1840,7 +1869,7 @@ mod tests {
     fn test_t8vtdb_y420_flag() {
         // T8Y420 = bit 5 of header → 0x20
         let data = [0x20u8, 0x52];
-        let t8 = parse_t8vtdb(&data).unwrap();
+        let t8 = parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).unwrap();
         assert!(t8.y420);
     }
 
@@ -1848,12 +1877,12 @@ mod tests {
     fn test_t8vtdb_non_dmt_returns_none() {
         // Code_Type = 0x01 (bits 7:6 = 01) → not DMT → None
         let data = [0x40u8, 0x52];
-        assert!(parse_t8vtdb(&data).is_none());
+        assert!(parse_t8vtdb(&data, None, &mut 0, &mut |_| {}).is_none());
     }
 
     #[test]
     fn test_t8vtdb_empty_returns_none() {
-        assert!(parse_t8vtdb(&[]).is_none());
+        assert!(parse_t8vtdb(&[], None, &mut 0, &mut |_| {}).is_none());
     }
 
     #[test]
