@@ -543,6 +543,33 @@ fn qemu_virtio_7680x4320_displayid_timing() {
     assert_has_timing(&caps, (7680, 4320), (2688, 151), 3_476_650);
 }
 
+/// The DisplayID Type I timing is sourced by its EDID block (2: block 1 is a CTA
+/// extension), in both pipelines.
+#[test]
+fn qemu_virtio_displayid_timing_is_sourced_in_both_pipelines() {
+    use piaf::{
+        DisplayIdContainer, DisplayIdTiming, ModeSource, STANDARD_HANDLERS,
+        capabilities_from_edid_static,
+    };
+    let expected = Some(ModeSource::DisplayId {
+        block: 2,
+        container: DisplayIdContainer::Section,
+        timing: DisplayIdTiming::TypeI,
+        index: 0,
+        code: None,
+    });
+    let bytes = load("testdata/valid/qemu_monitor_rht_7680x4320.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    let parsed = parse_edid(&bytes, &library).unwrap();
+    let alloc = capabilities_from_edid(&parsed, &library);
+    let stat = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
+    let is_native = |m: &&piaf::VideoMode| (m.width, m.height) == (7680, 4320);
+    let alloc_native = alloc.supported_modes.iter().find(is_native).unwrap();
+    let static_native = stat.iter_modes().find(is_native).unwrap();
+    assert_eq!(alloc_native.source, expected);
+    assert_eq!(static_native.source, expected);
+}
+
 #[test]
 fn qemu_virtio_5120x1440_displayid_timing() {
     let caps = qemu_caps("testdata/valid/qemu_monitor_rht_5120x1440.bin");
