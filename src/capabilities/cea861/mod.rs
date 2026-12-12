@@ -67,8 +67,16 @@ use hdmi_vsdb::parse_hdmi_vsdb;
 /// Processes a CEA-861 extension block (tag `0x02`).
 ///
 /// An HF-EEODB counts only in the EDID's block 1, so the handler needs the blocks' EDID
-/// numbers to read it ([`HandlerContext::block_number`]): the capability pipelines pass
-/// them; [`ExtensionHandler::process`] called directly does not, and then leaves
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " numbers to read it ([`HandlerContext::block_number`]): the capability pipelines pass
+ them; [`ExtensionHandler::process`] called directly does not, and then leaves"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " numbers to read it (`HandlerContext::block_number`): the capability pipelines pass
+ them; `ExtensionHandler::process` called directly does not, and then leaves"
+)]
 /// `hf_eeodb_extension_count` `None` and does not check where an HF-EEODB sits.
 #[derive(Debug)]
 pub struct Cea861Handler;
