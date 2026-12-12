@@ -27,8 +27,9 @@ pub trait EdidSource {
 
     /// Copies parse-phase warnings into `caps`.
     ///
-    /// Called by [`capabilities_from_edid`][crate::capabilities_from_edid] after handler
-    /// processing. The default implementation copies
+    /// Called by [`capabilities_from_edid`][crate::capabilities_from_edid] before any
+    /// handler, so the parser's warnings come first, as in the static pipeline. The default
+    /// implementation copies
     /// [`parse_warnings`][Self::parse_warnings].
     #[cfg(any(feature = "alloc", feature = "std"))]
     fn propagate_parse_warnings(&self, caps: &mut DisplayCapabilities) {

@@ -11,7 +11,7 @@ use crate::model::extension::StaticExtensionHandler;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::prelude::{Arc, Vec};
+use crate::model::prelude::Vec;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 use metadata::scan_all_metadata_blocks;
@@ -175,7 +175,8 @@ impl ExtensionHandler for DisplayIdHandler {
         &self,
         blocks: &[&[u8; 128]],
         caps: &mut DisplayCapabilities,
-        warnings: &mut Vec<ParseWarning>,
+        // Unused: warnings go straight into `caps`, in the order found.
+        _warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
         let env = ctx.env();
@@ -188,7 +189,7 @@ impl ExtensionHandler for DisplayIdHandler {
         match version {
             DISPLAYID_V1_MIN..=DISPLAYID_V1_MAX | DISPLAYID_V2 => {}
             v => {
-                warnings.push(Arc::new(EdidWarning::DisplayIdVersionUnknown(v)));
+                caps.push_warning(EdidWarning::DisplayIdVersionUnknown(v));
                 return;
             }
         }
@@ -196,10 +197,10 @@ impl ExtensionHandler for DisplayIdHandler {
         // Validate extension count vs actual number of continuation blocks.
         let actual_continuation = blocks.len().saturating_sub(1);
         if extension_count as usize != actual_continuation {
-            warnings.push(Arc::new(EdidWarning::DisplayIdExtensionCountMismatch {
+            caps.push_warning(EdidWarning::DisplayIdExtensionCountMismatch {
                 declared: extension_count,
                 found: actual_continuation.min(u8::MAX as usize) as u8,
-            }));
+            });
         }
 
         // Build rich capabilities locally; metadata decoders may populate fields on it
@@ -210,11 +211,11 @@ impl ExtensionHandler for DisplayIdHandler {
         // Process data blocks from all fragments.
         for block in blocks {
             if let Some(w) = check_displayid_section(block) {
-                warnings.push(Arc::new(w));
+                caps.push_warning(w);
             }
             let payload = fragment_payload(block);
             process_data_blocks(payload, version, caps, env);
-            scan_all_metadata_blocks(payload, version, caps, &mut did, warnings, env);
+            scan_all_metadata_blocks(payload, version, caps, &mut did, env);
         }
 
         caps.set_extension_data(0x70, did);
@@ -445,8 +446,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(warnings.len(), 1);
-        let w = (*warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings.len(), 1);
+        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(*w, EdidWarning::DisplayIdVersionUnknown(0x05));
     }
 
@@ -459,8 +460,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(warnings.len(), 1);
-        let w = (*warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings.len(), 1);
+        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(
             *w,
             EdidWarning::DisplayIdExtensionCountMismatch {
@@ -476,7 +477,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(warnings.is_empty());
+        assert!(caps.warnings.is_empty());
     }
 
     #[test]
@@ -488,7 +489,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(warnings.is_empty());
+        assert!(caps.warnings.is_empty());
         let did = caps
             .get_extension_data::<DisplayIdCapabilities>(0x70)
             .unwrap();
@@ -519,7 +520,11 @@ mod tests {
             &mut warnings,
         );
 
-        assert!(warnings.is_empty(), "unexpected warnings: {:?}", warnings);
+        assert!(
+            caps.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            caps.warnings
+        );
         assert_eq!(caps.supported_modes.len(), 2);
         assert!(
             caps.supported_modes
@@ -540,7 +545,11 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(warnings.is_empty(), "unexpected warnings: {:?}", warnings);
+        assert!(
+            caps.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            caps.warnings
+        );
     }
 
     #[test]
@@ -556,8 +565,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(warnings.len(), 1, "expected exactly one warning");
-        let w = (*warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings.len(), 1, "expected exactly one warning");
+        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(*w, EdidWarning::DisplayIdChecksumMismatch);
     }
 
@@ -630,7 +639,7 @@ mod tests {
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.dtd_border_reading, Some(DtdBorderReading::Edid14));
         assert_eq!(mode.h_blank, Some(280));
-        assert!(caps.warnings.is_empty() && warnings.is_empty());
+        assert!(caps.warnings.is_empty());
     }
 
     #[test]
@@ -680,7 +689,7 @@ mod tests {
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
 
-        assert!(warnings.is_empty());
+        assert!(caps.warnings.is_empty());
         assert_eq!(caps.manufacturer, Some(ManufacturerId(*b"SAM")));
         assert_eq!(caps.product_code, Some(0xABCD));
         assert_eq!(caps.supported_modes.len(), 1);

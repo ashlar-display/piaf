@@ -44,7 +44,7 @@ use crate::model::extension::StaticExtensionHandler;
 use crate::model::extension::{ExtensionHandler, HandlerContext};
 use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::prelude::{Arc, Vec};
+use crate::model::prelude::Vec;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use audio::parse_audio_data_block;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -88,7 +88,8 @@ impl ExtensionHandler for Cea861Handler {
         &self,
         blocks: &[&[u8; 128]],
         caps: &mut DisplayCapabilities,
-        warnings: &mut Vec<ParseWarning>,
+        // Unused: warnings go straight into `caps`, in the order found.
+        _warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
         let env = ctx.env();
@@ -125,7 +126,6 @@ impl ExtensionHandler for Cea861Handler {
                     CollectionPlace::CtaBlock(block),
                     caps,
                     &mut cea_caps,
-                    warnings,
                     env,
                 );
             }
@@ -168,7 +168,6 @@ pub(crate) fn parse_cea861_data_block_collection(
     place: CollectionPlace,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
-    warnings: &mut Vec<ParseWarning>,
     env: DecodeEnv,
 ) {
     let mut i = 0;
@@ -186,7 +185,7 @@ pub(crate) fn parse_cea861_data_block_collection(
         i += 1;
 
         if i + length > collection.len() {
-            warnings.push(Arc::new(EdidWarning::MalformedDataBlock));
+            caps.push_warning(EdidWarning::MalformedDataBlock);
             break;
         }
 
@@ -222,7 +221,7 @@ pub(crate) fn parse_cea861_data_block_collection(
             }
             0x07 => {
                 if block_data.first() == Some(&EXT_TAG_HF_EEODB) {
-                    check_hf_eeodb_place(place, first, warnings);
+                    check_hf_eeodb_place(place, first, caps);
                 }
                 handle_extended_tag_block(block_data, place.block(), caps, cea_caps, env);
             }
@@ -261,14 +260,14 @@ impl CollectionPlace {
 /// nothing ([`crate::parser::hf_eeodb_extension_count`]). Without a block number the place
 /// is unknown, and nothing is said.
 #[cfg(any(feature = "alloc", feature = "std"))]
-fn check_hf_eeodb_place(place: CollectionPlace, first: bool, warnings: &mut Vec<ParseWarning>) {
+fn check_hf_eeodb_place(place: CollectionPlace, first: bool, caps: &mut DisplayCapabilities) {
     let block = match place {
         CollectionPlace::CtaBlock(None) => return,
         CollectionPlace::CtaBlock(Some(1)) if first => return,
         CollectionPlace::CtaBlock(block) => block,
         CollectionPlace::DisplayId => None,
     };
-    warnings.push(Arc::new(EdidWarning::HfEeodbMisplaced { block }));
+    caps.push_warning(EdidWarning::HfEeodbMisplaced { block });
 }
 
 /// Adds `mode` to `modes` by the "Merging" rule (`merge_mode`).
@@ -731,7 +730,7 @@ mod tests {
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut warnings);
 
         assert!(
-            warnings
+            caps.warnings
                 .iter()
                 .any(|w| (**w).downcast_ref::<EdidWarning>()
                     == Some(&EdidWarning::MalformedDataBlock))

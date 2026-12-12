@@ -59,6 +59,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   00h or 80h byte as a prefix to a VIC in the next byte, and bits 6:0 of any other byte as a
   VIC, so the warning is reported only for a VIC read after such a prefix.
 
+### Fixed
+
+- **`capabilities_from_edid` reports warnings in the order they occurred**, as
+  `capabilities_from_edid_static` does: the parser's first, then each handler's in the
+  order it found them. It used to list the warnings handlers pushed into `caps` first,
+  then the parser's, then those handlers returned in their `warnings` list, so the base
+  block's `DtdBordersAmbiguous` came before its `InvalidManufacturerId` and a CTA-861
+  block's `MalformedDataBlock` after every other warning. The built-in handlers now push
+  every warning into `caps` where they find it and leave `warnings` empty; a custom
+  handler's `warnings` list is appended as soon as that handler returns.
+
 ### Internal
 
 - **Release Prep calls the shared workflow in `ashlar-display/.github`** (pinned to v1.0.0),

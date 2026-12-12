@@ -89,7 +89,9 @@ impl ExtensionLibrary {
 ///
 /// Base handlers are called first (in registration order), then extension block handlers are
 /// called for each extension block whose tag matches a registered entry in `library`.
-/// Warnings from all handlers are collected into [`DisplayCapabilities::warnings`].
+/// Warnings are collected into [`DisplayCapabilities::warnings`] in the order they occurred,
+/// as [`capabilities_from_edid_static`] gives them: the parser's first, then each handler's,
+/// a handler's `warnings` list after the warnings it pushed into `caps`.
 ///
 /// Decodes with the default [`DecodeOptions`]; see [`capabilities_from_edid_with_options`]
 /// to settle ambiguous readings.
@@ -114,6 +116,11 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
 
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
+        // Warnings in the order they occurred, as the static pipeline gives them: the
+        // parser's first, then each handler's. The built-in handlers push theirs into `caps`
+        // where they find them; a handler's `warnings` list (a custom handler's) follows
+        // that handler's own.
+        edid.propagate_parse_warnings(&mut caps);
         let mut warnings: Vec<ParseWarning> = Vec::new();
 
         // 1. Process Base Block through all registered base handlers, in order.
@@ -123,6 +130,7 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
         let base_ctx = HandlerContext::new(options, &[0]).with_facts(facts);
         for handler in &library.base_handlers {
             handler.process_in_context(&[base], &mut caps, &mut warnings, &base_ctx);
+            caps.warnings.append(&mut warnings);
         }
 
         // 2. Dispatch extension blocks: for each registered handler, collect all
@@ -134,12 +142,10 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
                 if !blocks.is_empty() {
                     let ctx = HandlerContext::new(options, &numbers).with_facts(facts);
                     handler.process_in_context(&blocks, &mut caps, &mut warnings, &ctx);
+                    caps.warnings.append(&mut warnings);
                 }
             }
         }
-
-        edid.propagate_parse_warnings(&mut caps);
-        caps.warnings.extend(warnings);
     }
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
@@ -1232,19 +1238,72 @@ mod static_tests {
         let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
         let caps = capabilities_from_edid_static::<8, _>(&parsed, &[]);
 
-        assert_eq!(
-            caps.warnings(),
-            [
-                EdidWarning::InvalidManufacturerId,
-                EdidWarning::PreferredTimingNotInFirstSlot {
-                    timing_slot: Some(1)
-                },
-                EdidWarning::DtdBordersAmbiguous {
-                    h_border: 2,
-                    v_border: 0
-                },
-            ]
-        );
+        let expected = [
+            EdidWarning::InvalidManufacturerId,
+            EdidWarning::PreferredTimingNotInFirstSlot {
+                timing_slot: Some(1),
+            },
+            EdidWarning::DtdBordersAmbiguous {
+                h_border: 2,
+                v_border: 0,
+            },
+        ];
+        assert_eq!(caps.warnings(), expected);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        assert_eq!(alloc_warnings(&parsed), expected);
+    }
+
+    /// The warnings `capabilities_from_edid` reports with the standard handlers, in order.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    fn alloc_warnings(parsed: &impl EdidSource) -> Vec<EdidWarning> {
+        let caps = capabilities_from_edid(parsed, &ExtensionLibrary::with_standard_handlers());
+        caps.iter_warnings()
+            .map(|w| *(**w).downcast_ref::<EdidWarning>().unwrap())
+            .collect()
+    }
+
+    /// Warnings from the parser, the base block and a CTA-861 block come in the order they
+    /// occurred, in both pipelines: the parser's first, then the base block's, then the CTA
+    /// block's in byte order (an unknown VIC before the malformed data block after it).
+    #[test]
+    fn test_warnings_come_in_the_order_found_in_every_pipeline() {
+        let mut bytes = [0u8; 257];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1; // EDID 1.x; manufacturer ID all zero (invalid)
+        bytes[126] = 1;
+        let ext = &mut bytes[128..256];
+        // The data block collection is bytes 4–9: a VDB with `80h FFh` (read as VIC 255,
+        // which the table does not list), then an Audio Data Block header claiming 8 bytes
+        // where 2 are left.
+        ext[..4].copy_from_slice(&[0x02, 0x03, 10, 0]);
+        ext[4..8].copy_from_slice(&[(2 << 5) | 2, 0x80, 0xFF, (1 << 5) | 8]);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+
+        let unknown_vic = EdidWarning::UnknownTimingCode {
+            code: crate::model::capabilities::TimingCode::Vic(Vic::new(255)),
+            mode_source: Some(ModeSource::Svd {
+                block: 1,
+                index: 0,
+                vic: Vic::new(255),
+            }),
+        };
+        let expected = [
+            EdidWarning::SizeMismatch {
+                expected: 256,
+                actual: 257,
+            },
+            EdidWarning::InvalidManufacturerId,
+            unknown_vic,
+            EdidWarning::MalformedDataBlock,
+        ];
+        let caps = capabilities_from_edid_static::<8, _>(&parsed, STANDARD_HANDLERS);
+        assert_eq!(caps.warnings(), expected);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        assert_eq!(alloc_warnings(&parsed), expected);
     }
 
     /// Runs in every build: `capabilities_from_edid` reports the preferred timing too, in

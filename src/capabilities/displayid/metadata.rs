@@ -18,7 +18,6 @@ use crate::model::color::{Chromaticity, ChromaticityPoint, ColorBitDepth};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::diagnostics::ParseWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::manufacture::{ManufactureDate, ManufacturerId, MonitorString};
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -692,14 +691,13 @@ pub(super) fn decode_v2_cta_displayid_block(
     payload: &[u8],
     revision: u8,
     caps: &mut DisplayCapabilities,
-    warnings: &mut Vec<ParseWarning>,
     env: DecodeEnv,
 ) {
     if revision != 0 {
-        warnings.push(Arc::new(EdidWarning::UnsupportedV2BlockRevision {
+        caps.push_warning(EdidWarning::UnsupportedV2BlockRevision {
             tag: TAG_V2_CTA_DISPLAYID,
             revision,
-        }));
+        });
     }
     let mut cea_caps = caps
         .take_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
@@ -713,7 +711,6 @@ pub(super) fn decode_v2_cta_displayid_block(
         crate::capabilities::cea861::CollectionPlace::DisplayId,
         caps,
         &mut cea_caps,
-        warnings,
         env,
     );
     caps.set_extension_data(0x02, cea_caps);
@@ -1431,7 +1428,6 @@ pub(super) fn scan_all_metadata_blocks(
     version: u8,
     caps: &mut DisplayCapabilities,
     did: &mut DisplayIdCapabilities,
-    warnings: &mut Vec<ParseWarning>,
     env: DecodeEnv,
 ) {
     if version == DISPLAYID_V2 {
@@ -1475,7 +1471,7 @@ pub(super) fn scan_all_metadata_blocks(
                 decode_v2_vendor_specific_block(block_payload, did);
             }
             TAG_V2_CTA_DISPLAYID => {
-                decode_v2_cta_displayid_block(block_payload, revision, caps, warnings, env);
+                decode_v2_cta_displayid_block(block_payload, revision, caps, env);
             }
             _ => {}
         });
@@ -1872,7 +1868,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert_eq!(did_v1.manufacturer_oui, None);
@@ -1886,7 +1881,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps_v2,
             &mut did_v2,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert_eq!(did_v2.manufacturer_oui, Some([0x00, 0x1A, 0x7E]));
@@ -2340,7 +2334,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(did_v1.display_params_v2.is_none());
@@ -2353,7 +2346,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps_v2,
             &mut did_v2,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(did_v2.display_params_v2.is_some());
@@ -2480,7 +2472,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(did_v1.dynamic_timing_range.is_none());
@@ -2493,7 +2484,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps_v2,
             &mut did_v2,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         let r = did_v2.dynamic_timing_range.unwrap();
@@ -2629,7 +2619,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(did_v1.interface_features.is_none());
@@ -2642,7 +2631,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps_v2,
             &mut did_v2,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         let f = did_v2.interface_features.unwrap();
@@ -2669,7 +2657,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         let f = did.interface_features.unwrap();
@@ -3730,7 +3717,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         let t = caps
@@ -3757,7 +3743,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(caps.tiled_topology.is_none());
@@ -3780,7 +3765,6 @@ mod tests {
             0x13,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(caps.tiled_topology.is_none());
@@ -3804,7 +3788,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         let t = caps
@@ -4006,7 +3989,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(did_v1.stereo_interface_v2.is_none());
@@ -4019,7 +4001,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps_v2,
             &mut did_v2,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         let r = did_v2.stereo_interface_v2.unwrap();
@@ -4049,7 +4030,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         let r = did.stereo_interface_v2.unwrap();
@@ -4158,7 +4138,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(did_v1.container_id.is_none());
@@ -4171,7 +4150,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps_v2,
             &mut did_v2,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert_eq!(did_v2.container_id, Some(SAMPLE_UUID));
@@ -4194,7 +4172,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert_eq!(did.container_id, Some(SAMPLE_UUID));
@@ -4259,7 +4236,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(did_v1.vendor_specific.is_empty());
@@ -4272,7 +4248,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps_v2,
             &mut did_v2,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert_eq!(did_v2.vendor_specific.len(), 1);
@@ -4305,7 +4280,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert_eq!(did.vendor_specific.len(), 2);
@@ -4529,16 +4503,14 @@ mod tests {
         let payload = make_v2_cta_displayid_block(0, &[(7 << 5) | 2, 0x78, 3]);
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        let mut warnings: Vec<ParseWarning> = Vec::new();
         scan_all_metadata_blocks(
             &payload,
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut warnings,
             DecodeEnv::default(),
         );
-        assert!(warnings.iter().any(|w| {
+        assert!(caps.warnings.iter().any(|w| {
             (**w).downcast_ref::<EdidWarning>()
                 == Some(&EdidWarning::HfEeodbMisplaced { block: None })
         }));
@@ -4555,13 +4527,11 @@ mod tests {
         let payload = make_v2_cta_displayid_block(0, &collection);
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        let mut warnings: Vec<ParseWarning> = Vec::new();
         scan_all_metadata_blocks(
             &payload,
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut warnings,
             DecodeEnv::default(),
         );
 
@@ -4575,7 +4545,7 @@ mod tests {
                 .any(|m| m.width == 640 && m.height == 480),
             "VIC 1 mode 640x480 must reach caps.supported_modes",
         );
-        assert!(warnings.is_empty(), "revision 0 must not warn");
+        assert!(caps.warnings.is_empty(), "revision 0 must not warn");
     }
 
     #[test]
@@ -4591,7 +4561,6 @@ mod tests {
             0x13,
             &mut caps_v1,
             &mut did_v1,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
         assert!(
@@ -4620,7 +4589,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
 
@@ -4650,7 +4618,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
 
@@ -4668,18 +4635,16 @@ mod tests {
         let payload = make_v2_cta_displayid_block(0x05, &collection);
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        let mut warnings: Vec<ParseWarning> = Vec::new();
         scan_all_metadata_blocks(
             &payload,
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut warnings,
             DecodeEnv::default(),
         );
 
-        assert_eq!(warnings.len(), 1);
-        let msg = warnings[0].to_string();
+        assert_eq!(caps.warnings.len(), 1);
+        let msg = caps.warnings[0].to_string();
         assert!(
             msg.contains("0x81"),
             "warning text must reference tag 0x81: {msg}"
@@ -4703,7 +4668,6 @@ mod tests {
             DISPLAYID_V2,
             &mut caps,
             &mut did,
-            &mut Vec::new(),
             DecodeEnv::default(),
         );
 

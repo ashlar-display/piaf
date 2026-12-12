@@ -1697,9 +1697,11 @@ mod tests {
 
         assert_eq!(caps.preferred_timing, None);
         assert_eq!(caps.preferred_image_size_mm, Some((527, 296)));
+        // The fixture's manufacturer ID is all zero, which is not what this test is about.
         let warnings: Vec<_> = caps
             .iter_warnings()
             .filter_map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+            .filter(|w| *w != EdidWarning::InvalidManufacturerId)
             .collect();
         assert_eq!(
             warnings,

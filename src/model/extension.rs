@@ -22,8 +22,11 @@ pub trait ExtensionHandler: core::fmt::Debug {
     /// Inspect `blocks` and update `caps` accordingly.
     ///
     /// `blocks` contains all extension blocks with this handler's registered tag, in the
-    /// order they appear in the EDID stream. Push non-fatal issues to `warnings` rather
-    /// than panicking or discarding silently.
+    /// order they appear in the EDID stream. Report non-fatal issues rather than panicking
+    /// or discarding silently: to `warnings`, which the dispatch appends to
+    /// `caps.warnings` once this handler returns, or straight into `caps` (with
+    /// `caps.push_warning`), which keeps them in the order found among the handler's other
+    /// warnings, as the built-in handlers do.
     fn process(
         &self,
         blocks: &[&[u8; 128]],

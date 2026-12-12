@@ -322,7 +322,7 @@ Diagnostics should distinguish between:
 - **hard errors**, which prevent useful parsing,
 - **warnings**, which indicate malformed, unsupported, or suspicious but non-fatal data.
 
-This distinction is important because real display data is often imperfect. Warnings are collected from both the parser and the extension handlers and surfaced on the output structures.
+This distinction is important because real display data is often imperfect. Warnings are collected from both the parser and the extension handlers and surfaced on the output structures, in the order they occurred: the parser's first, then each handler's in the order it found them, the same in every pipeline.
 
 The parser's warnings are `EdidWarning` values in every build, behind the same accessors
 (`warnings()`, `iter_warnings()`, `warnings_dropped()`) on `ParsedEdidRef` and `ParsedEdid`.

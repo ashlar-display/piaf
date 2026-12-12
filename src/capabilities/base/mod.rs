@@ -11,7 +11,7 @@ use crate::model::extension::{ExtensionHandler, HandlerContext};
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::prelude::{Arc, Vec};
+use crate::model::prelude::Vec;
 
 mod descriptors;
 mod header;
@@ -110,7 +110,8 @@ impl ExtensionHandler for BaseBlockHandler {
         &self,
         blocks: &[&[u8; 128]],
         caps: &mut DisplayCapabilities,
-        warnings: &mut Vec<ParseWarning>,
+        // Unused: warnings go straight into `caps`, in the order found.
+        _warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
         let env = ctx.env();
@@ -118,14 +119,14 @@ impl ExtensionHandler for BaseBlockHandler {
         // base block. Guard against an empty slice from a misconfigured call site.
         let Some(base) = blocks.first() else { return };
         if !header::decode_header_fields(base, caps) {
-            warnings.push(Arc::new(EdidWarning::InvalidManufacturerId));
+            caps.push_warning(EdidWarning::InvalidManufacturerId);
         }
         descriptors::decode_descriptors_meta(base, caps);
         descriptors::decode_descriptors_modes(base, caps, env);
         timings::decode_established_timings(base, caps, env);
         timings::decode_standard_timings(base, caps, env);
         caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
-        timings::preferred_timing_warnings(base, &mut |w| warnings.push(Arc::new(w)));
+        timings::preferred_timing_warnings(base, &mut |w| caps.push_warning(w));
         // The preferred timing is the first timing descriptor, decoded once for both the
         // field and the mode list (so its warnings are reported once).
         let has_preferred = timings::has_preferred_timing(base);
