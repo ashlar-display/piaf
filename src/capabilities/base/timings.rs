@@ -218,7 +218,10 @@ pub(super) fn dmt_mode_without_source(id: u16) -> Option<VideoMode> {
 /// Returns `None` for unused entries: `0x01 0x01`, `0x00 0x00`, and a first byte `0x00`
 /// unless `options.standard_248_pixels` decodes it (248 pixels wide).
 ///
-/// A code VESA DMT lists is its DMT entry, with the entry's timing and no source
+/// The mode has no source: each caller gives it the entry's `ModeSource::Standard`
+/// ([`standard_source`]), which carries the place, the index and the DMT ID the code names.
+///
+/// A code VESA DMT lists is its DMT entry, with the entry's timing
 /// (`dmt_id_from_std_code`, DMT 1.13 Table 2-1): VESA E-EDID A.2 §3.9 identifies a standard
 /// timing by its code, as edid-decode (v4l-utils `d2e8924`,
 /// `utils/edid-decode/parse-base-block.cpp:612`), fbdev (Linux `4dce97c6c265`,
@@ -985,8 +988,8 @@ pub(super) fn preferred_timing_slot(base: &[u8; 128]) -> Option<&[u8]> {
 }
 
 /// The preferred timing decoded on its own, with the caller's border reading and source
-/// `Dtd { block: 0, index: 0 }`: for the bare `no_std` `capabilities_from_edid`, which has no
-/// mode list to decode it into. Warnings from decoding it go to `warn`.
+/// `Dtd { block: 0, area: DtdArea::Descriptors, index: 0 }`: for the bare `no_std`
+/// `capabilities_from_edid`, which has no mode list to decode it into. Warnings from decoding it go to `warn`.
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 pub(super) fn decode_preferred_timing(
     base: &[u8; 128],

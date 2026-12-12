@@ -67,7 +67,8 @@ impl ModeSink for NullSink {
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ExtensionLibrary {
-    /// Creates a library pre-loaded with the built-in [`BaseBlockHandler`] and [`Cea861Handler`].
+    /// Creates a library pre-loaded with the built-in [`BaseBlockHandler`], [`Cea861Handler`]
+    /// and [`DisplayIdHandler`], the extension handlers in that order.
     ///
     /// This is the recommended starting point for most consumers. Additional handlers can be
     /// added after construction via [`add_base_handler`][ExtensionLibrary::add_base_handler]
