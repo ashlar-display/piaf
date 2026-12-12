@@ -1,7 +1,7 @@
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::VideoMode;
-use crate::model::capabilities::{DescriptorPlace, EstablishedIiiTimings, ModeSource};
+use crate::model::capabilities::{CvtRates, DescriptorPlace, EstablishedIiiTimings, ModeSource};
 use crate::model::color::ChromaticityPoint;
 use crate::model::color::{ColorManagementData, DcmChannel, DisplayGamma, WhitePoint};
 use crate::model::manufacture::MonitorString;
@@ -174,6 +174,16 @@ const ESTABLISHED_III_REVISION: u8 = 0x0A;
 /// 3.36), read with [`EstablishedIiiTimings::from_bytes`].
 const ESTABLISHED_III_TIMINGS: core::ops::Range<usize> = 6..12;
 
+/// The CVT 3 Byte Code descriptor's tag, byte 3 (VESA E-EDID A.2 §3.10.3.8).
+const TAG_CVT_3_BYTE: u8 = 0xF8;
+
+/// The only CVT 3 Byte Code descriptor version, byte 5 (VESA E-EDID A.2 §3.10.3.8).
+const CVT_3_BYTE_VERSION: u8 = 0x01;
+
+/// A CVT 3 Byte Code descriptor's four codes, bytes 6–17, three bytes each (VESA E-EDID A.2
+/// §3.10.3.8, Table 3.35); the third byte read with [`CvtRates::from_byte`].
+const CVT_3_BYTE_CODES: core::ops::Range<usize> = 6..18;
+
 /// The Standard Timing Identifier descriptor's tag, byte 3 (VESA E-EDID A.2 §3.10.3.6).
 const TAG_STANDARD_TIMINGS: u8 = 0xFA;
 
@@ -218,15 +228,15 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
             }
         }
 
-        // CVT 3 Byte Code Descriptor: tag 0xF8
-        // Byte 5 must be version 0x01. Bytes 6-17 hold up to 4 entries of 3 bytes each.
-        // An entry starting with byte 0x00 is unused/reserved.
-        if descriptor[0..5] == [0x00, 0x00, 0x00, 0xF8, 0x00] && descriptor[5] == 0x01 {
-            for entry in 0..4usize {
-                let off = 6 + entry * 3;
-                let b0 = descriptor[off];
-                let b1 = descriptor[off + 1];
-                let b2 = descriptor[off + 2];
+        // CVT 3 Byte Code Descriptor: up to four codes, each sourced by the slot, its
+        // position (0–3) and the rate bit. A code starting with byte 0x00 is unused.
+        if descriptor[0..5] == [0x00, 0x00, 0x00, TAG_CVT_3_BYTE, 0x00]
+            && descriptor[5] == CVT_3_BYTE_VERSION
+        {
+            let place = DescriptorPlace::Descriptor { slot: i as u8 };
+            let codes = descriptor[CVT_3_BYTE_CODES].chunks_exact(3);
+            for (index, code) in (0u8..).zip(codes) {
+                let (b0, b1, b2) = (code[0], code[1], code[2]);
 
                 if b0 == 0 {
                     continue; // unused or reserved
@@ -249,18 +259,12 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
                     ((h / 8) * 8) as u16
                 };
 
-                // Rate bits 4-0: 50Hz std, 60Hz std, 75Hz std, 85Hz std, 60Hz RB
-                // 60Hz RB deduplicates against 60Hz std since VideoMode has no RB flag.
-                for (mask, rate) in [
-                    (0x10u8, 50u16),
-                    (0x08, 60),
-                    (0x04, 75),
-                    (0x02, 85),
-                    (0x01, 60),
-                ] {
-                    if b2 & mask != 0 {
-                        sink.push_mode(VideoMode::new(h_add, v_add, rate, false));
-                    }
+                // The third byte's supported rates (Table 3.35). `VideoMode` has no blanking
+                // flag, so 60 Hz and 60 Hz reduced blanking are the same mode and the merge
+                // keeps the first; their sources (`rate`) tell them apart.
+                for rate in CvtRates::from_byte(b2).rates() {
+                    let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false);
+                    sink.push_mode(mode.with_source(ModeSource::Cvt3Byte { place, index, rate }));
                 }
             }
         }
@@ -293,7 +297,7 @@ mod tests {
     use crate::capabilities::base::BaseBlockHandler;
     use crate::capabilities::base::timings::dmt_mode_without_source;
     use crate::model::capabilities::{
-        DisplayCapabilities, EstablishedIiiTiming, ModeSource, RefreshRate, VideoMode,
+        DisplayCapabilities, EstablishedIiiTiming, ModeSource, VideoMode,
     };
 
     /// DMT `id`'s mode as the Established Timings III descriptor in `slot` declares it. The
@@ -929,10 +933,10 @@ mod tests {
         // Entry 0: 1920x1080 @ 60 Hz preferred, 16:9
         // lines_raw = 1080/2 - 1 = 539 = 0x21B
         // b0 = 0x1B, b1 = (0x200>>4) | AR(16:9=0b01<<2) = 0x20|0x04 = 0x24
-        // b2: preferred-60Hz bit = 0x08
+        // b2: 60 Hz (0x08) and 60 Hz reduced blanking (0x01)
         base[0x3C] = 0x1B;
         base[0x3D] = 0x24;
-        base[0x3E] = 0x08;
+        base[0x3E] = 0x08 | 0x01;
 
         // Entry 1: 1280x720 @ 50 Hz, 16:9
         // lines_raw = 720/2 - 1 = 359 = 0x167
@@ -947,23 +951,20 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1920, 1080, 60u32, false))
-        );
-        assert!(
-            caps.supported_modes
-                .contains(&VideoMode::new(1280, 720, 50u32, false))
-        );
-        // 60 Hz RB (0x01 bit) deduplicates against preferred 60 Hz
+        use crate::model::capabilities::{CvtRate, DescriptorPlace};
+        let cvt = |index, rate| ModeSource::Cvt3Byte {
+            place: DescriptorPlace::Descriptor { slot: 0 },
+            index,
+            rate,
+        };
+        // Each rate is sourced by the code's position and its bit. 60 Hz and 60 Hz RB are
+        // one `VideoMode`, so the merge keeps the first, 60 Hz.
         assert_eq!(
-            caps.supported_modes
-                .iter()
-                .filter(|m| m.width == 1920
-                    && m.height == 1080
-                    && m.refresh_rate == Some(RefreshRate::integral(60)))
-                .count(),
-            1
+            caps.supported_modes,
+            [
+                VideoMode::new(1920, 1080, 60u32, false).with_source(cvt(0, CvtRate::At60)),
+                VideoMode::new(1280, 720, 50u32, false).with_source(cvt(1, CvtRate::At50)),
+            ]
         );
     }
 }

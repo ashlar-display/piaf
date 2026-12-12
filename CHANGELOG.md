@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `place` `None` for bytes 26h–35h, or the FAh descriptor's slot; `index` the code's
   position there, unused codes counted; `dmt_id` the DMT ID DMT 1.13 Table 2-1 gives the
   code, `None` for a code DMT does not list, whatever `standard_dmt_match` decodes it as.
+- **A CVT 3-byte code's modes are sourced `Cvt3Byte { place, index, rate }`** (they had
+  none): one per supported rate bit, `place` the F8h descriptor's slot and `index` the
+  code's position (0–3). 60 Hz and 60 Hz reduced blanking are still one mode, the first
+  (60 Hz) kept.
 - **Merging follows the new sources:** of two timed declarations of one mode that both have
   a source, the first is kept. So an established or standard timing's DMT entry is no
   longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
