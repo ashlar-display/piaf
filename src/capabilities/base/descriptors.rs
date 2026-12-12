@@ -248,14 +248,20 @@ const TAG_STANDARD_TIMINGS: u8 = 0xFA;
 /// E-EDID A.2 §3.10.3.6).
 const STANDARD_TIMING_CODES: core::ops::Range<usize> = 5..17;
 
-/// Decodes mode-producing monitor descriptor slots: Established Timings III (`0xF7`),
-/// CVT 3-Byte Code (`0xF8`), and Additional Standard Timing (`0xFA`).
+/// Decodes the modes of the display descriptor in `slot` (0–3) of the base block:
+/// Established Timings III (`0xF7`), CVT 3-Byte Code (`0xF8`), and Additional Standard
+/// Timing (`0xFA`). A descriptor of any other type gives none.
 ///
 /// Non-mode-producing descriptor types are handled by [`decode_descriptors_meta`].
 ///
 /// An Established Timings III descriptor is read in every EDID version, or only from EDID 1.1
 /// or 1.4 when `env.options.established_iii_version` is `FromEdid11` or `FromEdid14`.
-pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink, env: DecodeEnv) {
+pub(super) fn decode_descriptor_modes(
+    base: &[u8; 128],
+    slot: usize,
+    sink: &mut dyn ModeSink,
+    env: DecodeEnv,
+) {
     // EDID version (byte 18) and revision (byte 19), compared together.
     let version = (base[18], base[19]);
     let read_et3 = match env.options.established_iii_version {
@@ -263,83 +269,81 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
         EstablishedIiiVersion::FromEdid14 => version >= (1, 4),
         EstablishedIiiVersion::AnyVersion => true,
     };
-    for i in 0..4 {
-        let offset = 0x36 + (i * 18);
-        let descriptor = &base[offset..offset + 18];
+    let offset = 0x36 + (slot * 18);
+    let descriptor = &base[offset..offset + 18];
 
-        // Established Timings III Descriptor: each set bit is its DMT mode, sourced by the
-        // slot and the bit.
-        if read_et3
-            && is_versioned_descriptor(descriptor, TAG_ESTABLISHED_III, ESTABLISHED_III_REVISION)
-        {
-            let bytes: [u8; 6] = descriptor[ESTABLISHED_III_TIMINGS]
-                .try_into()
-                .expect("an 18-byte descriptor holds bytes 6–11");
-            for timing in EstablishedIiiTimings::from_bytes(bytes).timings() {
-                // Every Table 3.36 timing is in the DMT table (`every_et3_bit_is_a_dmt_entry`).
-                if let Some(mode) = dmt_to_mode(timing.dmt_id().get()) {
-                    let slot = i as u8; // 0–3
-                    sink.push_mode(mode.with_source(ModeSource::EstablishedIii { slot, timing }));
-                }
+    // Established Timings III Descriptor: each set bit is its DMT mode, sourced by the
+    // slot and the bit.
+    if read_et3
+        && is_versioned_descriptor(descriptor, TAG_ESTABLISHED_III, ESTABLISHED_III_REVISION)
+    {
+        let bytes: [u8; 6] = descriptor[ESTABLISHED_III_TIMINGS]
+            .try_into()
+            .expect("an 18-byte descriptor holds bytes 6–11");
+        for timing in EstablishedIiiTimings::from_bytes(bytes).timings() {
+            // Every Table 3.36 timing is in the DMT table (`every_et3_bit_is_a_dmt_entry`).
+            if let Some(mode) = dmt_to_mode(timing.dmt_id().get()) {
+                let slot = slot as u8; // 0–3
+                sink.push_mode(mode.with_source(ModeSource::EstablishedIii { slot, timing }));
             }
         }
+    }
 
-        // CVT 3 Byte Code Descriptor: up to four codes, each sourced by the slot, its
-        // position (0–3) and the rate bit. A code starting with byte 0x00 is unused.
-        if is_versioned_descriptor(descriptor, TAG_CVT_3_BYTE, CVT_3_BYTE_VERSION) {
-            let place = DescriptorPlace::Descriptor { slot: i as u8 };
-            let codes = descriptor[CVT_3_BYTE_CODES].chunks_exact(3);
-            for (index, code) in (0u8..).zip(codes) {
-                let (b0, b1, b2) = (code[0], code[1], code[2]);
+    // CVT 3 Byte Code Descriptor: up to four codes, each sourced by the slot, its
+    // position (0–3) and the rate bit. A code starting with byte 0x00 is unused.
+    if is_versioned_descriptor(descriptor, TAG_CVT_3_BYTE, CVT_3_BYTE_VERSION) {
+        let place = DescriptorPlace::Descriptor { slot: slot as u8 };
+        let codes = descriptor[CVT_3_BYTE_CODES].chunks_exact(3);
+        for (index, code) in (0u8..).zip(codes) {
+            let (b0, b1, b2) = (code[0], code[1], code[2]);
 
-                if b0 == 0 {
-                    continue; // unused or reserved
-                }
+            if b0 == 0 {
+                continue; // unused or reserved
+            }
 
-                // Reconstruct vertical addressable lines:
-                // stored = (VAdd / 2) - 1  →  VAdd = (stored + 1) * 2
-                let lines_raw = (((b1 as u16) & 0xF0) << 4) | (b0 as u16);
-                let v_add = (lines_raw + 1) * 2;
+            // Reconstruct vertical addressable lines:
+            // stored = (VAdd / 2) - 1  →  VAdd = (stored + 1) * 2
+            let lines_raw = (((b1 as u16) & 0xF0) << 4) | (b0 as u16);
+            let v_add = (lines_raw + 1) * 2;
 
-                // HAdd = 8 * floor((VAdd * AR) / 8)
-                let h_add = {
-                    let v = v_add as u32;
-                    let h = match (b1 >> 2) & 0x03 {
-                        0b00 => v * 4 / 3,   // 4:3
-                        0b01 => v * 16 / 9,  // 16:9
-                        0b10 => v * 16 / 10, // 16:10
-                        _ => v * 15 / 9,     // 15:9
-                    };
-                    ((h / 8) * 8) as u16
+            // HAdd = 8 * floor((VAdd * AR) / 8)
+            let h_add = {
+                let v = v_add as u32;
+                let h = match (b1 >> 2) & 0x03 {
+                    0b00 => v * 4 / 3,   // 4:3
+                    0b01 => v * 16 / 9,  // 16:9
+                    0b10 => v * 16 / 10, // 16:10
+                    _ => v * 15 / 9,     // 15:9
                 };
+                ((h / 8) * 8) as u16
+            };
 
-                // The third byte's supported rates (Table 3.35). `VideoMode` has no blanking
-                // flag, so 60 Hz and 60 Hz reduced blanking are the same mode and the merge
-                // keeps the first; their sources (`rate`) tell them apart.
-                for rate in CvtRates::from_byte(b2).rates() {
-                    let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false);
-                    sink.push_mode(mode.with_source(ModeSource::Cvt3Byte { place, index, rate }));
-                }
+            // The third byte's supported rates (Table 3.35). `VideoMode` has no blanking
+            // flag, so 60 Hz and 60 Hz reduced blanking are the same mode and the merge
+            // keeps the first; their sources (`rate`) tell them apart.
+            for rate in CvtRates::from_byte(b2).rates() {
+                let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false);
+                sink.push_mode(mode.with_source(ModeSource::Cvt3Byte { place, index, rate }));
             }
         }
+    }
 
-        // Standard Timing Identifier descriptor: each code sourced by the slot and its
-        // position (0–5).
-        if is_display_descriptor(descriptor, TAG_STANDARD_TIMINGS) {
-            let place = Some(DescriptorPlace::Descriptor { slot: i as u8 });
-            let codes = descriptor[STANDARD_TIMING_CODES].chunks_exact(2);
-            for (index, code) in (0u8..).zip(codes) {
-                let (b1, b2) = (code[0], code[1]);
-                if let Some(mode) = super::timings::decode_standard_timing_entry(
-                    b1,
-                    b2,
-                    version,
-                    super::timings::monitor_supports_reduced_blanking(base, &env),
-                    &env.options,
-                ) {
-                    let source = super::timings::standard_source(place, index, [b1, b2]);
-                    sink.push_mode(mode.with_source(source));
-                }
+    // Standard Timing Identifier descriptor: each code sourced by the slot and its
+    // position (0–5).
+    if is_display_descriptor(descriptor, TAG_STANDARD_TIMINGS) {
+        let place = Some(DescriptorPlace::Descriptor { slot: slot as u8 });
+        let codes = descriptor[STANDARD_TIMING_CODES].chunks_exact(2);
+        for (index, code) in (0u8..).zip(codes) {
+            let (b1, b2) = (code[0], code[1]);
+            if let Some(mode) = super::timings::decode_standard_timing_entry(
+                b1,
+                b2,
+                version,
+                super::timings::monitor_supports_reduced_blanking(base, &env),
+                &env.options,
+            ) {
+                let source = super::timings::standard_source(place, index, [b1, b2]);
+                sink.push_mode(mode.with_source(source));
             }
         }
     }
@@ -598,8 +602,9 @@ mod tests {
         let decode = |base: &[u8; 128], setting| {
             let mut caps = DisplayCapabilities::default();
             let options = DecodeOptions::new().with_established_iii_version(setting);
-            super::decode_descriptors_modes(
+            super::decode_descriptor_modes(
                 base,
+                0,
                 &mut caps,
                 DecodeEnv::new(options, Default::default()),
             );

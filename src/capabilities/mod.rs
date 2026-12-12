@@ -1444,6 +1444,61 @@ mod static_tests {
         bytes
     }
 
+    /// Runs in every build: the base block's modes come in byte order, in both pipelines:
+    /// the established timings, the standard timings, then the descriptors by slot
+    /// (Established Timings III, a DTD, CVT and standard timing descriptors). Every mode
+    /// differs, so none is merged away.
+    #[test]
+    fn base_block_modes_come_in_byte_order_in_every_pipeline() {
+        let mut bytes = [0u8; 128];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        (bytes[0x12], bytes[0x13]) = (1, 4);
+        bytes[0x23] = 0x20; // 640×480 @ 60 Hz
+        bytes[0x26..0x36].fill(0x01);
+        bytes[0x26..0x28].copy_from_slice(&[129, 0x80]); // 1280×1024 @ 60 Hz
+        // Slot 0: Established Timings III, 1024×768 @ 85 Hz.
+        bytes[0x36..0x3D].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00, 0x0A, 0x02]);
+        // Slot 1: a DTD, 1920×1080 @ 60 Hz.
+        bytes[0x48..0x5A].copy_from_slice(&[
+            0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40, 0x58, 0x2C, 0x45, 0x00, 0x0F, 0x28,
+            0x21, 0x00, 0x00, 0x1E,
+        ]);
+        // Slot 2: a CVT 3-byte code, 1280×720 @ 50 Hz.
+        bytes[0x5A..0x63].copy_from_slice(&[0x00, 0x00, 0x00, 0xF8, 0x00, 0x01, 0x67, 0x14, 0x10]);
+        // Slot 3: a standard timing descriptor, 1600×1200 @ 60 Hz, the other codes unused.
+        bytes[0x6C..0x71].copy_from_slice(&[0x00, 0x00, 0x00, 0xFA, 0x00]);
+        bytes[0x71..0x7D].fill(0x01);
+        bytes[0x71..0x73].copy_from_slice(&[169, 0x40]);
+        let sum = bytes[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        bytes[127] = 0u8.wrapping_sub(sum);
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+
+        let kind = |m: &VideoMode| match m.source {
+            Some(ModeSource::Established { .. }) => "established",
+            Some(ModeSource::Standard { place: None, .. }) => "standard",
+            Some(ModeSource::Dtd { .. }) => "dtd",
+            Some(ModeSource::EstablishedIii { .. }) => "established III",
+            Some(ModeSource::Cvt3Byte { .. }) => "cvt",
+            Some(ModeSource::Standard { place: Some(_), .. }) => "standard descriptor",
+            _ => "other",
+        };
+        let expected = [
+            "established",
+            "standard",
+            "established III",
+            "dtd",
+            "cvt",
+            "standard descriptor",
+        ];
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        assert!(caps.iter_modes().map(kind).eq(expected));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
+            assert!(caps.supported_modes.iter().map(kind).eq(expected));
+        }
+    }
+
     /// Runs in every build: the static pipeline numbers the VICs of a DisplayID CTA block on
     /// from the CTA-861 extension's, and sources them by the DisplayID extension's block.
     #[test]
