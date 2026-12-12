@@ -402,9 +402,12 @@ pub enum EdidWarning {
     /// never reaches it, and the bytes 81h–FFh are read as VICs 1–127, not as the VICs and
     /// reserved codes they are.
     ///
-    /// Linux, NVIDIA's driver, the X server, libdisplay-info and edid-decode all decode no
-    /// mode for such a code (surveyed in the Ashlar stack's
-    /// `reviews/unknown-codes-refsurvey-2026-12`).
+    /// No mode for such a code is what Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:6092`–
+    /// `:6099`, and `:4666`–`:4671` for the 4:2:0 block), NVIDIA's driver (open-gpu-kernel-modules
+    /// `a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_861.c:632`–`:633`), the X server
+    /// (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:989`–`:993`), libdisplay-info
+    /// (`548330bca9bd`, `cta-vic.c:9`–`:11`) and edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-cta-block.cpp:614`–`:616`) all do.
     ///
     /// Reported for SVDs and YCbCr 4:2:0 Video Data Block VICs.
     #[error("{} names no known timing; no mode decoded", CodedPlace(*.code, *.mode_source))]
