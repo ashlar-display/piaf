@@ -2276,6 +2276,8 @@ mod tests {
         base[0x26..0x36].fill(0x01);
         // Index 0 unused; 1: 81 00, DMT 0x1C's code; 2: 61 5B, 1024 x 768 @ 87, no DMT code.
         base[0x28..0x2C].copy_from_slice(&[0x81, 0x00, 0x61, 0x5B]);
+        // Index 7, the last (34h–35h): D1 C0, DMT 0x52's code.
+        base[0x34..0x36].copy_from_slice(&[0xD1, 0xC0]);
         let linux = DecodeOptions::new()
             .with_standard_dmt_match(StandardDmtMatch::SizeAndRateReducedWhenSupported);
         let mut caps = DisplayCapabilities::default();
@@ -2294,6 +2296,7 @@ mod tests {
                 // Linux's size-and-rate match finds the interlaced DMT 0x0F; the code is not
                 // its code, so the source has no DMT ID.
                 dmt(0x0F).with_source(standard(2, None)),
+                dmt(0x52).with_source(standard(7, Some(0x52))),
             ]
         );
     }

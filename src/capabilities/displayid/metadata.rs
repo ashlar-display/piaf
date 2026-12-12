@@ -4545,6 +4545,9 @@ mod tests {
                 .any(|m| m.width == 640 && m.height == 480),
             "VIC 1 mode 640x480 must reach caps.supported_modes",
         );
+        // A CTA block inside DisplayID is parsed with no block number, so its VICs have no
+        // source (an `Svd` needs a block).
+        assert!(caps.supported_modes.iter().all(|m| m.source.is_none()));
         assert!(caps.warnings.is_empty(), "revision 0 must not warn");
     }
 
