@@ -363,7 +363,7 @@ const STANDARD_TIMINGS: core::ops::Range<usize> = 0x26..0x36;
 /// The source of the standard timing `code` at `index` in `place` (`None` for bytes
 /// 26h–35h). Its DMT ID is DMT 1.13 Table 2-1's for the code (`dmt_id_from_std_code`),
 /// whatever mode the options decode the code as.
-pub(super) fn standard_source(
+pub(crate) fn standard_source(
     place: Option<DescriptorPlace>,
     index: u8,
     code: [u8; 2],

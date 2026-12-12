@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   none): one per supported rate bit, `place` the F8h descriptor's slot and `index` the
   code's position (0–3). 60 Hz and 60 Hz reduced blanking are still one mode, the first
   (60 Hz) kept.
+- **A CTA VTB-EXT data block's timings are sourced** (they had none), in `supported_modes`
+  and in `vtb_ext`: its Detailed Timing Blocks `Dtd { block, area: DtdArea::VtbExt, index }`,
+  its CVT 3-byte codes `Cvt3Byte` and its standard timings `Standard`, both with
+  `place: DescriptorPlace::VtbExt { block }`; `block` the CTA extension, `index` the
+  position among the data block's timings of that kind. A repeated timing is still listed
+  once, the first kept.
 - **Merging follows the new sources:** of two timed declarations of one mode that both have
   a source, the first is kept. So an established or standard timing's DMT entry is no
   longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
