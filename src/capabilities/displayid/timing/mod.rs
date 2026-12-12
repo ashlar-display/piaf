@@ -35,10 +35,14 @@ struct Positions {
     type_i: usize,
     type_ii: usize,
     type_iii: usize,
+    type_iv: usize,
     type_v: usize,
     type_vi: usize,
     type_vii: usize,
+    type_viii: usize,
     type_ix: usize,
+    vesa_timings: usize,
+    cta_timings: usize,
 }
 
 /// The source of the declaration of `timing` at `*position` in a DisplayID section in EDID
@@ -121,7 +125,8 @@ pub(super) fn process_data_blocks(
                     }
                 }
                 TAG_V2_TYPE_VIII_TIMING => {
-                    decode_type_viii_block(block_payload, revision, sink);
+                    let position = &mut positions.type_viii;
+                    decode_type_viii_block(block_payload, revision, block, position, sink);
                 }
                 TAG_V2_TYPE_IX_TIMING => {
                     let mut i = 0;
@@ -191,11 +196,14 @@ pub(super) fn process_data_blocks(
         } else if tag == TAG_TYPE_IV_TIMING {
             // Revision byte bits 7:6 select the code space (0=DMT, 1=VIC, 2=HDMI VIC).
             let code_type = (revision >> 6) & 0x03;
-            decode_type_iv_block(block_payload, code_type, sink);
+            let position = &mut positions.type_iv;
+            decode_type_iv_block(block_payload, code_type, block, position, sink);
         } else if tag == TAG_VESA_VIDEO_TIMING {
-            decode_vesa_video_timing_block(block_payload, sink);
+            let position = &mut positions.vesa_timings;
+            decode_vesa_video_timing_block(block_payload, block, position, sink);
         } else if tag == TAG_CTA_VIDEO_TIMING {
-            decode_cta_video_timing_block(block_payload, sink);
+            let position = &mut positions.cta_timings;
+            decode_cta_video_timing_block(block_payload, block, position, sink);
         } else if tag == TAG_TYPE_V_TIMING {
             let mut i = 0;
             while i + 7 <= block_payload.len() {
@@ -893,6 +901,48 @@ mod tests {
             [
                 section(DisplayIdTiming::TypeIX, 1, 0),
                 section(DisplayIdTiming::TypeIX, 1, 1),
+            ]
+        );
+    }
+
+    /// Coded timings count per type across data blocks too: the second Type IV block goes
+    /// on from the first, and the VESA bitmap between them counts its own bits.
+    #[test]
+    fn coded_timings_are_counted_per_type_across_data_blocks() {
+        let dmt = |id| Some(TimingCode::Dmt(crate::model::capabilities::DmtId::new(id)));
+        let coded = |timing, index, id| {
+            Some(ModeSource::DisplayId {
+                block: 2,
+                container: DisplayIdContainer::Section,
+                timing,
+                index,
+                code: dmt(id),
+            })
+        };
+        // Type IV (DMT codes): 0x52; VESA bitmap: bit 3, DMT 4; Type IV: 0x23.
+        let payload = [
+            TAG_TYPE_IV_TIMING,
+            0,
+            1,
+            0x52, //
+            TAG_VESA_VIDEO_TIMING,
+            0,
+            1,
+            0x08, //
+            TAG_TYPE_IV_TIMING,
+            0,
+            1,
+            0x23,
+        ];
+        let mut sink = Collect::default();
+        process_data_blocks(&payload, 0x13, Some(2), &mut sink, DecodeEnv::default());
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                coded(DisplayIdTiming::TypeIV, 0, 0x52),
+                coded(DisplayIdTiming::VesaTimings, 3, 4),
+                coded(DisplayIdTiming::TypeIV, 1, 0x23),
             ]
         );
     }
