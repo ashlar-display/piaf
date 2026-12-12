@@ -1045,8 +1045,13 @@ mod tests {
     }
 
     /// A VIC the table does not list gives no mode and an `UnknownTimingCode` warning with
-    /// its source, in both pipelines; an SVD keeps its place in `vics`, so the next SVD's
-    /// index is unchanged.
+    /// its source, in both pipelines, and keeps its entry in `vics`, so the next SVD's index
+    /// counts it.
+    ///
+    /// The bytes are read by today's SVD reader, which takes `0x80` as a prefix to a VIC in
+    /// the next byte: `0x80 0xFF` is one SVD, VIC 255, and the reserved byte `0x80` loses its
+    /// own position. Read one byte at a time these are two SVDs naming no timing; the
+    /// SVD-reading fix rewrites this test.
     #[test]
     fn unknown_vics_warn_and_keep_their_place() {
         use crate::alloc::string::ToString;

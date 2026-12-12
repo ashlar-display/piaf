@@ -51,8 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   source without naming display-types.
 - **`EdidWarning::UnknownTimingCode { code, mode_source }`**: an SVD or a YCbCr 4:2:0 Video
   Data Block VIC that piaf's VIC table does not list was skipped without a word; it still
-  gives no mode, and now this warning, with the code and the declaration's source. An SVD
-  keeps its place in `Cea861Capabilities::vics`, as before.
+  gives no mode, and now this warning, with the code and the declaration's source. The VIC
+  keeps its entry in `Cea861Capabilities::vics`, as before. piaf's SVD reader still takes a
+  00h or 80h byte as a prefix to a VIC in the next byte, and bits 6:0 of any other byte as a
+  VIC, so the warning is reported only for a VIC read after such a prefix.
 
 ### Internal
 

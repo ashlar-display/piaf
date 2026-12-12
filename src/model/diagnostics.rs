@@ -393,8 +393,14 @@ pub enum EdidWarning {
         v_sync_width: u16,
     },
     /// A coded declaration's code names no timing in its table (a VIC piaf's table does not
-    /// list, VIC 0 included): no mode is decoded for it. An SVD's place in
-    /// `Cea861Capabilities::vics` is kept, so later SVDs keep their positions.
+    /// list): no mode is decoded for it. The VIC keeps its entry in
+    /// `Cea861Capabilities::vics`, so later SVDs keep the positions piaf read them at.
+    ///
+    /// piaf reads an SVD byte's bits 6:0 as the VIC, and a byte whose bits 6:0 are 0 (00h or
+    /// 80h) as a prefix whose next byte is the VIC. Bits 6:0 always name a listed VIC, so
+    /// today this warning is reported only for a VIC read after such a prefix; a byte of 0
+    /// never reaches it, and the bytes 81h–FFh are read as VICs 1–127, not as the VICs and
+    /// reserved codes they are.
     ///
     /// Linux, NVIDIA's driver, the X server, libdisplay-info and edid-decode all decode no
     /// mode for such a code (surveyed in the Ashlar stack's
