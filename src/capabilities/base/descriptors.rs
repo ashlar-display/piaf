@@ -55,6 +55,63 @@ fn decode_timing_formula(bytes: &[u8]) -> Option<TimingFormula> {
     }
 }
 
+/// Bytes 0–2 of a display descriptor (VESA E-EDID A.2 Table 3.23): bytes 0–1 `00 00h` mark an
+/// 18-byte descriptor as a display descriptor rather than a detailed timing, and byte 2 is
+/// reserved.
+const DISPLAY_DESCRIPTOR_PREFIX: [u8; 3] = [0x00, 0x00, RESERVED];
+
+/// What a reserved byte of a display descriptor holds (VESA E-EDID A.2 Table 3.23).
+const RESERVED: u8 = 0x00;
+
+/// A display descriptor's tag, byte 3 (VESA E-EDID A.2 Table 3.23).
+const DESCRIPTOR_TAG: usize = 3;
+
+/// Byte 4 of a display descriptor: reserved, except in Display Range Limits, where it holds
+/// the rate offsets (VESA E-EDID A.2 Table 3.23, Table 3.26).
+const DESCRIPTOR_BYTE_4: usize = 4;
+
+/// Byte 5, the version or revision of the descriptors that have one: Established Timings III
+/// (§3.10.3.9), CVT 3 Byte Codes (§3.10.3.8) and Color Management Data (Table 3.34).
+const DESCRIPTOR_VERSION: usize = 5;
+
+/// A string descriptor's 13 characters, bytes 5–17 (VESA E-EDID A.2 Tables 3.24, 3.25 and
+/// 3.29).
+const DESCRIPTOR_STRING: core::ops::Range<usize> = 5..18;
+
+/// The Display Product Serial Number descriptor's tag (VESA E-EDID A.2 §3.10.3.1).
+const TAG_SERIAL_NUMBER: u8 = 0xFF;
+
+/// The Alphanumeric Data String descriptor's tag (VESA E-EDID A.2 §3.10.3.2).
+const TAG_ALPHANUMERIC_STRING: u8 = 0xFE;
+
+/// The Display Range Limits descriptor's tag (VESA E-EDID A.2 §3.10.3.3).
+const TAG_RANGE_LIMITS: u8 = 0xFD;
+
+/// The Display Product Name descriptor's tag (VESA E-EDID A.2 §3.10.3.4).
+const TAG_PRODUCT_NAME: u8 = 0xFC;
+
+/// The Color Point Data descriptor's tag (VESA E-EDID A.2 §3.10.3.5).
+const TAG_COLOR_POINT: u8 = 0xFB;
+
+/// The Color Management Data descriptor's tag (VESA E-EDID A.2 §3.10.3.7).
+const TAG_COLOR_MANAGEMENT: u8 = 0xF9;
+
+/// The only Color Management Data version, byte 5 (VESA E-EDID A.2 Table 3.34).
+const COLOR_MANAGEMENT_VERSION: u8 = 0x03;
+
+/// Whether `descriptor` is a display descriptor with `tag`; byte 4 is not checked.
+fn is_display_descriptor(descriptor: &[u8], tag: u8) -> bool {
+    descriptor[..DESCRIPTOR_TAG] == DISPLAY_DESCRIPTOR_PREFIX && descriptor[DESCRIPTOR_TAG] == tag
+}
+
+/// Whether `descriptor` is a display descriptor with `tag`, its reserved byte 4 and
+/// `version` in byte 5.
+fn is_versioned_descriptor(descriptor: &[u8], tag: u8, version: u8) -> bool {
+    is_display_descriptor(descriptor, tag)
+        && descriptor[DESCRIPTOR_BYTE_4] == RESERVED
+        && descriptor[DESCRIPTOR_VERSION] == version
+}
+
 /// Decodes the non-mode-producing monitor descriptor slots (offsets 0x36, 0x48, 0x5A, 0x6C).
 ///
 /// Populates scalar and fixed-array fields: manufacturer white points (`0xFB`), serial number
@@ -75,7 +132,7 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
         // Additional White Point Descriptor: tag 0xFB
         // Contains up to two white point entries at byte offsets 5 and 12.
         // Each entry: index (1), lsb (1), x_msb (1), y_msb (1), gamma (1). Index 0 = unused.
-        if descriptor[0..4] == [0x00, 0x00, 0x00, 0xFB] {
+        if is_display_descriptor(descriptor, TAG_COLOR_POINT) {
             for (slot, &entry_off) in [5usize, 12usize].iter().enumerate() {
                 let index = descriptor[entry_off];
                 if index == 0 {
@@ -93,9 +150,9 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
         }
 
         // Serial Number Descriptor: tag 0xFF
-        if descriptor[0..4] == [0x00, 0x00, 0x00, 0xFF] {
+        if is_display_descriptor(descriptor, TAG_SERIAL_NUMBER) {
             let mut bytes = [0u8; 13];
-            bytes.copy_from_slice(&descriptor[5..18]);
+            bytes.copy_from_slice(&descriptor[DESCRIPTOR_STRING]);
             let ms = MonitorString(bytes);
             if !ms.as_str().is_empty() {
                 caps.serial_number_string = Some(ms);
@@ -103,9 +160,9 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
         }
 
         // Unspecified ASCII Text Descriptor: tag 0xFE
-        if descriptor[0..4] == [0x00, 0x00, 0x00, 0xFE] && unspecified_slot < 4 {
+        if is_display_descriptor(descriptor, TAG_ALPHANUMERIC_STRING) && unspecified_slot < 4 {
             let mut bytes = [0u8; 13];
-            bytes.copy_from_slice(&descriptor[5..18]);
+            bytes.copy_from_slice(&descriptor[DESCRIPTOR_STRING]);
             let ms = MonitorString(bytes);
             if !ms.as_str().is_empty() {
                 caps.unspecified_text[unspecified_slot] = Some(ms);
@@ -116,7 +173,7 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
         // Color Management Data: tag 0xF9
         // Byte 5 = version (must be 0x03). Bytes 6-17: three pairs of (a3 LSB, a3 MSB, a2 LSB, a2 MSB)
         // for red, green, blue in that order.
-        if descriptor[0..5] == [0x00, 0x00, 0x00, 0xF9, 0x00] && descriptor[5] == 0x03 {
+        if is_versioned_descriptor(descriptor, TAG_COLOR_MANAGEMENT, COLOR_MANAGEMENT_VERSION) {
             caps.color_management = Some(ColorManagementData {
                 red: DcmChannel {
                     a3: ((descriptor[7] as u16) << 8) | (descriptor[6] as u16),
@@ -134,9 +191,9 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
         }
 
         // Monitor Name Descriptor: tag 0xFC
-        if descriptor[0..4] == [0x00, 0x00, 0x00, 0xFC] {
+        if is_display_descriptor(descriptor, TAG_PRODUCT_NAME) {
             let mut bytes = [0u8; 13];
-            bytes.copy_from_slice(&descriptor[5..18]);
+            bytes.copy_from_slice(&descriptor[DESCRIPTOR_STRING]);
             let ms = MonitorString(bytes);
             if !ms.as_str().is_empty() {
                 caps.display_name = Some(ms);
@@ -147,8 +204,8 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
         // Byte 4 holds rate offset flags — bits 1:0 = vert offsets, bits 3:2 = horiz offsets.
         // When a "max + 255" bit is set, add 255 to the encoded byte value for that field.
         // When a "min + 255" bit is set, add 255 to the encoded byte value for that field.
-        if descriptor[0..4] == [0x00, 0x00, 0x00, 0xFD] {
-            let offsets = descriptor[4];
+        if is_display_descriptor(descriptor, TAG_RANGE_LIMITS) {
+            let offsets = descriptor[DESCRIPTOR_BYTE_4];
             let min_v_off: u16 = if offsets & 0x01 != 0 { 255 } else { 0 };
             let max_v_off: u16 = if offsets & 0x02 != 0 { 255 } else { 0 };
             let min_h_off: u16 = if offsets & 0x04 != 0 { 255 } else { 0 };
@@ -213,8 +270,7 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
         // Established Timings III Descriptor: each set bit is its DMT mode, sourced by the
         // slot and the bit.
         if read_et3
-            && descriptor[0..5] == [0x00, 0x00, 0x00, TAG_ESTABLISHED_III, 0x00]
-            && descriptor[5] == ESTABLISHED_III_REVISION
+            && is_versioned_descriptor(descriptor, TAG_ESTABLISHED_III, ESTABLISHED_III_REVISION)
         {
             let bytes: [u8; 6] = descriptor[ESTABLISHED_III_TIMINGS]
                 .try_into()
@@ -230,9 +286,7 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
 
         // CVT 3 Byte Code Descriptor: up to four codes, each sourced by the slot, its
         // position (0–3) and the rate bit. A code starting with byte 0x00 is unused.
-        if descriptor[0..5] == [0x00, 0x00, 0x00, TAG_CVT_3_BYTE, 0x00]
-            && descriptor[5] == CVT_3_BYTE_VERSION
-        {
+        if is_versioned_descriptor(descriptor, TAG_CVT_3_BYTE, CVT_3_BYTE_VERSION) {
             let place = DescriptorPlace::Descriptor { slot: i as u8 };
             let codes = descriptor[CVT_3_BYTE_CODES].chunks_exact(3);
             for (index, code) in (0u8..).zip(codes) {
@@ -271,7 +325,7 @@ pub(super) fn decode_descriptors_modes(base: &[u8; 128], sink: &mut dyn ModeSink
 
         // Standard Timing Identifier descriptor: each code sourced by the slot and its
         // position (0–5).
-        if descriptor[0..4] == [0x00, 0x00, 0x00, TAG_STANDARD_TIMINGS] {
+        if is_display_descriptor(descriptor, TAG_STANDARD_TIMINGS) {
             let place = Some(DescriptorPlace::Descriptor { slot: i as u8 });
             let codes = descriptor[STANDARD_TIMING_CODES].chunks_exact(2);
             for (index, code) in (0u8..).zip(codes) {
@@ -920,6 +974,33 @@ mod tests {
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
         assert_eq!(caps.color_management, None);
+    }
+
+    /// The descriptors with a version in byte 5 (Established Timings III, CVT 3 Byte Codes,
+    /// Color Management Data) are read only with byte 4 `00h`; the others are read whatever
+    /// byte 4 holds, as before (a serial number here).
+    #[test]
+    fn test_versioned_descriptors_need_byte_4_clear() {
+        let mut base = [0u8; 128];
+        // Slot 0: Established Timings III, 1152×864 @ 75 Hz, byte 4 set.
+        base[0x36..0x3C].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x01, 0x0A]);
+        base[0x3C] = 0x01;
+        // Slot 1: a CVT code for 1920×1080 at 60 Hz, byte 4 set.
+        base[0x48..0x4E].copy_from_slice(&[0x00, 0x00, 0x00, 0xF8, 0x01, 0x01]);
+        base[0x4E..0x51].copy_from_slice(&[0x1B, 0x44, 0x08]);
+        // Slot 2: Color Management Data, byte 4 set.
+        base[0x5A..0x60].copy_from_slice(&[0x00, 0x00, 0x00, 0xF9, 0x01, 0x03]);
+        base[0x60] = 0xFF;
+        // Slot 3: a serial number, byte 4 set.
+        base[0x6C..0x71].copy_from_slice(&[0x00, 0x00, 0x00, 0xFF, 0x01]);
+        base[0x71..0x75].copy_from_slice(b"SN1\n");
+
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+
+        assert_eq!(caps.supported_modes, []);
+        assert_eq!(caps.color_management, None);
+        assert_eq!(caps.serial_number_string.as_deref(), Some("SN1"));
     }
 
     #[test]
