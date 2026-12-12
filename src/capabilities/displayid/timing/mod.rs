@@ -34,8 +34,11 @@ pub(crate) use detailed::decode_type_vii_descriptor_to_mode;
 struct Positions {
     type_i: usize,
     type_ii: usize,
+    type_iii: usize,
+    type_v: usize,
     type_vi: usize,
     type_vii: usize,
+    type_ix: usize,
 }
 
 /// The source of the declaration of `timing` at `*position` in a DisplayID section in EDID
@@ -126,7 +129,13 @@ pub(super) fn process_data_blocks(
                         let descriptor: &[u8; 6] = block_payload[i..i + 6]
                             .try_into()
                             .expect("slice length guaranteed by loop condition");
-                        decode_type_ix_descriptor(descriptor, sink);
+                        let source = section_source(
+                            block,
+                            DisplayIdTiming::TypeIX,
+                            &mut positions.type_ix,
+                            None,
+                        );
+                        decode_type_ix_descriptor(descriptor, &mut Sourced { sink, source });
                         i += 6;
                     }
                 }
@@ -170,7 +179,13 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 3] = block_payload[i..i + 3]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_iii_descriptor(descriptor, sink, env);
+                let source = section_source(
+                    block,
+                    DisplayIdTiming::TypeIII,
+                    &mut positions.type_iii,
+                    None,
+                );
+                decode_type_iii_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 3;
             }
         } else if tag == TAG_TYPE_IV_TIMING {
@@ -187,7 +202,9 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 7] = block_payload[i..i + 7]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_v_descriptor(descriptor, sink);
+                let source =
+                    section_source(block, DisplayIdTiming::TypeV, &mut positions.type_v, None);
+                decode_type_v_descriptor(descriptor, &mut Sourced { sink, source });
                 i += 7;
             }
         } else if tag == TAG_TYPE_VI_TIMING {
@@ -827,6 +844,57 @@ mod tests {
             DecodeEnv::default(),
         );
         assert!(sink.0.iter().all(|m| m.source.is_none()));
+    }
+
+    /// Short timings likewise: Type III and V in a version 1 section, Type IX in a version 2
+    /// one; a Type III descriptor with an undefined aspect ratio decodes to no mode and still
+    /// takes its position.
+    #[test]
+    fn short_timings_are_sourced_by_type_and_position() {
+        // 1920×1080 @ 60 Hz in each type; Type III 16:9 at 1280 wide is 1280×720.
+        let type_iii_1080 = [0x04, 239, 59];
+        let type_iii_undefined_aspect = [0x08, 239, 59];
+        let type_iii_720 = [0x04, 159, 59];
+        let type_v = [0x00, 0x7F, 0x07, 0x37, 0x04, 59, 0x00];
+        let mut payload = vec![TAG_TYPE_III_TIMING, 0, 6];
+        payload.extend_from_slice(&type_iii_undefined_aspect);
+        payload.extend_from_slice(&type_iii_1080);
+        payload.extend_from_slice(&[TAG_TYPE_V_TIMING, 0, 7]);
+        payload.extend_from_slice(&type_v);
+        payload.extend_from_slice(&[TAG_TYPE_III_TIMING, 0, 3]);
+        payload.extend_from_slice(&type_iii_720);
+        let mut sink = Collect::default();
+        process_data_blocks(&payload, 0x13, Some(3), &mut sink, DecodeEnv::default());
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                section(DisplayIdTiming::TypeIII, 3, 1),
+                section(DisplayIdTiming::TypeV, 3, 0),
+                section(DisplayIdTiming::TypeIII, 3, 2),
+            ]
+        );
+
+        let type_ix = [0x00, 0x7F, 0x07, 0x37, 0x04, 59];
+        let mut payload = vec![TAG_V2_TYPE_IX_TIMING, 0, 12];
+        payload.extend_from_slice(&type_ix);
+        payload.extend_from_slice(&type_ix);
+        let mut sink = Collect::default();
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            Some(1),
+            &mut sink,
+            DecodeEnv::default(),
+        );
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                section(DisplayIdTiming::TypeIX, 1, 0),
+                section(DisplayIdTiming::TypeIX, 1, 1),
+            ]
+        );
     }
 
     #[test]
