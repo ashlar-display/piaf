@@ -1019,34 +1019,6 @@ pub(super) fn preferred_image_size_mm(base: &[u8; 128]) -> Option<(u16, u16)> {
     (h_mm != 0 && v_mm != 0).then_some((h_mm, v_mm))
 }
 
-/// Decodes the four detailed timing descriptor (DTD) slots (offsets 0x36, 0x48, 0x5A, 0x6C).
-/// Slots with a zero pixel clock are monitor descriptors and are skipped here.
-///
-/// Returns the preferred timing (the first timing descriptor, when the EDID has one), decoded
-/// once for both the mode list and the caller.
-// Called by capabilities_from_edid_static in bare no_std builds. The alloc BaseBlockHandler
-// uses decode_dtd_slot directly to preserve upgrade-in-place semantics.
-#[allow(dead_code)]
-pub(super) fn decode_detailed_timings(
-    base: &[u8; 128],
-    sink: &mut dyn ModeSink,
-    env: DecodeEnv,
-) -> Option<VideoMode> {
-    let has_preferred = has_preferred_timing(base);
-    let mut preferred = None;
-    let mut index = 0u8;
-    for slot in base[0x36..0x7E].chunks_exact(18) {
-        let decoded = decode_dtd_slot_into_sink(slot, sink, Some(0), index, env);
-        if is_timing_descriptor(slot) {
-            if index == 0 && has_preferred {
-                preferred = decoded;
-            }
-            index += 1;
-        }
-    }
-    preferred
-}
-
 /// Whether an 18-byte descriptor slot holds a timing (non-zero pixel clock), not a display
 /// descriptor or padding.
 ///

@@ -61,6 +61,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Merging follows the new sources:** of two timed declarations of one mode that both have
   a source, the first is kept. So an established or standard timing's DMT entry is no
   longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
+- **The base block's modes come in byte order, in both pipelines:** the established
+  timings, the standard timings, then the four 18-byte descriptors by slot, each a detailed
+  timing or a display descriptor's modes (Established Timings III, CVT 3-byte codes,
+  standard timings). Alloc builds listed the display descriptors' modes first and the
+  detailed timings last; bare `no_std` the detailed timings before the display descriptors,
+  whatever their slots. As the first declaration of a mode is kept, a mode declared both in
+  bytes 23h–35h and by a display descriptor now keeps the earlier one's source.
 
 ### Added
 
