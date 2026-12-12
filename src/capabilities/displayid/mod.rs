@@ -1,21 +1,23 @@
 mod metadata;
 mod timing;
 
+use crate::capabilities::cea861::cea861_collection_into_sink;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::DisplayCapabilities;
-use crate::model::capabilities::StaticContext;
+use crate::model::capabilities::{CtaVicCounts, StaticContext};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
 use crate::model::extension::StaticExtensionHandler;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
+use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::Vec;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 use metadata::scan_all_metadata_blocks;
-use timing::process_data_blocks;
+use timing::{DataBlockSink, process_data_blocks};
 pub(crate) use timing::{decode_type_vii_descriptor_to_mode, displayid_source};
 
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -215,10 +217,28 @@ impl ExtensionHandler for DisplayIdHandler {
             }
             let payload = fragment_payload(block);
             process_data_blocks(payload, version, ctx.block_number(i), caps, env);
-            scan_all_metadata_blocks(payload, version, caps, &mut did, env);
+            scan_all_metadata_blocks(payload, version, caps, &mut did);
         }
 
         caps.set_extension_data(0x70, did);
+    }
+}
+
+/// The alloc pipeline decodes a CTA DisplayID block as the CTA-861 handler decodes an
+/// extension: its VICs into `Cea861Capabilities`, its metadata, modes and warnings.
+#[cfg(any(feature = "alloc", feature = "std"))]
+impl DataBlockSink for DisplayCapabilities {
+    fn cta_collection(&mut self, collection: &[u8], revision: u8, env: DecodeEnv) {
+        metadata::decode_v2_cta_displayid_block(collection, revision, self, env);
+    }
+}
+
+/// The static pipeline decodes a CTA DisplayID block's modes and warnings only. No block
+/// number reaches it, so its VICs have no source and count no position.
+impl DataBlockSink for StaticContext<'_> {
+    fn cta_collection(&mut self, collection: &[u8], _revision: u8, env: DecodeEnv) {
+        let mut counts = CtaVicCounts::default();
+        cea861_collection_into_sink(collection, None, &mut counts, self, env);
     }
 }
 
@@ -617,6 +637,40 @@ mod tests {
         make_displayid_block(DISPLAYID_V2, &data_block)
     }
 
+    /// A CTA DisplayID block is decoded once, at its place: each of its warnings is reported
+    /// once, the same in both pipelines (the alloc pipeline used to decode it for its modes and
+    /// again for its metadata, and report each warning twice).
+    #[test]
+    fn test_cta_displayid_block_warnings_are_reported_once() {
+        // A Video Data Block with 80h FFh (VIC 255, which the table does not list), then a
+        // data block header claiming 8 bytes where none are left.
+        let mut data_block = vec![TAG_V2_CTA_DISPLAYID, 0x00, 4];
+        data_block.extend_from_slice(&[(2 << 5) | 2, 0x80, 0xFF, (1 << 5) | 8]);
+        let block = make_displayid_block(DISPLAYID_V2, &data_block);
+        let expected = [
+            EdidWarning::UnknownTimingCode {
+                code: crate::model::capabilities::TimingCode::Vic(
+                    crate::model::capabilities::Vic::new(255),
+                ),
+                mode_source: None,
+            },
+            EdidWarning::MalformedDataBlock,
+        ];
+
+        let mut caps = DisplayCapabilities::default();
+        ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut Vec::new());
+        let alloc: Vec<_> = caps
+            .iter_warnings()
+            .map(|w| *(**w).downcast_ref::<EdidWarning>().unwrap())
+            .collect();
+        assert_eq!(alloc, expected);
+
+        let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
+        let mut ctx = crate::model::StaticContext::new(&mut caps);
+        StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
+        assert_eq!(caps.warnings(), expected);
+    }
+
     #[test]
     fn test_handler_applies_options_to_embedded_cta_dtds() {
         use crate::model::options::{DecodeOptions, DtdBorderPolicy, DtdBorderReading};
@@ -634,8 +688,6 @@ mod tests {
             &HandlerContext::new(options, &[1]),
         );
 
-        // The block is decoded for its modes and for its CTA metadata; both read 1.4, so
-        // they give one mode.
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.dtd_border_reading, Some(DtdBorderReading::Edid14));

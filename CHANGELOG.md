@@ -89,6 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   block's `MalformedDataBlock` after every other warning. The built-in handlers now push
   every warning into `caps` where they find it and leave `warnings` empty; a custom
   handler's `warnings` list is appended as soon as that handler returns.
+- **`capabilities_from_edid` reports a DisplayID CTA block's (`0x81`) warnings once.** It
+  decoded the block twice, for its modes and again for its CTA-861 data, and reported each
+  warning (`MalformedDataBlock`, an unknown VIC's `UnknownTimingCode`) twice. The block is
+  now decoded once, at its place among the section's data blocks, in both pipelines.
 
 ### Internal
 
