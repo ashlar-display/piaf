@@ -90,7 +90,14 @@ impl ExtensionLibrary {
 ///
 /// Base handlers are called first (in registration order), then extension block handlers are
 /// called for each extension block whose tag matches a registered entry in `library`.
-/// Warnings are collected into [`DisplayCapabilities::warnings`] in the order they occurred,
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " Warnings are collected into [`DisplayCapabilities::warnings`] in the order they occurred,"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " Warnings are collected into `DisplayCapabilities::warnings` in the order they occurred,"
+)]
 /// as [`capabilities_from_edid_static`] gives them: the parser's first, then each handler's,
 /// a handler's `warnings` list after the warnings it pushed into `caps`.
 ///
@@ -355,7 +362,14 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 /// Gathers the facts decoders need before they reach the block that carries them.
 ///
 /// The decoding functions call it themselves; a caller that drives handlers by hand
-/// ([`HandlerContext::with_facts`][crate::HandlerContext::with_facts],
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " ([`HandlerContext::with_facts`][crate::HandlerContext::with_facts],"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " (`HandlerContext::with_facts`,"
+)]
 /// [`StaticContext::with_facts`][crate::StaticContext::with_facts]) calls it once on the
 /// whole EDID, as a context without facts reads every VIC 39 timing as unlisted.
 ///

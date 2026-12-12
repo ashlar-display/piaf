@@ -21,7 +21,14 @@ pub use display_types::capabilities::DisplayCapabilities;
 ///
 /// Implemented by [`DisplayCapabilities`] (alloc builds, writes to `Vec`) and
 /// `StaticDisplayCapabilities` (no_alloc builds, writes to a fixed array). Both handler traits —
-/// [`ExtensionHandler`][crate::ExtensionHandler] and `StaticExtensionHandler` — write their output
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " [`ExtensionHandler`][crate::ExtensionHandler] and `StaticExtensionHandler` — write their output"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " `ExtensionHandler` and `StaticExtensionHandler` — write their output"
+)]
 /// through this trait so the core parsing logic is shared across build configurations.
 pub trait ModeSink {
     /// Push a decoded video mode. [`DisplayCapabilities`] and `StaticDisplayCapabilities`

@@ -114,7 +114,14 @@ impl<'a> HandlerContext<'a> {
 
 /// Processes one or more 128-byte EDID blocks in a no-alloc context.
 ///
-/// The no-alloc counterpart to [`ExtensionHandler`]. Implement this trait on a unit struct (or
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " The no-alloc counterpart to [`ExtensionHandler`]. Implement this trait on a unit struct (or"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " The no-alloc counterpart to `ExtensionHandler`. Implement this trait on a unit struct (or"
+)]
 /// any `const`-constructible type) and place an instance in a `static` to register it with
 /// `capabilities_from_edid_static`.
 ///
