@@ -15,8 +15,8 @@ use crate::model::prelude::Vec;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 use metadata::scan_all_metadata_blocks;
-pub(crate) use timing::decode_type_vii_descriptor_to_mode;
 use timing::process_data_blocks;
+pub(crate) use timing::{decode_type_vii_descriptor_to_mode, displayid_source};
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use display_types::{DisplayIdCapabilities, DisplayIdImageSize, ImageSizeUnit};

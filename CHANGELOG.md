@@ -51,6 +51,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their table and now carry their code (`TimingCode::Dmt`, `Vic` or `HdmiVic`); an HDMI VIC
   had none. A bitmap's `index` is its bit's. In both pipelines; without a block number
   (`ExtensionHandler::process` called directly) there is no source.
+- **A DisplayID timing carried in a CTA data block (T7VTDB, T8VTDB, T10VTDB) is sourced
+  `DisplayId { block, container: CtaDataBlock, timing, index, code }`** (they had none, a
+  T8VTDB code its table's `Table(..)`), in `supported_modes` and in `Cea861Capabilities`'
+  `t7_vtdb` and `t8_vtdb`: `block` the CTA extension, `index` the position among the
+  collection's timings of that type (a T7VTDB's one descriptor counted whether or not it
+  decodes, each code a T8VTDB reads, each T10VTDB descriptor), and a T8VTDB's `code` its DMT
+  code. Inside a DisplayID CTA block (`0x81`) they have no source yet. These blocks are
+  decoded in alloc builds only, as before.
 - **Merging follows the new sources:** of two timed declarations of one mode that both have
   a source, the first is kept. So an established or standard timing's DMT entry is no
   longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
@@ -67,8 +75,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps its entry in `Cea861Capabilities::vics`, as before. piaf's SVD reader still takes a
   00h or 80h byte as a prefix to a VIC in the next byte, and bits 6:0 of any other byte as a
   VIC, so the warning is reported only for a VIC read after such a prefix. A DisplayID Type
-  IV or Type VIII code, or a VESA or CTA timing bitmap bit, that its table does not list
-  gives the warning too (a VIC or HDMI VIC above 255 included); a code of the reserved code
+  IV or Type VIII code (a T8VTDB's included), or a VESA or CTA timing bitmap bit, that its
+  table does not list gives the warning too (a VIC or HDMI VIC above 255 included); a code of the reserved code
   type still gives neither mode nor warning.
 
 ### Fixed

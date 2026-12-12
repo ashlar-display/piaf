@@ -64,6 +64,11 @@ use extended_blocks::{
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 use hdmi_vsdb::parse_hdmi_vsdb;
+#[cfg(any(feature = "alloc", feature = "std"))]
+use {
+    crate::capabilities::displayid::displayid_source,
+    crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming},
+};
 /// Processes a CEA-861 extension block (tag `0x02`).
 ///
 /// An HF-EEODB counts only in the EDID's block 1, so the handler needs the blocks' EDID
@@ -178,6 +183,7 @@ pub(crate) fn parse_cea861_data_block_collection(
     cea_caps: &mut Cea861Capabilities,
     env: DecodeEnv,
 ) {
+    let mut positions = CtaDisplayIdPositions::default();
     let mut i = 0;
     while i < collection.len() {
         let first = i == 0;
@@ -231,7 +237,8 @@ pub(crate) fn parse_cea861_data_block_collection(
                 if block_data.first() == Some(&EXT_TAG_HF_EEODB) {
                     check_hf_eeodb_place(place, first, caps);
                 }
-                handle_extended_tag_block(block_data, place.block(), caps, cea_caps, env);
+                let block = place.block();
+                handle_extended_tag_block(block_data, block, &mut positions, caps, cea_caps, env);
             }
             _ => {}
         }
@@ -279,6 +286,30 @@ fn check_hf_eeodb_place(place: CollectionPlace, first: bool, caps: &mut DisplayC
 }
 
 /// Adds `mode` to `modes` by the "Merging" rule (`merge_mode`).
+/// Where the next DisplayID timing of each type carried in CTA data blocks (T7VTDB, T8VTDB,
+/// T10VTDB) sits in one data block collection, a CTA extension's or a DisplayID CTA block's:
+/// the `index` of its source, counted across the collection's data blocks of the type. A
+/// T7VTDB holds one descriptor, and counts whether or not it decodes; a T8VTDB counts each
+/// code it reads, a T10VTDB each descriptor.
+#[cfg(any(feature = "alloc", feature = "std"))]
+#[derive(Default)]
+struct CtaDisplayIdPositions {
+    type_vii: usize,
+    type_viii: usize,
+    type_x: usize,
+}
+
+/// [`displayid_source`] for a DisplayID timing carried in a CTA data block.
+#[cfg(any(feature = "alloc", feature = "std"))]
+fn cta_displayid_source(
+    block: Option<u8>,
+    timing: DisplayIdTiming,
+    position: &mut usize,
+) -> Option<ModeSource> {
+    let container = DisplayIdContainer::CtaDataBlock;
+    displayid_source(block, container, timing, position, None)
+}
+
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn push_mode_dedup(modes: &mut Vec<VideoMode>, mode: VideoMode) {
     merge_mode(modes, mode);
@@ -366,6 +397,7 @@ fn cta_vic_source(
 fn handle_extended_tag_block(
     block_data: &[u8],
     block: Option<u8>,
+    positions: &mut CtaDisplayIdPositions,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
     env: DecodeEnv,
@@ -443,13 +475,18 @@ fn handle_extended_tag_block(
                 .extend(parse_speaker_location(block_data));
         }
         Some(EXT_TAG_T7VTDB) => {
-            if let Some(t7) = parse_t7vtdb(&block_data[1..], env, &mut |w| caps.push_warning(w)) {
+            let source =
+                cta_displayid_source(block, DisplayIdTiming::TypeVII, &mut positions.type_vii);
+            let warn = &mut |w| caps.push_warning(w);
+            if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
                 push_mode_dedup(&mut caps.supported_modes, t7.mode.clone());
                 cea_caps.t7_vtdb.push(t7);
             }
         }
         Some(EXT_TAG_T8VTDB) => {
-            if let Some(t8) = parse_t8vtdb(&block_data[1..]) {
+            let position = &mut positions.type_viii;
+            let warn = &mut |w| caps.push_warning(w);
+            if let Some(t8) = parse_t8vtdb(&block_data[1..], block, position, warn) {
                 for mode in &t8.timings {
                     push_mode_dedup(&mut caps.supported_modes, mode.clone());
                 }
@@ -459,7 +496,10 @@ fn handle_extended_tag_block(
         Some(EXT_TAG_T10VTDB) => {
             if let Some(t10) = parse_t10vtdb(&block_data[1..]) {
                 for entry in &t10.entries {
-                    let mode = VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
+                    let mut mode =
+                        VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
+                    mode.source =
+                        cta_displayid_source(block, DisplayIdTiming::TypeX, &mut positions.type_x);
                     push_mode_dedup(&mut caps.supported_modes, mode);
                 }
                 cea_caps.t10_vtdb.push(t10);
@@ -500,6 +540,8 @@ pub(crate) fn cea861_collection_into_sink(
     // Only VTB-EXT carries DTDs here, and it is decoded in alloc builds only.
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     let _ = env;
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    let mut positions = CtaDisplayIdPositions::default();
     let mut i = 0;
     while i < collection.len() {
         let header = collection[i];
@@ -578,14 +620,17 @@ pub(crate) fn cea861_collection_into_sink(
                     }
                 }
                 Some(EXT_TAG_T7VTDB) => {
-                    if let Some(t7) =
-                        parse_t7vtdb(&block_data[1..], env, &mut |w| sink.push_warning(w))
-                    {
+                    let position = &mut positions.type_vii;
+                    let source = cta_displayid_source(block, DisplayIdTiming::TypeVII, position);
+                    let warn = &mut |w| sink.push_warning(w);
+                    if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
                         sink.push_mode(t7.mode);
                     }
                 }
                 Some(EXT_TAG_T8VTDB) => {
-                    if let Some(t8) = parse_t8vtdb(&block_data[1..]) {
+                    let position = &mut positions.type_viii;
+                    let warn = &mut |w| sink.push_warning(w);
+                    if let Some(t8) = parse_t8vtdb(&block_data[1..], block, position, warn) {
                         for mode in t8.timings {
                             sink.push_mode(mode);
                         }
@@ -594,12 +639,12 @@ pub(crate) fn cea861_collection_into_sink(
                 Some(EXT_TAG_T10VTDB) => {
                     if let Some(t10) = parse_t10vtdb(&block_data[1..]) {
                         for entry in &t10.entries {
-                            sink.push_mode(VideoMode::new(
-                                entry.width,
-                                entry.height,
-                                entry.refresh_hz,
-                                false,
-                            ));
+                            let position = &mut positions.type_x;
+                            let mut mode =
+                                VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
+                            mode.source =
+                                cta_displayid_source(block, DisplayIdTiming::TypeX, position);
+                            sink.push_mode(mode);
                         }
                     }
                 }

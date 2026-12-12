@@ -1321,6 +1321,97 @@ mod static_tests {
         assert_eq!(alloc_warnings(&parsed), expected);
     }
 
+    /// DisplayID timings carried in CTA data blocks are sourced `DisplayId { container:
+    /// CtaDataBlock, .. }` by the CTA block and their position among the block's timings of
+    /// their type, in both pipelines (alloc builds only: these data blocks are not decoded in
+    /// bare `no_std`). A null T7VTDB descriptor takes its position; an unknown T8VTDB code is
+    /// reported with its source.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn cta_borne_displayid_timings_are_sourced_in_both_pipelines() {
+        use crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming, DmtId, TimingCode};
+        // A Type VII descriptor, 1920×1080 @ 60 Hz, every field stored as value − 1.
+        let mut t7 = [0u8; 20];
+        t7[0..3].copy_from_slice(&(148_500u32 - 1).to_le_bytes()[..3]);
+        for (at, value) in [(4, 1920u16), (6, 280), (8, 88), (10, 44)] {
+            t7[at..at + 2].copy_from_slice(&(value - 1).to_le_bytes());
+        }
+        for (at, value) in [(12, 1080u16), (14, 45), (16, 4), (18, 5)] {
+            t7[at..at + 2].copy_from_slice(&(value - 1).to_le_bytes());
+        }
+        let ext_tag = |tag: u8, length: u8| [(7 << 5) | length, tag];
+        let mut collection = Vec::new();
+        collection.extend_from_slice(&ext_tag(0x22, 23)); // T7VTDB, null descriptor
+        collection.extend_from_slice(&[0; 22]);
+        collection.extend_from_slice(&ext_tag(0x22, 23)); // T7VTDB, 1080p60
+        collection.extend_from_slice(&[0, 0]);
+        collection.extend_from_slice(&t7);
+        collection.extend_from_slice(&ext_tag(0x23, 4)); // T8VTDB: DMT 23h, then FFh
+        collection.extend_from_slice(&[0x00, 0x23, 0xFF]);
+        collection.extend_from_slice(&ext_tag(0x2A, 8)); // T10VTDB: 1280×720 @ 60 Hz
+        collection.extend_from_slice(&[0x00, 0x00, 0xFF, 0x04, 0xCF, 0x02, 59]);
+
+        let mut bytes = [0u8; 256];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 1;
+        let dtd_offset = 4 + collection.len() as u8;
+        bytes[128..132].copy_from_slice(&[0x02, 0x03, dtd_offset, 0]);
+        bytes[132..132 + collection.len()].copy_from_slice(&collection);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+
+        let source = |timing, index, code| {
+            Some(ModeSource::DisplayId {
+                block: 1,
+                container: DisplayIdContainer::CtaDataBlock,
+                timing,
+                index,
+                code,
+            })
+        };
+        let dmt = |id| Some(TimingCode::Dmt(DmtId::new(id)));
+        let expected = [
+            source(DisplayIdTiming::TypeVII, 1, None),
+            source(DisplayIdTiming::TypeVIII, 0, dmt(0x23)),
+            source(DisplayIdTiming::TypeX, 0, None),
+        ];
+        let unknown = EdidWarning::UnknownTimingCode {
+            code: TimingCode::Dmt(DmtId::new(0xFF)),
+            mode_source: source(DisplayIdTiming::TypeVIII, 1, dmt(0xFF)),
+        };
+        let is_displayid = |m: &&VideoMode| matches!(m.source, Some(ModeSource::DisplayId { .. }));
+
+        let library = ExtensionLibrary::with_standard_handlers();
+        let alloc = capabilities_from_edid(&parsed, &library);
+        let sources: Vec<_> = alloc
+            .supported_modes
+            .iter()
+            .filter(is_displayid)
+            .map(|m| m.source)
+            .collect();
+        assert_eq!(sources, expected);
+        assert!(alloc_warnings(&parsed).contains(&unknown));
+        // The data blocks' own lists carry the sources too.
+        let cea = alloc
+            .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
+            .unwrap();
+        assert_eq!(cea.t7_vtdb[0].mode.source, expected[0]);
+        assert_eq!(cea.t8_vtdb[0].timings[0].source, expected[1]);
+
+        let stat = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
+        let sources: Vec<_> = stat
+            .iter_modes()
+            .filter(is_displayid)
+            .map(|m| m.source)
+            .collect();
+        assert_eq!(sources, expected);
+        assert!(stat.warnings().contains(&unknown));
+    }
+
     /// Runs in every build: `capabilities_from_edid` reports the preferred timing too, in
     /// bare `no_std` decoded on its own, with the caller's options.
     #[test]
