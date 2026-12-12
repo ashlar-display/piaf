@@ -209,12 +209,12 @@ impl ExtensionHandler for DisplayIdHandler {
         let mut did = DisplayIdCapabilities::new(version, product_type);
 
         // Process data blocks from all fragments.
-        for block in blocks {
+        for (i, block) in blocks.iter().enumerate() {
             if let Some(w) = check_displayid_section(block) {
                 caps.push_warning(w);
             }
             let payload = fragment_payload(block);
-            process_data_blocks(payload, version, caps, env);
+            process_data_blocks(payload, version, ctx.block_number(i), caps, env);
             scan_all_metadata_blocks(payload, version, caps, &mut did, env);
         }
 
@@ -256,11 +256,12 @@ impl StaticExtensionHandler for DisplayIdHandler {
 
         // Process data blocks from all fragments.
         let env = ctx.env();
-        for block in blocks {
+        for (i, block) in blocks.iter().enumerate() {
             if let Some(w) = check_displayid_section(block) {
                 ctx.push_warning(w);
             }
-            process_data_blocks(fragment_payload(block), version, ctx, env);
+            let number = ctx.block_number(i);
+            process_data_blocks(fragment_payload(block), version, number, ctx, env);
         }
     }
 }
