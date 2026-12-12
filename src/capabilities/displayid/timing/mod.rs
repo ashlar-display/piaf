@@ -8,8 +8,10 @@ use super::{
     TAG_V2_TYPE_IX_TIMING, TAG_V2_TYPE_VII_TIMING, TAG_V2_TYPE_VIII_TIMING, TAG_VESA_VIDEO_TIMING,
     for_each_data_block,
 };
-use crate::capabilities::cea861::cea861_collection_into_sink;
-use crate::model::capabilities::ModeSink;
+use crate::model::capabilities::{
+    DisplayIdContainer, DisplayIdTiming, ModeSink, ModeSource, TimingCode, VideoMode,
+};
+use crate::model::diagnostics::EdidWarning;
 use crate::model::options::DecodeEnv;
 use coded::{
     decode_cta_video_timing_block, decode_type_iv_block, decode_type_viii_block,
@@ -23,22 +25,110 @@ use short::{decode_type_iii_descriptor, decode_type_ix_descriptor, decode_type_v
 
 pub(crate) use detailed::decode_type_vii_descriptor_to_mode;
 
+/// Where the next declaration of each DisplayID timing type sits in one EDID block: the
+/// `index` of its source, counted across the block's data blocks of that type (two Type I
+/// blocks in one section continue the count). Every descriptor counts, whether or not it
+/// decodes to a mode, so the index locates the descriptor's bytes.
+#[derive(Default)]
+struct Positions {
+    type_i: usize,
+    type_ii: usize,
+    type_iii: usize,
+    type_iv: usize,
+    type_v: usize,
+    type_vi: usize,
+    type_vii: usize,
+    type_viii: usize,
+    type_ix: usize,
+    vesa_timings: usize,
+    cta_timings: usize,
+}
+
+/// The source of the declaration of `timing` at `*position` in `container` in EDID block
+/// `block`, with its `code` for the coded types; advances `*position`. `None` without a
+/// block number, or past position 255 (`index` is a `u8`).
+pub(crate) fn displayid_source(
+    block: Option<u8>,
+    container: DisplayIdContainer,
+    timing: DisplayIdTiming,
+    position: &mut usize,
+    code: Option<TimingCode>,
+) -> Option<ModeSource> {
+    let index = u8::try_from(*position).ok();
+    *position += 1;
+    Some(ModeSource::DisplayId {
+        block: block?,
+        container,
+        timing,
+        index: index?,
+        code,
+    })
+}
+
+/// [`displayid_source`] for a declaration in a DisplayID section.
+fn section_source(
+    block: Option<u8>,
+    timing: DisplayIdTiming,
+    position: &mut usize,
+    code: Option<TimingCode>,
+) -> Option<ModeSource> {
+    displayid_source(block, DisplayIdContainer::Section, timing, position, code)
+}
+
+/// A sink that gives the mode a descriptor decoder pushes (at most one per descriptor) the
+/// descriptor's source.
+struct Sourced<'a> {
+    sink: &'a mut dyn ModeSink,
+    source: Option<ModeSource>,
+}
+
+impl ModeSink for Sourced<'_> {
+    fn push_mode(&mut self, mut mode: VideoMode) {
+        mode.source = self.source;
+        self.sink.push_mode(mode);
+    }
+
+    fn push_warning(&mut self, w: EdidWarning) {
+        self.sink.push_warning(w);
+    }
+}
+
+/// Where [`process_data_blocks`] writes: modes and warnings, and the CTA DisplayID blocks
+/// (`0x81`), which each pipeline decodes its own way. Each is decoded once, at its place
+/// among the section's data blocks, so its modes and warnings come in the order found.
+pub(super) trait DataBlockSink: ModeSink {
+    /// Decodes the CTA-861 data block collection `collection` of a CTA DisplayID block
+    /// whose block revision is `revision`, in EDID block `block`.
+    fn cta_collection(
+        &mut self,
+        collection: &[u8],
+        revision: u8,
+        block: Option<u8>,
+        env: DecodeEnv,
+    );
+}
+
 /// Iterates DisplayID data blocks within a fragment's payload region and pushes
 /// decoded modes to `sink`.
 ///
 /// `payload` must be the data-block region: bytes `block[5..5+section_byte_count]`,
 /// clamped to `block[5..127]` to exclude the checksum byte.
 ///
-/// `version` is the DisplayID version byte from the section header. V1 timing decoders
-/// run only when `version` falls in the 1.x range; V2 sections do not yet decode any
-/// timing blocks.
-pub(super) fn process_data_blocks(
+/// `version` is the DisplayID version byte from the section header: a version 2 section
+/// is decoded with the DisplayID 2 tags (Type VII, VIII, IX and the CTA DisplayID block),
+/// any other with the 1.x tags.
+///
+/// `block` is the number of the EDID block holding the fragment; each mode's source names
+/// it, and without it the modes have no source.
+pub(super) fn process_data_blocks<S: DataBlockSink>(
     payload: &[u8],
     version: u8,
-    sink: &mut dyn ModeSink,
+    block: Option<u8>,
+    sink: &mut S,
     env: DecodeEnv,
 ) {
     let is_v2 = version == DISPLAYID_V2;
+    let mut positions = Positions::default();
     for_each_data_block(payload, |tag, revision, block_payload| {
         if is_v2 {
             match tag {
@@ -48,12 +138,20 @@ pub(super) fn process_data_blocks(
                         let descriptor: &[u8; 20] = block_payload[i..i + 20]
                             .try_into()
                             .expect("slice length guaranteed by loop condition");
+                        let source = section_source(
+                            block,
+                            DisplayIdTiming::TypeVII,
+                            &mut positions.type_vii,
+                            None,
+                        );
+                        let sink = &mut Sourced { sink, source };
                         decode_type_vii_descriptor(descriptor, revision, sink, env);
                         i += 20;
                     }
                 }
                 TAG_V2_TYPE_VIII_TIMING => {
-                    decode_type_viii_block(block_payload, revision, sink);
+                    let position = &mut positions.type_viii;
+                    decode_type_viii_block(block_payload, revision, block, position, sink);
                 }
                 TAG_V2_TYPE_IX_TIMING => {
                     let mut i = 0;
@@ -61,15 +159,19 @@ pub(super) fn process_data_blocks(
                         let descriptor: &[u8; 6] = block_payload[i..i + 6]
                             .try_into()
                             .expect("slice length guaranteed by loop condition");
-                        decode_type_ix_descriptor(descriptor, sink);
+                        let source = section_source(
+                            block,
+                            DisplayIdTiming::TypeIX,
+                            &mut positions.type_ix,
+                            None,
+                        );
+                        decode_type_ix_descriptor(descriptor, &mut Sourced { sink, source });
                         i += 6;
                     }
                 }
                 TAG_V2_CTA_DISPLAYID => {
                     // CTA DisplayID Block — payload is a CTA-861 data block collection.
-                    // Mode-producing entries (VICs, VTB-EXT, T7/T8/T10VTDB, Y420) are
-                    // emitted; CTA metadata is dropped on the static path.
-                    cea861_collection_into_sink(block_payload, sink, env);
+                    sink.cta_collection(block_payload, revision, block, env);
                 }
                 _ => {}
             }
@@ -81,7 +183,9 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 20] = block_payload[i..i + 20]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_i_descriptor(descriptor, sink, env);
+                let source =
+                    section_source(block, DisplayIdTiming::TypeI, &mut positions.type_i, None);
+                decode_type_i_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 20;
             }
         } else if tag == TAG_TYPE_II_TIMING {
@@ -90,7 +194,9 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 11] = block_payload[i..i + 11]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_ii_descriptor(descriptor, sink, env);
+                let source =
+                    section_source(block, DisplayIdTiming::TypeII, &mut positions.type_ii, None);
+                decode_type_ii_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 11;
             }
         } else if tag == TAG_TYPE_III_TIMING {
@@ -99,29 +205,43 @@ pub(super) fn process_data_blocks(
                 let descriptor: &[u8; 3] = block_payload[i..i + 3]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_iii_descriptor(descriptor, sink, env);
+                let source = section_source(
+                    block,
+                    DisplayIdTiming::TypeIII,
+                    &mut positions.type_iii,
+                    None,
+                );
+                decode_type_iii_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 3;
             }
         } else if tag == TAG_TYPE_IV_TIMING {
             // Revision byte bits 7:6 select the code space (0=DMT, 1=VIC, 2=HDMI VIC).
             let code_type = (revision >> 6) & 0x03;
-            decode_type_iv_block(block_payload, code_type, sink);
+            let position = &mut positions.type_iv;
+            decode_type_iv_block(block_payload, code_type, block, position, sink);
         } else if tag == TAG_VESA_VIDEO_TIMING {
-            decode_vesa_video_timing_block(block_payload, sink);
+            let position = &mut positions.vesa_timings;
+            decode_vesa_video_timing_block(block_payload, block, position, sink);
         } else if tag == TAG_CTA_VIDEO_TIMING {
-            decode_cta_video_timing_block(block_payload, sink);
+            let position = &mut positions.cta_timings;
+            decode_cta_video_timing_block(block_payload, block, position, sink);
         } else if tag == TAG_TYPE_V_TIMING {
             let mut i = 0;
             while i + 7 <= block_payload.len() {
                 let descriptor: &[u8; 7] = block_payload[i..i + 7]
                     .try_into()
                     .expect("slice length guaranteed by loop condition");
-                decode_type_v_descriptor(descriptor, sink);
+                let source =
+                    section_source(block, DisplayIdTiming::TypeV, &mut positions.type_v, None);
+                decode_type_v_descriptor(descriptor, &mut Sourced { sink, source });
                 i += 7;
             }
         } else if tag == TAG_TYPE_VI_TIMING {
             let mut i = 0;
             while i + 14 <= block_payload.len() {
+                let source =
+                    section_source(block, DisplayIdTiming::TypeVI, &mut positions.type_vi, None);
+                let sink = &mut Sourced { sink, source };
                 let consumed = decode_type_vi_descriptor(&block_payload[i..], sink, env);
                 if consumed == 0 {
                     break;
@@ -140,6 +260,7 @@ mod tests {
     use crate::model::capabilities::{
         DisplayCapabilities, RefreshRate, StaticContext, StaticDisplayCapabilities,
     };
+    use crate::model::prelude::Vec;
     // Without `std`, `vec!` is not in the prelude.
     #[cfg(feature = "alloc")]
     use alloc::vec;
@@ -186,7 +307,7 @@ mod tests {
         payload.extend_from_slice(&desc1);
         payload.extend_from_slice(&desc2);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 2);
         assert!(
             caps.supported_modes
@@ -205,7 +326,7 @@ mod tests {
         // A data block that claims a length extending past the payload boundary.
         let payload = [TAG_TYPE_I_TIMING, 0x00, 50]; // claims 50 bytes; 0 remain
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -220,7 +341,7 @@ mod tests {
         payload.extend_from_slice(&[TAG_TYPE_I_TIMING, 0x00, 20]);
         payload.extend_from_slice(&desc2);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
     }
@@ -234,7 +355,7 @@ mod tests {
         payload.extend_from_slice(&[TAG_TYPE_I_TIMING, 0x00, 20]);
         payload.extend_from_slice(&desc);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
     }
@@ -245,7 +366,7 @@ mod tests {
         let mut payload = vec![TAG_TYPE_II_TIMING, 0x00, 10];
         payload.extend_from_slice(&[0u8; 10]);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -260,7 +381,7 @@ mod tests {
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -292,7 +413,7 @@ mod tests {
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -307,7 +428,7 @@ mod tests {
         let payload = vec![TAG_TYPE_III_TIMING, 0x00, 3, byte0, 239, 59];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -321,7 +442,7 @@ mod tests {
         let payload = vec![TAG_TYPE_IV_TIMING, 0x00, 1, 0x09];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 800);
@@ -335,7 +456,7 @@ mod tests {
         let payload = vec![TAG_VESA_VIDEO_TIMING, 0x00, 2, 0x00, 0x01];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 800);
@@ -349,7 +470,7 @@ mod tests {
         let payload = vec![TAG_CTA_VIDEO_TIMING, 0x00, 1, 0x01];
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         assert_eq!(caps.supported_modes[0].as_ref().unwrap().width, 640);
     }
@@ -366,7 +487,7 @@ mod tests {
         payload.push(0x00); // reserved
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -400,7 +521,13 @@ mod tests {
         let mut payload = vec![TAG_V2_TYPE_VII_TIMING, 0x00, 20];
         payload.extend_from_slice(&descriptor);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            None,
+            &mut caps,
+            DecodeEnv::default(),
+        );
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
@@ -426,7 +553,13 @@ mod tests {
         payload.extend_from_slice(&desc_1080p60);
         payload.extend_from_slice(&desc_720p60);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            None,
+            &mut caps,
+            DecodeEnv::default(),
+        );
         assert_eq!(caps.supported_modes.len(), 2);
         assert!(
             caps.supported_modes
@@ -447,7 +580,7 @@ mod tests {
         let mut payload = vec![TAG_V2_TYPE_VII_TIMING, 0x00, 20];
         payload.extend_from_slice(&descriptor);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -458,7 +591,13 @@ mod tests {
         let mut payload = vec![TAG_TYPE_I_TIMING, 0x00, 20];
         payload.extend_from_slice(&desc);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            None,
+            &mut caps,
+            DecodeEnv::default(),
+        );
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -467,7 +606,13 @@ mod tests {
         // revision: code_type=DMT(0), TCS=0; payload [0x52] → 1920×1080@60.
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x00, 1, 0x52];
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            None,
+            &mut caps,
+            DecodeEnv::default(),
+        );
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
         assert_eq!(caps.supported_modes[0].height, 1080);
@@ -478,7 +623,13 @@ mod tests {
         // revision: code_type=DMT(0), TCS=1 (bit 3); payload [0x52, 0x00].
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x08, 2, 0x52, 0x00];
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            None,
+            &mut caps,
+            DecodeEnv::default(),
+        );
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(caps.supported_modes[0].width, 1920);
     }
@@ -487,7 +638,7 @@ mod tests {
     fn test_type_viii_not_decoded_on_v1_section() {
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x00, 1, 0x52];
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -496,7 +647,7 @@ mod tests {
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x40, 1, 0x01]; // VIC 1 = 640×480@60
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 640);
@@ -514,7 +665,13 @@ mod tests {
         d[5] = 59;
         payload.extend_from_slice(&d);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, DISPLAYID_V2, &mut caps, DecodeEnv::default());
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            None,
+            &mut caps,
+            DecodeEnv::default(),
+        );
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
@@ -532,7 +689,7 @@ mod tests {
         d[5] = 59;
         payload.extend_from_slice(&d);
         let mut caps = DisplayCapabilities::default();
-        process_data_blocks(&payload, 0x10, &mut caps, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -547,7 +704,7 @@ mod tests {
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -562,7 +719,7 @@ mod tests {
         payload.extend_from_slice(&descriptor);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -591,7 +748,7 @@ mod tests {
         payload.extend_from_slice(&descriptor);
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, 0x10, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 1920);
@@ -612,10 +769,218 @@ mod tests {
 
         let mut caps = StaticDisplayCapabilities::<16>::default();
         let mut ctx = StaticContext::new(&mut caps);
-        process_data_blocks(&payload, DISPLAYID_V2, &mut ctx, DecodeEnv::default());
+        process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
         assert_eq!(mode.width, 640);
         assert_eq!(mode.height, 480);
+    }
+
+    // -----------------------------------------------------------------------
+    // Sources
+    // -----------------------------------------------------------------------
+
+    /// Collects every mode pushed, without merging equal ones.
+    #[derive(Default)]
+    struct Collect(Vec<VideoMode>);
+
+    impl ModeSink for Collect {
+        fn push_mode(&mut self, mode: VideoMode) {
+            self.0.push(mode);
+        }
+        fn push_warning(&mut self, _: EdidWarning) {}
+    }
+
+    impl DataBlockSink for Collect {
+        fn cta_collection(&mut self, _: &[u8], _: u8, _: Option<u8>, _: DecodeEnv) {}
+    }
+
+    fn section(timing: DisplayIdTiming, block: u8, index: u8) -> Option<ModeSource> {
+        Some(ModeSource::DisplayId {
+            block,
+            container: DisplayIdContainer::Section,
+            timing,
+            index,
+            code: None,
+        })
+    }
+
+    /// Each detailed timing is sourced by its type and its position among the EDID block's
+    /// descriptors of that type, counted on across data blocks; a descriptor that decodes
+    /// to no mode (a null one) still takes its position.
+    #[test]
+    fn detailed_timings_are_sourced_by_type_and_position() {
+        let type_i_1080 = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0);
+        let type_i_1440 = make_type_i_descriptor(22118, 2560, 440, 80, 32, 1440, 41, 4, 5, 0);
+        // 1920×1080 @ 60 Hz, as `detailed.rs`' wire-byte tests decode them.
+        let type_ii = [
+            0x01, 0x3A, 0x00, 0x0C, 0xEF, 0x44, 0xA4, 0x37, 0x04, 0x2C, 0x14,
+        ];
+        let type_vi = [
+            0x14, 0x44, 0x02, 0x80, 0x87, 0x38, 0x84, 0x18, 0x58, 0x01, 0x2C, 0x2D, 0x04, 0x05,
+        ];
+        let mut payload = vec![TAG_TYPE_I_TIMING, 0, 40];
+        payload.extend_from_slice(&[0; 20]); // null: no mode
+        payload.extend_from_slice(&type_i_1080);
+        payload.extend_from_slice(&[TAG_TYPE_II_TIMING, 0, 11]);
+        payload.extend_from_slice(&type_ii);
+        payload.extend_from_slice(&[TAG_TYPE_I_TIMING, 0, 20]);
+        payload.extend_from_slice(&type_i_1440);
+        payload.extend_from_slice(&[TAG_TYPE_VI_TIMING, 0, 28]);
+        payload.extend_from_slice(&[0; 14]); // null: no mode
+        payload.extend_from_slice(&type_vi);
+
+        let mut sink = Collect::default();
+        process_data_blocks(&payload, 0x13, Some(2), &mut sink, DecodeEnv::default());
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                section(DisplayIdTiming::TypeI, 2, 1),
+                section(DisplayIdTiming::TypeII, 2, 0),
+                section(DisplayIdTiming::TypeI, 2, 2),
+                section(DisplayIdTiming::TypeVI, 2, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn type_vii_timings_are_sourced_by_position() {
+        let d = make_type_vii_descriptor_1080p60();
+        let mut payload = vec![TAG_V2_TYPE_VII_TIMING, 0, 40];
+        payload.extend_from_slice(&d);
+        payload.extend_from_slice(&d);
+        let mut sink = Collect::default();
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            Some(1),
+            &mut sink,
+            DecodeEnv::default(),
+        );
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                section(DisplayIdTiming::TypeVII, 1, 0),
+                section(DisplayIdTiming::TypeVII, 1, 1),
+            ]
+        );
+
+        // Without a block number, no source.
+        let mut sink = Collect::default();
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            None,
+            &mut sink,
+            DecodeEnv::default(),
+        );
+        assert!(sink.0.iter().all(|m| m.source.is_none()));
+    }
+
+    /// Short timings likewise: Type III and V in a version 1 section, Type IX in a version 2
+    /// one; a Type III descriptor with an undefined aspect ratio decodes to no mode and still
+    /// takes its position.
+    #[test]
+    fn short_timings_are_sourced_by_type_and_position() {
+        // 1920×1080 @ 60 Hz in each type; Type III 16:9 at 1280 wide is 1280×720.
+        let type_iii_1080 = [0x04, 239, 59];
+        let type_iii_undefined_aspect = [0x08, 239, 59];
+        let type_iii_720 = [0x04, 159, 59];
+        let type_v = [0x00, 0x7F, 0x07, 0x37, 0x04, 59, 0x00];
+        let mut payload = vec![TAG_TYPE_III_TIMING, 0, 6];
+        payload.extend_from_slice(&type_iii_undefined_aspect);
+        payload.extend_from_slice(&type_iii_1080);
+        payload.extend_from_slice(&[TAG_TYPE_V_TIMING, 0, 7]);
+        payload.extend_from_slice(&type_v);
+        payload.extend_from_slice(&[TAG_TYPE_III_TIMING, 0, 3]);
+        payload.extend_from_slice(&type_iii_720);
+        let mut sink = Collect::default();
+        process_data_blocks(&payload, 0x13, Some(3), &mut sink, DecodeEnv::default());
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                section(DisplayIdTiming::TypeIII, 3, 1),
+                section(DisplayIdTiming::TypeV, 3, 0),
+                section(DisplayIdTiming::TypeIII, 3, 2),
+            ]
+        );
+
+        let type_ix = [0x00, 0x7F, 0x07, 0x37, 0x04, 59];
+        let mut payload = vec![TAG_V2_TYPE_IX_TIMING, 0, 12];
+        payload.extend_from_slice(&type_ix);
+        payload.extend_from_slice(&type_ix);
+        let mut sink = Collect::default();
+        process_data_blocks(
+            &payload,
+            DISPLAYID_V2,
+            Some(1),
+            &mut sink,
+            DecodeEnv::default(),
+        );
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                section(DisplayIdTiming::TypeIX, 1, 0),
+                section(DisplayIdTiming::TypeIX, 1, 1),
+            ]
+        );
+    }
+
+    /// Coded timings count per type across data blocks too: the second Type IV block goes
+    /// on from the first, and the VESA bitmap between them counts its own bits.
+    #[test]
+    fn coded_timings_are_counted_per_type_across_data_blocks() {
+        let dmt = |id| Some(TimingCode::Dmt(crate::model::capabilities::DmtId::new(id)));
+        let coded = |timing, index, id| {
+            Some(ModeSource::DisplayId {
+                block: 2,
+                container: DisplayIdContainer::Section,
+                timing,
+                index,
+                code: dmt(id),
+            })
+        };
+        // Type IV (DMT codes): 0x52; VESA bitmap: bit 3, DMT 4; Type IV: 0x23.
+        let payload = [
+            TAG_TYPE_IV_TIMING,
+            0,
+            1,
+            0x52, //
+            TAG_VESA_VIDEO_TIMING,
+            0,
+            1,
+            0x08, //
+            TAG_TYPE_IV_TIMING,
+            0,
+            1,
+            0x23,
+        ];
+        let mut sink = Collect::default();
+        process_data_blocks(&payload, 0x13, Some(2), &mut sink, DecodeEnv::default());
+        let sources: Vec<_> = sink.0.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                coded(DisplayIdTiming::TypeIV, 0, 0x52),
+                coded(DisplayIdTiming::VesaTimings, 3, 4),
+                coded(DisplayIdTiming::TypeIV, 1, 0x23),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_section_source_past_position_255_is_none() {
+        let mut position = 255;
+        let source = section_source(Some(1), DisplayIdTiming::TypeI, &mut position, None);
+        assert_eq!(source, section(DisplayIdTiming::TypeI, 1, 255));
+        assert_eq!(
+            section_source(Some(1), DisplayIdTiming::TypeI, &mut position, None),
+            None
+        );
+        assert_eq!(position, 257);
     }
 }

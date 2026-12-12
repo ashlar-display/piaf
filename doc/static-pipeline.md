@@ -152,10 +152,11 @@ pub trait ModeSink {
 says (the same width, height and scan, the rate to the hertz, and the frame total), as
 `DisplayCapabilities` does: the first entry for a given mode is kept, unless a later one is a
 DTD and the entry is not, has a timing (a pixel clock) and the entry has none, or both have
-a timing and only the later one has a source, in which case the later one takes its place. So a DTD takes over an earlier established, standard or
-SVD entry for its mode, and an established timing's DMT timing takes over an earlier standard
-timing known by its size and rate only, and a VIC takes over a standard timing's DMT entry
-for its mode, keeping `ModeSource::Vic`.
+a timing and only the later one has a source, in which case the later one takes its place.
+So a DTD takes over an earlier established, standard or SVD entry for its mode, and a DMT or
+VIC timing takes over an earlier standard timing known by its size and rate only; of two
+entries that both have a timing and a source (a standard timing's DMT entry and VIC 16),
+the first is kept. The architecture document works through these cases.
 
 ### Pre-built statics
 

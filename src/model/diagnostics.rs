@@ -1,5 +1,6 @@
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use display_types::ParseWarning;
+use display_types::{ModeSource, TimingCode};
 
 /// A non-fatal condition encountered while parsing or processing an EDID block.
 ///
@@ -391,6 +392,46 @@ pub enum EdidWarning {
         /// Vertical sync width as stored, in lines.
         v_sync_width: u16,
     },
+    /// A coded declaration's code names no timing in its table (a VIC piaf's table does not
+    /// list): no mode is decoded for it. The VIC keeps its entry in
+    /// `Cea861Capabilities::vics`, so later SVDs keep the positions piaf read them at.
+    ///
+    /// piaf reads an SVD byte's bits 6:0 as the VIC, and a byte whose bits 6:0 are 0 (00h or
+    /// 80h) as a prefix whose next byte is the VIC. Bits 6:0 always name a listed VIC, so
+    /// today this warning is reported only for a VIC read after such a prefix; a byte of 0
+    /// never reaches it, and the bytes 81h–FFh are read as VICs 1–127, not as the VICs and
+    /// reserved codes they are.
+    ///
+    /// No mode for such a code is what Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:6092`–
+    /// `:6099`, and `:4666`–`:4671` for the 4:2:0 block), NVIDIA's driver (open-gpu-kernel-modules
+    /// `a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_861.c:632`–`:633`), the X server
+    /// (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:989`–`:993`), libdisplay-info
+    /// (`548330bca9bd`, `cta-vic.c:9`–`:11`) and edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-cta-block.cpp:614`–`:616`) all do.
+    ///
+    /// Reported for SVDs and YCbCr 4:2:0 Video Data Block VICs.
+    #[error("{} names no known timing; no mode decoded", CodedPlace(*.code, *.mode_source))]
+    UnknownTimingCode {
+        /// The code as the declaration carries it.
+        code: TimingCode,
+        /// The declaration's source, which holds the code too; `None` when it was decoded
+        /// without a block number, as a mode's source is. (Not `source`: `thiserror` reads a
+        /// field of that name as the error's cause.)
+        mode_source: Option<ModeSource>,
+    },
+}
+
+/// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its
+/// source (`block 1, SVD 3 (VIC 255)`), or without one its code (`VIC 255`).
+struct CodedPlace(TimingCode, Option<ModeSource>);
+
+impl core::fmt::Display for CodedPlace {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.1 {
+            Some(source) => source.fmt(f),
+            None => self.0.fmt(f),
+        }
+    }
 }
 
 /// Where a misplaced HF-EEODB was found, for [`EdidWarning::HfEeodbMisplaced`]'s message.

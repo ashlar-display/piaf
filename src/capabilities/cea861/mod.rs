@@ -32,10 +32,10 @@ use crate::capabilities::base::timings::{decode_dtd_slot_into_sink, is_timing_de
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::StaticContext;
-#[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::VideoMode;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::merge_mode;
+use crate::model::capabilities::{CtaVicCounts, ModeSource, TimingCode, Vic};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
@@ -44,7 +44,7 @@ use crate::model::extension::StaticExtensionHandler;
 use crate::model::extension::{ExtensionHandler, HandlerContext};
 use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::prelude::{Arc, Vec};
+use crate::model::prelude::Vec;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use audio::parse_audio_data_block;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -64,11 +64,24 @@ use extended_blocks::{
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 use hdmi_vsdb::parse_hdmi_vsdb;
+#[cfg(any(feature = "alloc", feature = "std"))]
+use {
+    crate::capabilities::displayid::displayid_source,
+    crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming},
+};
 /// Processes a CEA-861 extension block (tag `0x02`).
 ///
 /// An HF-EEODB counts only in the EDID's block 1, so the handler needs the blocks' EDID
-/// numbers to read it ([`HandlerContext::block_number`]): the capability pipelines pass
-/// them; [`ExtensionHandler::process`] called directly does not, and then leaves
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " numbers to read it ([`HandlerContext::block_number`]): the capability pipelines pass
+ them; [`ExtensionHandler::process`] called directly does not, and then leaves"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " numbers to read it (`HandlerContext::block_number`): the capability pipelines pass
+ them; `ExtensionHandler::process` called directly does not, and then leaves"
+)]
 /// `hf_eeodb_extension_count` `None` and does not check where an HF-EEODB sits.
 #[derive(Debug)]
 pub struct Cea861Handler;
@@ -88,7 +101,8 @@ impl ExtensionHandler for Cea861Handler {
         &self,
         blocks: &[&[u8; 128]],
         caps: &mut DisplayCapabilities,
-        warnings: &mut Vec<ParseWarning>,
+        // Unused: warnings go straight into `caps`, in the order found.
+        _warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
         let env = ctx.env();
@@ -125,7 +139,6 @@ impl ExtensionHandler for Cea861Handler {
                     CollectionPlace::CtaBlock(block),
                     caps,
                     &mut cea_caps,
-                    warnings,
                     env,
                 );
             }
@@ -168,9 +181,9 @@ pub(crate) fn parse_cea861_data_block_collection(
     place: CollectionPlace,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
-    warnings: &mut Vec<ParseWarning>,
     env: DecodeEnv,
 ) {
+    let mut positions = CtaDisplayIdPositions::default();
     let mut i = 0;
     while i < collection.len() {
         let first = i == 0;
@@ -186,7 +199,7 @@ pub(crate) fn parse_cea861_data_block_collection(
         i += 1;
 
         if i + length > collection.len() {
-            warnings.push(Arc::new(EdidWarning::MalformedDataBlock));
+            caps.push_warning(EdidWarning::MalformedDataBlock);
             break;
         }
 
@@ -199,7 +212,7 @@ pub(crate) fn parse_cea861_data_block_collection(
                     .audio_descriptors
                     .extend(parse_audio_data_block(block_data));
             }
-            0x02 => handle_video_data_block(block_data, caps, cea_caps),
+            0x02 => handle_video_data_block(block_data, place.block(), caps, cea_caps),
             0x03 => {
                 // Vendor-Specific Data Block: dispatch by OUI.
                 if cea_caps.hdmi_vsdb.is_none() {
@@ -222,9 +235,10 @@ pub(crate) fn parse_cea861_data_block_collection(
             }
             0x07 => {
                 if block_data.first() == Some(&EXT_TAG_HF_EEODB) {
-                    check_hf_eeodb_place(place, first, warnings);
+                    check_hf_eeodb_place(place, first, caps);
                 }
-                handle_extended_tag_block(block_data, caps, cea_caps, env);
+                let block = place.block();
+                handle_extended_tag_block(block_data, block, &mut positions, caps, cea_caps, env);
             }
             _ => {}
         }
@@ -240,22 +254,58 @@ pub(crate) fn parse_cea861_data_block_collection(
 pub(crate) enum CollectionPlace {
     /// A CTA-861 extension block, with its EDID block number when the caller knows it.
     CtaBlock(Option<u8>),
-    /// A DisplayID CTA block (`0x81`).
-    DisplayId,
+    /// A DisplayID CTA block (`0x81`), with the EDID block number of the DisplayID
+    /// extension holding it when the caller knows it.
+    DisplayId(Option<u8>),
+}
+
+#[cfg(any(feature = "alloc", feature = "std"))]
+impl CollectionPlace {
+    /// The EDID block the collection sits in, for the sources of its declarations: `None`
+    /// when the caller does not know it. A declaration without a block has no source.
+    fn block(self) -> Option<u8> {
+        match self {
+            Self::CtaBlock(block) | Self::DisplayId(block) => block,
+        }
+    }
 }
 
 /// Warns about an HF-EEODB anywhere but the first data block of block 1, where it declares
 /// nothing ([`crate::parser::hf_eeodb_extension_count`]). Without a block number the place
 /// is unknown, and nothing is said.
 #[cfg(any(feature = "alloc", feature = "std"))]
-fn check_hf_eeodb_place(place: CollectionPlace, first: bool, warnings: &mut Vec<ParseWarning>) {
+fn check_hf_eeodb_place(place: CollectionPlace, first: bool, caps: &mut DisplayCapabilities) {
     let block = match place {
         CollectionPlace::CtaBlock(None) => return,
         CollectionPlace::CtaBlock(Some(1)) if first => return,
         CollectionPlace::CtaBlock(block) => block,
-        CollectionPlace::DisplayId => None,
+        CollectionPlace::DisplayId(_) => None,
     };
-    warnings.push(Arc::new(EdidWarning::HfEeodbMisplaced { block }));
+    caps.push_warning(EdidWarning::HfEeodbMisplaced { block });
+}
+
+/// Where the next DisplayID timing of each type carried in CTA data blocks (T7VTDB, T8VTDB,
+/// T10VTDB) sits in one data block collection, a CTA extension's or a DisplayID CTA block's:
+/// the `index` of its source, counted across the collection's data blocks of the type. A
+/// T7VTDB holds one descriptor, and counts whether or not it decodes; a T8VTDB counts each
+/// code it reads, a T10VTDB each descriptor.
+#[cfg(any(feature = "alloc", feature = "std"))]
+#[derive(Default)]
+struct CtaDisplayIdPositions {
+    type_vii: usize,
+    type_viii: usize,
+    type_x: usize,
+}
+
+/// [`displayid_source`] for a DisplayID timing carried in a CTA data block.
+#[cfg(any(feature = "alloc", feature = "std"))]
+fn cta_displayid_source(
+    block: Option<u8>,
+    timing: DisplayIdTiming,
+    position: &mut usize,
+) -> Option<ModeSource> {
+    let container = DisplayIdContainer::CtaDataBlock;
+    displayid_source(block, container, timing, position, None)
 }
 
 /// Adds `mode` to `modes` by the "Merging" rule (`merge_mode`).
@@ -269,9 +319,13 @@ fn push_mode_dedup(modes: &mut Vec<VideoMode>, mode: VideoMode) {
 /// Standard SVD: 1 byte; bits 6:0 = VIC (1–127), bit 7 = native flag.
 /// Extended SVD (CTA-861-G+): if bits 6:0 == 0, the *next* byte is the full VIC number
 /// (128–255); bit 7 of the first byte = native flag.
+///
+/// Each mode's source is [`ModeSource::Svd`], its `index` the SVD's position in
+/// `cea_caps.vics`; no source without a `block`, or past position 255.
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn handle_video_data_block(
     block_data: &[u8],
+    block: Option<u8>,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
 ) {
@@ -296,12 +350,44 @@ fn handle_video_data_block(
         };
         j += 1;
 
+        let source = cta_vic_source(block, cea_caps.vics.len(), vic, |block, index, vic| {
+            ModeSource::Svd { block, index, vic }
+        });
         cea_caps.vics.push((vic, native));
 
-        if let Some(mode) = vic_to_mode(vic) {
-            push_mode_dedup(&mut caps.supported_modes, mode);
+        match vic_declaration(vic, source) {
+            Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
+            Err(warning) => caps.push_warning(warning),
         }
     }
+}
+
+/// The mode a declared VIC names, with the declaration's `source`; for a VIC the table does
+/// not list, no mode but [`EdidWarning::UnknownTimingCode`].
+fn vic_declaration(vic: u8, source: Option<ModeSource>) -> Result<VideoMode, EdidWarning> {
+    match vic_to_mode(vic) {
+        Some(mut mode) => {
+            mode.source = source;
+            Ok(mode)
+        }
+        None => Err(EdidWarning::UnknownTimingCode {
+            code: TimingCode::Vic(Vic::new(u16::from(vic))),
+            mode_source: source,
+        }),
+    }
+}
+
+/// The source of a VIC declared at `position` in its list (`vics` or `y420_vics`), built
+/// by `variant`: `None` without a `block`, or when `position` does not fit the source's
+/// `u8` index.
+fn cta_vic_source(
+    block: Option<u8>,
+    position: usize,
+    vic: u8,
+    variant: fn(u8, u8, Vic) -> ModeSource,
+) -> Option<ModeSource> {
+    let index = u8::try_from(position).ok()?;
+    Some(variant(block?, index, Vic::new(u16::from(vic))))
 }
 
 /// Decodes a CTA-861 Extended Tag Data Block (`tag = 0x07`): the first payload byte is
@@ -309,6 +395,8 @@ fn handle_video_data_block(
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn handle_extended_tag_block(
     block_data: &[u8],
+    block: Option<u8>,
+    positions: &mut CtaDisplayIdPositions,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
     env: DecodeEnv,
@@ -328,7 +416,9 @@ fn handle_extended_tag_block(
             cea_caps.vesa_display_device = parse_vesa_display_device(&block_data[1..]);
         }
         Some(EXT_TAG_VTB_EXT) => {
-            if let Some(vtb) = parse_vtb_ext(&block_data[1..], env, &mut |w| caps.push_warning(w)) {
+            if let Some(vtb) =
+                parse_vtb_ext(&block_data[1..], block, env, &mut |w| caps.push_warning(w))
+            {
                 for timing in &vtb.timings {
                     push_mode_dedup(&mut caps.supported_modes, timing.clone());
                 }
@@ -353,10 +443,16 @@ fn handle_extended_tag_block(
             cea_caps.video_format_preferences = parse_video_format_preferences(block_data);
         }
         Some(EXT_TAG_Y420_VIDEO) => {
+            // Each VIC's source counts its position in `y420_vics`, as for an SVD in `vics`.
             let vics = parse_y420_vdb(block_data);
-            for &vic in &vics {
-                if let Some(mode) = vic_to_mode(vic) {
-                    push_mode_dedup(&mut caps.supported_modes, mode);
+            let start = cea_caps.y420_vics.len();
+            for (i, &vic) in vics.iter().enumerate() {
+                let source = cta_vic_source(block, start + i, vic, |block, index, vic| {
+                    ModeSource::Y420Vdb { block, index, vic }
+                });
+                match vic_declaration(vic, source) {
+                    Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
+                    Err(warning) => caps.push_warning(warning),
                 }
             }
             cea_caps.y420_vics.extend(vics);
@@ -378,13 +474,18 @@ fn handle_extended_tag_block(
                 .extend(parse_speaker_location(block_data));
         }
         Some(EXT_TAG_T7VTDB) => {
-            if let Some(t7) = parse_t7vtdb(&block_data[1..], env, &mut |w| caps.push_warning(w)) {
+            let source =
+                cta_displayid_source(block, DisplayIdTiming::TypeVII, &mut positions.type_vii);
+            let warn = &mut |w| caps.push_warning(w);
+            if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
                 push_mode_dedup(&mut caps.supported_modes, t7.mode.clone());
                 cea_caps.t7_vtdb.push(t7);
             }
         }
         Some(EXT_TAG_T8VTDB) => {
-            if let Some(t8) = parse_t8vtdb(&block_data[1..]) {
+            let position = &mut positions.type_viii;
+            let warn = &mut |w| caps.push_warning(w);
+            if let Some(t8) = parse_t8vtdb(&block_data[1..], block, position, warn) {
                 for mode in &t8.timings {
                     push_mode_dedup(&mut caps.supported_modes, mode.clone());
                 }
@@ -394,7 +495,10 @@ fn handle_extended_tag_block(
         Some(EXT_TAG_T10VTDB) => {
             if let Some(t10) = parse_t10vtdb(&block_data[1..]) {
                 for entry in &t10.entries {
-                    let mode = VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
+                    let mut mode =
+                        VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
+                    mode.source =
+                        cta_displayid_source(block, DisplayIdTiming::TypeX, &mut positions.type_x);
                     push_mode_dedup(&mut caps.supported_modes, mode);
                 }
                 cea_caps.t10_vtdb.push(t10);
@@ -420,14 +524,23 @@ fn handle_extended_tag_block(
 /// [`VideoMode`][crate::VideoMode] entries from VICs and timing data blocks. Reused
 /// from both the CEA-861 extension static path and the DisplayID 2.x CTA DisplayID
 /// block (tag `0x81`) static path.
+///
+/// An SVD's or Y420 VDB VIC's source counts its position from `counts`, the VICs the
+/// collections before this one declared, as the alloc pipeline counts positions in
+/// `vics` and `y420_vics` (see `CtaVicCounts`); `counts` is advanced by this collection's
+/// VICs.
 pub(crate) fn cea861_collection_into_sink(
     collection: &[u8],
+    block: Option<u8>,
+    counts: &mut CtaVicCounts,
     sink: &mut dyn ModeSink,
     env: DecodeEnv,
 ) {
     // Only VTB-EXT carries DTDs here, and it is decoded in alloc builds only.
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     let _ = env;
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    let mut positions = CtaDisplayIdPositions::default();
     let mut i = 0;
     while i < collection.len() {
         let header = collection[i];
@@ -467,8 +580,13 @@ pub(crate) fn cea861_collection_into_sink(
                 };
                 j += 1;
 
-                if let Some(mode) = vic_to_mode(vic) {
-                    sink.push_mode(mode);
+                let source = cta_vic_source(block, counts.svds, vic, |block, index, vic| {
+                    ModeSource::Svd { block, index, vic }
+                });
+                counts.svds += 1;
+                match vic_declaration(vic, source) {
+                    Ok(mode) => sink.push_mode(mode),
+                    Err(warning) => sink.push_warning(warning),
                 }
             }
         } else if tag == 0x07 {
@@ -477,7 +595,7 @@ pub(crate) fn cea861_collection_into_sink(
             match block_data.first().copied() {
                 Some(EXT_TAG_VTB_EXT) => {
                     let mut found = Vec::new();
-                    let vtb = parse_vtb_ext(&block_data[1..], env, &mut |w| found.push(w));
+                    let vtb = parse_vtb_ext(&block_data[1..], block, env, &mut |w| found.push(w));
                     for w in found {
                         sink.push_warning(w);
                     }
@@ -489,20 +607,29 @@ pub(crate) fn cea861_collection_into_sink(
                 }
                 Some(EXT_TAG_Y420_VIDEO) => {
                     for &vic in &parse_y420_vdb(block_data) {
-                        if let Some(mode) = vic_to_mode(vic) {
-                            sink.push_mode(mode);
+                        let source =
+                            cta_vic_source(block, counts.y420_vics, vic, |block, index, vic| {
+                                ModeSource::Y420Vdb { block, index, vic }
+                            });
+                        counts.y420_vics += 1;
+                        match vic_declaration(vic, source) {
+                            Ok(mode) => sink.push_mode(mode),
+                            Err(warning) => sink.push_warning(warning),
                         }
                     }
                 }
                 Some(EXT_TAG_T7VTDB) => {
-                    if let Some(t7) =
-                        parse_t7vtdb(&block_data[1..], env, &mut |w| sink.push_warning(w))
-                    {
+                    let position = &mut positions.type_vii;
+                    let source = cta_displayid_source(block, DisplayIdTiming::TypeVII, position);
+                    let warn = &mut |w| sink.push_warning(w);
+                    if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
                         sink.push_mode(t7.mode);
                     }
                 }
                 Some(EXT_TAG_T8VTDB) => {
-                    if let Some(t8) = parse_t8vtdb(&block_data[1..]) {
+                    let position = &mut positions.type_viii;
+                    let warn = &mut |w| sink.push_warning(w);
+                    if let Some(t8) = parse_t8vtdb(&block_data[1..], block, position, warn) {
                         for mode in t8.timings {
                             sink.push_mode(mode);
                         }
@@ -511,12 +638,12 @@ pub(crate) fn cea861_collection_into_sink(
                 Some(EXT_TAG_T10VTDB) => {
                     if let Some(t10) = parse_t10vtdb(&block_data[1..]) {
                         for entry in &t10.entries {
-                            sink.push_mode(VideoMode::new(
-                                entry.width,
-                                entry.height,
-                                entry.refresh_hz,
-                                false,
-                            ));
+                            let position = &mut positions.type_x;
+                            let mut mode =
+                                VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
+                            mode.source =
+                                cta_displayid_source(block, DisplayIdTiming::TypeX, position);
+                            sink.push_mode(mode);
                         }
                     }
                 }
@@ -537,6 +664,7 @@ pub(crate) fn cea861_process_into_sink(
     ext: &[u8; 128],
     sink: &mut dyn ModeSink,
     block: Option<u8>,
+    counts: &mut CtaVicCounts,
     env: DecodeEnv,
 ) {
     let dtd_offset = ext[2] as usize;
@@ -547,7 +675,7 @@ pub(crate) fn cea861_process_into_sink(
     };
 
     if collection_end > 4 {
-        cea861_collection_into_sink(&ext[4..collection_end], sink, env);
+        cea861_collection_into_sink(&ext[4..collection_end], block, counts, sink, env);
     }
 
     // Parse Detailed Timing Descriptors.
@@ -572,10 +700,12 @@ impl StaticExtensionHandler for Cea861Handler {
 
     fn process(&self, blocks: &[&[u8; 128]], ctx: &mut StaticContext<'_>) {
         let env = ctx.env();
+        let mut counts = ctx.cta_vic_counts();
         for (i, ext) in blocks.iter().enumerate() {
             let block = ctx.block_number(i);
-            cea861_process_into_sink(ext, ctx, block, env);
+            cea861_process_into_sink(ext, ctx, block, &mut counts, env);
         }
+        ctx.set_cta_vic_counts(counts);
     }
 }
 
@@ -594,6 +724,19 @@ mod test_static {
     #[test]
     fn test_static_handler_tag() {
         assert_eq!(StaticExtensionHandler::tag(&Cea861Handler), 0x02);
+    }
+
+    /// A VIC's source holds its position up to 255, the last a `u8` index holds; past it,
+    /// and without a block number, there is no source (the position is not wrapped).
+    #[test]
+    fn cta_vic_source_has_no_source_past_position_255() {
+        let svd = |block, index, vic| ModeSource::Svd { block, index, vic };
+        assert_eq!(
+            cta_vic_source(Some(1), 255, 16, svd),
+            Some(svd(1, 255, Vic::new(16)))
+        );
+        assert_eq!(cta_vic_source(Some(1), 256, 16, svd), None);
+        assert_eq!(cta_vic_source(None, 0, 16, svd), None);
     }
 }
 
@@ -652,7 +795,7 @@ mod tests {
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut warnings);
 
         assert!(
-            warnings
+            caps.warnings
                 .iter()
                 .any(|w| (**w).downcast_ref::<EdidWarning>()
                     == Some(&EdidWarning::MalformedDataBlock))
@@ -813,7 +956,13 @@ mod tests {
         assert_eq!(caps.supported_modes[0].h_blank, Some(144));
 
         let mut sink = Collect::default();
-        cea861_process_into_sink(&ext, &mut sink, Some(1), DecodeEnv::default());
+        cea861_process_into_sink(
+            &ext,
+            &mut sink,
+            Some(1),
+            &mut CtaVicCounts::default(),
+            DecodeEnv::default(),
+        );
         assert_eq!(sink.0, [ambiguous]);
         assert_eq!(sink.1[0].h_blank, Some(144));
     }
@@ -842,7 +991,13 @@ mod tests {
         assert!(caps.supported_modes.iter().any(|m| m.h_blank == Some(272)));
 
         let mut sink = Collect::default();
-        cea861_process_into_sink(&ext, &mut sink, Some(1), DecodeEnv::default());
+        cea861_process_into_sink(
+            &ext,
+            &mut sink,
+            Some(1),
+            &mut CtaVicCounts::default(),
+            DecodeEnv::default(),
+        );
         assert_eq!(sink.0, [ambiguous]);
         assert!(sink.1.iter().any(|m| m.h_blank == Some(272)));
     }
@@ -952,6 +1107,77 @@ mod tests {
 
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
         assert!(cea.vics.is_empty());
+    }
+
+    /// A VIC the table does not list gives no mode and an `UnknownTimingCode` warning with
+    /// its source, in both pipelines, and keeps its entry in `vics`, so the next SVD's index
+    /// counts it.
+    ///
+    /// The bytes are read by today's SVD reader, which takes `0x80` as a prefix to a VIC in
+    /// the next byte: `0x80 0xFF` is one SVD, VIC 255, and the reserved byte `0x80` loses its
+    /// own position. Read one byte at a time these are two SVDs naming no timing; the
+    /// SVD-reading fix rewrites this test.
+    #[test]
+    fn unknown_vics_warn_and_keep_their_place() {
+        use crate::alloc::string::ToString;
+        use crate::model::options::DecodeOptions;
+        let mut ext = [0u8; 128];
+        ext[0] = 0x02;
+        ext[1] = 3;
+        ext[2] = 13;
+        // SVDs: VIC 16, then `0x80 0xFF` (read as VIC 255, native), then VIC 4.
+        ext[4] = (2 << 5) | 4;
+        ext[5..9].copy_from_slice(&[16, 0x80, 0xFF, 4]);
+        // YCbCr 4:2:0 Video Data Block: `0x80 0xFE` (VIC 254).
+        ext[9] = (7 << 5) | 3;
+        ext[10..13].copy_from_slice(&[0x0E, 0x80, 0xFE]);
+
+        let svd = |index, vic| ModeSource::Svd {
+            block: 1,
+            index,
+            vic: Vic::new(vic),
+        };
+        let unknown = |source: ModeSource| EdidWarning::UnknownTimingCode {
+            code: TimingCode::Vic(source.vic().unwrap()),
+            mode_source: Some(source),
+        };
+        let warnings = [
+            unknown(svd(1, 255)),
+            unknown(ModeSource::Y420Vdb {
+                block: 1,
+                index: 0,
+                vic: Vic::new(254),
+            }),
+        ];
+        let sources = [Some(svd(0, 16)), Some(svd(2, 4))];
+
+        let mut caps = DisplayCapabilities::default();
+        let ctx = HandlerContext::new(DecodeOptions::new(), &[1]);
+        Cea861Handler.process_in_context(&[&ext], &mut caps, &mut Vec::new(), &ctx);
+        let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+        assert_eq!(cea.vics, vec![(16, false), (255, true), (4, false)]);
+        assert_eq!(cea.y420_vics, vec![254]);
+        assert_eq!(edid_warnings(&caps), warnings);
+        assert!(caps.supported_modes.iter().map(|m| m.source).eq(sources));
+
+        let mut sink = Collect::default();
+        let mut counts = CtaVicCounts::default();
+        cea861_process_into_sink(&ext, &mut sink, Some(1), &mut counts, DecodeEnv::default());
+        assert_eq!(sink.0, warnings);
+        assert!(sink.1.iter().map(|m| m.source).eq(sources));
+
+        assert_eq!(
+            warnings[0].to_string(),
+            "block 1, SVD 2 (VIC 255) names no known timing; no mode decoded"
+        );
+        let without_block = EdidWarning::UnknownTimingCode {
+            code: TimingCode::Vic(Vic::new(0)),
+            mode_source: None,
+        };
+        assert_eq!(
+            without_block.to_string(),
+            "VIC 0 names no known timing; no mode decoded"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 mod metadata;
 mod timing;
 
+use crate::capabilities::cea861::cea861_collection_into_sink;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::StaticContext;
@@ -10,13 +11,14 @@ use crate::model::diagnostics::ParseWarning;
 use crate::model::extension::StaticExtensionHandler;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
+use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::prelude::{Arc, Vec};
+use crate::model::prelude::Vec;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 use metadata::scan_all_metadata_blocks;
-pub(crate) use timing::decode_type_vii_descriptor_to_mode;
-use timing::process_data_blocks;
+use timing::{DataBlockSink, process_data_blocks};
+pub(crate) use timing::{decode_type_vii_descriptor_to_mode, displayid_source};
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use display_types::{DisplayIdCapabilities, DisplayIdImageSize, ImageSizeUnit};
@@ -175,7 +177,8 @@ impl ExtensionHandler for DisplayIdHandler {
         &self,
         blocks: &[&[u8; 128]],
         caps: &mut DisplayCapabilities,
-        warnings: &mut Vec<ParseWarning>,
+        // Unused: warnings go straight into `caps`, in the order found.
+        _warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
         let env = ctx.env();
@@ -188,7 +191,7 @@ impl ExtensionHandler for DisplayIdHandler {
         match version {
             DISPLAYID_V1_MIN..=DISPLAYID_V1_MAX | DISPLAYID_V2 => {}
             v => {
-                warnings.push(Arc::new(EdidWarning::DisplayIdVersionUnknown(v)));
+                caps.push_warning(EdidWarning::DisplayIdVersionUnknown(v));
                 return;
             }
         }
@@ -196,10 +199,10 @@ impl ExtensionHandler for DisplayIdHandler {
         // Validate extension count vs actual number of continuation blocks.
         let actual_continuation = blocks.len().saturating_sub(1);
         if extension_count as usize != actual_continuation {
-            warnings.push(Arc::new(EdidWarning::DisplayIdExtensionCountMismatch {
+            caps.push_warning(EdidWarning::DisplayIdExtensionCountMismatch {
                 declared: extension_count,
                 found: actual_continuation.min(u8::MAX as usize) as u8,
-            }));
+            });
         }
 
         // Build rich capabilities locally; metadata decoders may populate fields on it
@@ -208,16 +211,48 @@ impl ExtensionHandler for DisplayIdHandler {
         let mut did = DisplayIdCapabilities::new(version, product_type);
 
         // Process data blocks from all fragments.
-        for block in blocks {
+        for (i, block) in blocks.iter().enumerate() {
             if let Some(w) = check_displayid_section(block) {
-                warnings.push(Arc::new(w));
+                caps.push_warning(w);
             }
             let payload = fragment_payload(block);
-            process_data_blocks(payload, version, caps, env);
-            scan_all_metadata_blocks(payload, version, caps, &mut did, warnings, env);
+            process_data_blocks(payload, version, ctx.block_number(i), caps, env);
+            scan_all_metadata_blocks(payload, version, caps, &mut did);
         }
 
         caps.set_extension_data(0x70, did);
+    }
+}
+
+/// The alloc pipeline decodes a CTA DisplayID block as the CTA-861 handler decodes an
+/// extension: its VICs into `Cea861Capabilities`, its metadata, modes and warnings.
+#[cfg(any(feature = "alloc", feature = "std"))]
+impl DataBlockSink for DisplayCapabilities {
+    fn cta_collection(
+        &mut self,
+        collection: &[u8],
+        revision: u8,
+        block: Option<u8>,
+        env: DecodeEnv,
+    ) {
+        metadata::decode_v2_cta_displayid_block(collection, revision, block, self, env);
+    }
+}
+
+/// The static pipeline decodes a CTA DisplayID block's modes and warnings only. Its VICs
+/// are numbered on from the context's counts, as the alloc pipeline appends them to
+/// `Cea861Capabilities::vics` (see `CtaVicCounts`).
+impl DataBlockSink for StaticContext<'_> {
+    fn cta_collection(
+        &mut self,
+        collection: &[u8],
+        _revision: u8,
+        block: Option<u8>,
+        env: DecodeEnv,
+    ) {
+        let mut counts = self.cta_vic_counts();
+        cea861_collection_into_sink(collection, block, &mut counts, self, env);
+        self.set_cta_vic_counts(counts);
     }
 }
 
@@ -255,11 +290,12 @@ impl StaticExtensionHandler for DisplayIdHandler {
 
         // Process data blocks from all fragments.
         let env = ctx.env();
-        for block in blocks {
+        for (i, block) in blocks.iter().enumerate() {
             if let Some(w) = check_displayid_section(block) {
                 ctx.push_warning(w);
             }
-            process_data_blocks(fragment_payload(block), version, ctx, env);
+            let number = ctx.block_number(i);
+            process_data_blocks(fragment_payload(block), version, number, ctx, env);
         }
     }
 }
@@ -445,8 +481,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(warnings.len(), 1);
-        let w = (*warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings.len(), 1);
+        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(*w, EdidWarning::DisplayIdVersionUnknown(0x05));
     }
 
@@ -459,8 +495,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(warnings.len(), 1);
-        let w = (*warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings.len(), 1);
+        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(
             *w,
             EdidWarning::DisplayIdExtensionCountMismatch {
@@ -476,7 +512,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(warnings.is_empty());
+        assert!(caps.warnings.is_empty());
     }
 
     #[test]
@@ -488,7 +524,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(warnings.is_empty());
+        assert!(caps.warnings.is_empty());
         let did = caps
             .get_extension_data::<DisplayIdCapabilities>(0x70)
             .unwrap();
@@ -519,7 +555,11 @@ mod tests {
             &mut warnings,
         );
 
-        assert!(warnings.is_empty(), "unexpected warnings: {:?}", warnings);
+        assert!(
+            caps.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            caps.warnings
+        );
         assert_eq!(caps.supported_modes.len(), 2);
         assert!(
             caps.supported_modes
@@ -540,7 +580,11 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(warnings.is_empty(), "unexpected warnings: {:?}", warnings);
+        assert!(
+            caps.warnings.is_empty(),
+            "unexpected warnings: {:?}",
+            caps.warnings
+        );
     }
 
     #[test]
@@ -556,8 +600,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(warnings.len(), 1, "expected exactly one warning");
-        let w = (*warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings.len(), 1, "expected exactly one warning");
+        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(*w, EdidWarning::DisplayIdChecksumMismatch);
     }
 
@@ -607,6 +651,65 @@ mod tests {
         make_displayid_block(DISPLAYID_V2, &data_block)
     }
 
+    /// A CTA DisplayID block is decoded once, at its place: each of its warnings is reported
+    /// once, the same in both pipelines (the alloc pipeline used to decode it for its modes and
+    /// again for its metadata, and report each warning twice).
+    #[test]
+    fn test_cta_displayid_block_warnings_are_reported_once() {
+        // A Video Data Block with 80h FFh (VIC 255, which the table does not list), then a
+        // data block header claiming 8 bytes where none are left.
+        let mut data_block = vec![TAG_V2_CTA_DISPLAYID, 0x00, 4];
+        data_block.extend_from_slice(&[(2 << 5) | 2, 0x80, 0xFF, (1 << 5) | 8]);
+        let block = make_displayid_block(DISPLAYID_V2, &data_block);
+        let expected = [
+            EdidWarning::UnknownTimingCode {
+                code: crate::model::capabilities::TimingCode::Vic(
+                    crate::model::capabilities::Vic::new(255),
+                ),
+                mode_source: None,
+            },
+            EdidWarning::MalformedDataBlock,
+        ];
+
+        let mut caps = DisplayCapabilities::default();
+        ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut Vec::new());
+        let alloc: Vec<_> = caps
+            .iter_warnings()
+            .map(|w| *(**w).downcast_ref::<EdidWarning>().unwrap())
+            .collect();
+        assert_eq!(alloc, expected);
+
+        let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
+        let mut ctx = crate::model::StaticContext::new(&mut caps);
+        StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
+        assert_eq!(caps.warnings(), expected);
+    }
+
+    /// The static handler numbers the VICs of each CTA DisplayID block on from the ones
+    /// before it, as the alloc pipeline appends them to `vics`.
+    #[test]
+    fn test_static_handler_numbers_vics_across_cta_displayid_blocks() {
+        // Two CTA DisplayID blocks, each a Video Data Block: VIC 1, then VIC 5.
+        let mut data_blocks = vec![TAG_V2_CTA_DISPLAYID, 0x00, 2, (2 << 5) | 1, 1];
+        data_blocks.extend_from_slice(&[TAG_V2_CTA_DISPLAYID, 0x00, 2, (2 << 5) | 1, 5]);
+        let block = make_displayid_block(DISPLAYID_V2, &data_blocks);
+        let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
+        let mut ctx = crate::model::StaticContext::new(&mut caps).with_block_numbers(&[2]);
+        StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
+        let svd = |index, vic| {
+            Some(crate::model::capabilities::ModeSource::Svd {
+                block: 2,
+                index,
+                vic: crate::model::capabilities::Vic::new(vic),
+            })
+        };
+        assert!(
+            caps.iter_modes()
+                .map(|m| m.source)
+                .eq([svd(0, 1), svd(1, 5)])
+        );
+    }
+
     #[test]
     fn test_handler_applies_options_to_embedded_cta_dtds() {
         use crate::model::options::{DecodeOptions, DtdBorderPolicy, DtdBorderReading};
@@ -624,13 +727,11 @@ mod tests {
             &HandlerContext::new(options, &[1]),
         );
 
-        // The block is decoded for its modes and for its CTA metadata; both read 1.4, so
-        // they give one mode.
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.dtd_border_reading, Some(DtdBorderReading::Edid14));
         assert_eq!(mode.h_blank, Some(280));
-        assert!(caps.warnings.is_empty() && warnings.is_empty());
+        assert!(caps.warnings.is_empty());
     }
 
     #[test]
@@ -680,7 +781,7 @@ mod tests {
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
 
-        assert!(warnings.is_empty());
+        assert!(caps.warnings.is_empty());
         assert_eq!(caps.manufacturer, Some(ManufacturerId(*b"SAM")));
         assert_eq!(caps.product_code, Some(0xABCD));
         assert_eq!(caps.supported_modes.len(), 1);

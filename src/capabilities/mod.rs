@@ -67,7 +67,8 @@ impl ModeSink for NullSink {
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ExtensionLibrary {
-    /// Creates a library pre-loaded with the built-in [`BaseBlockHandler`] and [`Cea861Handler`].
+    /// Creates a library pre-loaded with the built-in [`BaseBlockHandler`], [`Cea861Handler`]
+    /// and [`DisplayIdHandler`], the extension handlers in that order.
     ///
     /// This is the recommended starting point for most consumers. Additional handlers can be
     /// added after construction via [`add_base_handler`][ExtensionLibrary::add_base_handler]
@@ -89,7 +90,16 @@ impl ExtensionLibrary {
 ///
 /// Base handlers are called first (in registration order), then extension block handlers are
 /// called for each extension block whose tag matches a registered entry in `library`.
-/// Warnings from all handlers are collected into [`DisplayCapabilities::warnings`].
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " Warnings are collected into [`DisplayCapabilities::warnings`] in the order they occurred,"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " Warnings are collected into `DisplayCapabilities::warnings` in the order they occurred,"
+)]
+/// as [`capabilities_from_edid_static`] gives them: the parser's first, then each handler's,
+/// a handler's `warnings` list after the warnings it pushed into `caps`.
 ///
 /// Decodes with the default [`DecodeOptions`]; see [`capabilities_from_edid_with_options`]
 /// to settle ambiguous readings.
@@ -114,6 +124,11 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
 
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
+        // Warnings in the order they occurred, as the static pipeline gives them: the
+        // parser's first, then each handler's. The built-in handlers push theirs into `caps`
+        // where they find them; a handler's `warnings` list (a custom handler's) follows
+        // that handler's own.
+        edid.propagate_parse_warnings(&mut caps);
         let mut warnings: Vec<ParseWarning> = Vec::new();
 
         // 1. Process Base Block through all registered base handlers, in order.
@@ -123,6 +138,7 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
         let base_ctx = HandlerContext::new(options, &[0]).with_facts(facts);
         for handler in &library.base_handlers {
             handler.process_in_context(&[base], &mut caps, &mut warnings, &base_ctx);
+            caps.warnings.append(&mut warnings);
         }
 
         // 2. Dispatch extension blocks: for each registered handler, collect all
@@ -134,12 +150,10 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
                 if !blocks.is_empty() {
                     let ctx = HandlerContext::new(options, &numbers).with_facts(facts);
                     handler.process_in_context(&blocks, &mut caps, &mut warnings, &ctx);
+                    caps.warnings.append(&mut warnings);
                 }
             }
         }
-
-        edid.propagate_parse_warnings(&mut caps);
-        caps.warnings.extend(warnings);
     }
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
@@ -309,30 +323,41 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     // formats receive one call per fragment and are responsible for handling that gracefully.
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
-        use crate::model::capabilities::StaticContext;
+        use crate::model::capabilities::{CtaVicCounts, StaticContext};
+        // The VIC counts go from each handler's context to the next, so the VICs of
+        // DisplayID's CTA blocks are numbered on from the CTA-861 extensions', in handler
+        // order, as the alloc pipeline appends them to `vics`.
+        let mut cta_vic_counts = CtaVicCounts::default();
         for handler in handlers {
             let (blocks, numbers) = blocks_with_tag(parsed, handler.tag());
             if !blocks.is_empty() {
                 let mut ctx = StaticContext::new(&mut caps)
                     .with_options(options)
                     .with_facts(facts)
-                    .with_block_numbers(&numbers);
+                    .with_block_numbers(&numbers)
+                    .with_cta_vic_counts(cta_vic_counts);
                 handler.process(&blocks, &mut ctx);
+                cta_vic_counts = ctx.cta_vic_counts();
             }
         }
     }
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     {
-        use crate::model::capabilities::StaticContext;
+        use crate::model::capabilities::{CtaVicCounts, StaticContext};
+        // One call per block: the VIC counts go from each context to the next, so an
+        // SVD's index counts the SVDs of the blocks before it, in block order.
+        let mut cta_vic_counts = CtaVicCounts::default();
         for (ext, number) in parsed.extension_blocks().zip(1..=u8::MAX) {
             if let Some(handler) = handlers.iter().find(|h| h.tag() == ext[0]) {
                 let numbers = [number];
                 let mut ctx = StaticContext::new(&mut caps)
                     .with_options(options)
                     .with_facts(facts)
-                    .with_block_numbers(&numbers);
+                    .with_block_numbers(&numbers)
+                    .with_cta_vic_counts(cta_vic_counts);
                 handler.process(&[ext], &mut ctx);
+                cta_vic_counts = ctx.cta_vic_counts();
             }
         }
     }
@@ -343,7 +368,14 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 /// Gathers the facts decoders need before they reach the block that carries them.
 ///
 /// The decoding functions call it themselves; a caller that drives handlers by hand
-/// ([`HandlerContext::with_facts`][crate::HandlerContext::with_facts],
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " ([`HandlerContext::with_facts`][crate::HandlerContext::with_facts],"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " (`HandlerContext::with_facts`,"
+)]
 /// [`StaticContext::with_facts`][crate::StaticContext::with_facts]) calls it once on the
 /// whole EDID, as a context without facts reads every VIC 39 timing as unlisted.
 ///
@@ -449,7 +481,7 @@ fn blocks_with_tag<T: EdidSource>(edid: &T, tag: u8) -> (Vec<&[u8; 128]>, Vec<u8
 #[cfg(any(feature = "alloc", feature = "std"))]
 mod tests {
     use super::*;
-    use crate::model::capabilities::{ModeSource, VideoMode};
+    use crate::model::capabilities::{DtdArea, ModeSource, VideoMode};
     use crate::model::extension::{ExtensionHandler, ExtensionTagRegistry};
     use crate::parser::parse_edid;
 
@@ -505,6 +537,67 @@ mod tests {
         caps.get_extension_data::<crate::capabilities::Cea861Capabilities>(0x02)
             .unwrap()
             .hf_eeodb_extension_count
+    }
+
+    /// The alloc pipeline gives an SVD and a Y420 VDB VIC the sources the static pipeline
+    /// gives them, and each index is the VIC's position in `vics` or `y420_vics`.
+    #[test]
+    fn cta_vic_sources_are_positions_in_the_vic_lists() {
+        use crate::model::capabilities::Vic;
+        let bytes = static_tests::edid_with_two_cta_blocks();
+        let library = ExtensionLibrary::with_standard_handlers();
+        let caps = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
+        let cea = caps
+            .get_extension_data::<crate::capabilities::Cea861Capabilities>(0x02)
+            .unwrap();
+
+        let svd = |block, index, vic| ModeSource::Svd {
+            block,
+            index,
+            vic: Vic::new(vic),
+        };
+        let y420 = |block, index, vic| ModeSource::Y420Vdb {
+            block,
+            index,
+            vic: Vic::new(vic),
+        };
+        let expected = [
+            svd(1, 0, 16),
+            svd(1, 1, 4),
+            y420(1, 0, 96),
+            y420(1, 1, 97),
+            svd(2, 2, 31),
+            svd(2, 3, 5),
+            y420(2, 2, 101),
+        ];
+        assert!(
+            caps.supported_modes
+                .iter()
+                .map(|m| m.source)
+                .eq(expected.map(Some))
+        );
+        for source in expected {
+            let vic = source.vic().map(|v| v.get());
+            let listed = match source {
+                ModeSource::Svd { index, .. } => cea.vics.get(usize::from(index)).map(|v| v.0),
+                ModeSource::Y420Vdb { index, .. } => cea.y420_vics.get(usize::from(index)).copied(),
+                _ => unreachable!(),
+            };
+            assert_eq!(listed.map(u16::from), vic, "{source:?}");
+        }
+    }
+
+    /// Without block numbers (a handler called through `process`), an SVD or a Y420 VDB VIC
+    /// has no source, as a DTD has none.
+    #[test]
+    fn cta_vics_have_no_source_without_block_numbers() {
+        let bytes = static_tests::edid_with_two_cta_blocks();
+        let block: &[u8; 128] = bytes[128..256].try_into().unwrap();
+        let mut caps = DisplayCapabilities::default();
+        ExtensionHandler::process(&Cea861Handler, &[block], &mut caps, &mut Vec::new());
+
+        assert_eq!(caps.supported_modes.len(), 4);
+        assert!(caps.supported_modes.iter().all(|m| m.source.is_none()));
     }
 
     #[test]
@@ -664,8 +757,24 @@ mod tests {
         assert_eq!(
             dtd_sources(&caps),
             [
-                (1920, 2, Some(ModeSource::Dtd { block: 0, index: 0 })),
-                (2560, 2, Some(ModeSource::Dtd { block: 1, index: 1 })),
+                (
+                    1920,
+                    2,
+                    Some(ModeSource::Dtd {
+                        block: 0,
+                        area: DtdArea::Descriptors,
+                        index: 0
+                    })
+                ),
+                (
+                    2560,
+                    2,
+                    Some(ModeSource::Dtd {
+                        block: 1,
+                        area: DtdArea::Descriptors,
+                        index: 1
+                    })
+                ),
             ]
         );
     }
@@ -749,7 +858,7 @@ mod tests {
 #[cfg(test)]
 mod static_tests {
     use super::*;
-    use crate::model::capabilities::{ModeSource, StaticContext, VideoMode};
+    use crate::model::capabilities::{DtdArea, ModeSource, StaticContext, Vic, VideoMode};
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionTagRegistry;
     use crate::parser::parse_edid;
@@ -818,6 +927,77 @@ mod static_tests {
         let caps = capabilities_from_edid_static::<8, _>(&parsed, &[&StaticBlockNumberRecorder]);
 
         assert!(caps.iter_modes().map(|m| m.width).eq([1, 3]));
+    }
+
+    /// A base block and two CTA-861 extensions, each with a Video Data Block and a YCbCr
+    /// 4:2:0 Video Data Block: block 1 declares SVDs 16, 4 and Y420 VICs 96, 97; block 2
+    /// SVDs 31, 5 and Y420 VIC 101. Every VIC names a different mode, so none merge.
+    pub(super) fn edid_with_two_cta_blocks() -> [u8; 384] {
+        let mut bytes = [0u8; 384];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1; // EDID 1.x
+        bytes[126] = 2;
+        let declared: [(&[u8], &[u8]); 2] = [(&[16, 4], &[96, 97]), (&[31, 5], &[101])];
+        for (block, (svds, y420)) in bytes[128..].chunks_exact_mut(128).zip(declared) {
+            block[0] = 0x02; // CTA-861
+            block[1] = 0x03;
+            let mut at = 4;
+            block[at] = (0x02 << 5) | svds.len() as u8; // Video Data Block
+            block[at + 1..at + 1 + svds.len()].copy_from_slice(svds);
+            at += 1 + svds.len();
+            block[at] = (0x07 << 5) | (1 + y420.len() as u8); // Extended Tag Data Block
+            block[at + 1] = 0x0E; // YCbCr 4:2:0 Video Data Block
+            block[at + 2..at + 2 + y420.len()].copy_from_slice(y420);
+            at += 2 + y420.len();
+            block[2] = at as u8; // DTDs (none) start after the collection
+        }
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        bytes
+    }
+
+    fn svd(block: u8, index: u8, vic: u16) -> Option<ModeSource> {
+        Some(ModeSource::Svd {
+            block,
+            index,
+            vic: Vic::new(vic),
+        })
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    fn y420(block: u8, index: u8, vic: u16) -> Option<ModeSource> {
+        Some(ModeSource::Y420Vdb {
+            block,
+            index,
+            vic: Vic::new(vic),
+        })
+    }
+
+    /// An SVD's index counts the SVDs of the CTA-861 blocks before its own, and a Y420 VDB
+    /// VIC's the Y420 VDB VICs, as positions in `vics` and `y420_vics`. Without `alloc` the
+    /// dispatch calls the handler once per block (with a new context each time); Y420 VDBs
+    /// are decoded with `alloc` only.
+    #[test]
+    fn static_cta_vic_sources_count_across_blocks() {
+        let bytes = edid_with_two_cta_blocks();
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        let expected = [svd(1, 0, 16), svd(1, 1, 4), svd(2, 2, 31), svd(2, 3, 5)];
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        let expected = [
+            svd(1, 0, 16),
+            svd(1, 1, 4),
+            y420(1, 0, 96),
+            y420(1, 1, 97),
+            svd(2, 2, 31),
+            svd(2, 3, 5),
+            y420(2, 2, 101),
+        ];
+        assert!(caps.iter_modes().map(|m| m.source).eq(expected));
     }
 
     #[test]
@@ -923,8 +1103,24 @@ mod static_tests {
             .filter(|m| matches!(m.source, Some(ModeSource::Dtd { .. })))
             .map(|m| (m.width, m.h_border, m.source));
         assert!(dtds.eq([
-            (1920, 2, Some(ModeSource::Dtd { block: 0, index: 0 })),
-            (2560, 2, Some(ModeSource::Dtd { block: 1, index: 1 })),
+            (
+                1920,
+                2,
+                Some(ModeSource::Dtd {
+                    block: 0,
+                    area: DtdArea::Descriptors,
+                    index: 0
+                })
+            ),
+            (
+                2560,
+                2,
+                Some(ModeSource::Dtd {
+                    block: 1,
+                    area: DtdArea::Descriptors,
+                    index: 1
+                })
+            ),
         ]));
     }
 
@@ -949,7 +1145,11 @@ mod static_tests {
         assert_eq!((preferred.width, preferred.h_border), (1920, 2));
         assert_eq!(
             preferred.source,
-            Some(ModeSource::Dtd { block: 0, index: 0 })
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
         );
         assert!(caps.iter_modes().any(|m| m == preferred));
         // Its border warning is reported once, not once per use.
@@ -1059,19 +1259,294 @@ mod static_tests {
         let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
         let caps = capabilities_from_edid_static::<8, _>(&parsed, &[]);
 
-        assert_eq!(
-            caps.warnings(),
-            [
-                EdidWarning::InvalidManufacturerId,
-                EdidWarning::PreferredTimingNotInFirstSlot {
-                    timing_slot: Some(1)
-                },
-                EdidWarning::DtdBordersAmbiguous {
-                    h_border: 2,
-                    v_border: 0
-                },
-            ]
-        );
+        let expected = [
+            EdidWarning::InvalidManufacturerId,
+            EdidWarning::PreferredTimingNotInFirstSlot {
+                timing_slot: Some(1),
+            },
+            EdidWarning::DtdBordersAmbiguous {
+                h_border: 2,
+                v_border: 0,
+            },
+        ];
+        assert_eq!(caps.warnings(), expected);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        assert_eq!(alloc_warnings(&parsed), expected);
+    }
+
+    /// The warnings `capabilities_from_edid` reports with the standard handlers, in order.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    fn alloc_warnings(parsed: &impl EdidSource) -> Vec<EdidWarning> {
+        let caps = capabilities_from_edid(parsed, &ExtensionLibrary::with_standard_handlers());
+        caps.iter_warnings()
+            .map(|w| *(**w).downcast_ref::<EdidWarning>().unwrap())
+            .collect()
+    }
+
+    /// Warnings from the parser, the base block and a CTA-861 block come in the order they
+    /// occurred, in both pipelines: the parser's first, then the base block's, then the CTA
+    /// block's in byte order (an unknown VIC before the malformed data block after it).
+    #[test]
+    fn test_warnings_come_in_the_order_found_in_every_pipeline() {
+        let mut bytes = [0u8; 257];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1; // EDID 1.x; manufacturer ID all zero (invalid)
+        bytes[126] = 1;
+        let ext = &mut bytes[128..256];
+        // The data block collection is bytes 4–9: a VDB with `80h FFh` (read as VIC 255,
+        // which the table does not list), then an Audio Data Block header claiming 8 bytes
+        // where 2 are left.
+        ext[..4].copy_from_slice(&[0x02, 0x03, 10, 0]);
+        ext[4..8].copy_from_slice(&[(2 << 5) | 2, 0x80, 0xFF, (1 << 5) | 8]);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+
+        let unknown_vic = EdidWarning::UnknownTimingCode {
+            code: crate::model::capabilities::TimingCode::Vic(Vic::new(255)),
+            mode_source: Some(ModeSource::Svd {
+                block: 1,
+                index: 0,
+                vic: Vic::new(255),
+            }),
+        };
+        let expected = [
+            EdidWarning::SizeMismatch {
+                expected: 256,
+                actual: 257,
+            },
+            EdidWarning::InvalidManufacturerId,
+            unknown_vic,
+            EdidWarning::MalformedDataBlock,
+        ];
+        let caps = capabilities_from_edid_static::<8, _>(&parsed, STANDARD_HANDLERS);
+        assert_eq!(caps.warnings(), expected);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        assert_eq!(alloc_warnings(&parsed), expected);
+    }
+
+    /// DisplayID timings carried in CTA data blocks are sourced `DisplayId { container:
+    /// CtaDataBlock, .. }` by the CTA block and their position among the block's timings of
+    /// their type, in both pipelines (alloc builds only: these data blocks are not decoded in
+    /// bare `no_std`). A null T7VTDB descriptor takes its position; an unknown T8VTDB code is
+    /// reported with its source.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn cta_borne_displayid_timings_are_sourced_in_both_pipelines() {
+        use crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming, DmtId, TimingCode};
+        // A Type VII descriptor, 1920×1080 @ 60 Hz, every field stored as value − 1.
+        let mut t7 = [0u8; 20];
+        t7[0..3].copy_from_slice(&(148_500u32 - 1).to_le_bytes()[..3]);
+        for (at, value) in [(4, 1920u16), (6, 280), (8, 88), (10, 44)] {
+            t7[at..at + 2].copy_from_slice(&(value - 1).to_le_bytes());
+        }
+        for (at, value) in [(12, 1080u16), (14, 45), (16, 4), (18, 5)] {
+            t7[at..at + 2].copy_from_slice(&(value - 1).to_le_bytes());
+        }
+        let ext_tag = |tag: u8, length: u8| [(7 << 5) | length, tag];
+        let mut collection = Vec::new();
+        collection.extend_from_slice(&ext_tag(0x22, 23)); // T7VTDB, null descriptor
+        collection.extend_from_slice(&[0; 22]);
+        collection.extend_from_slice(&ext_tag(0x22, 23)); // T7VTDB, 1080p60
+        collection.extend_from_slice(&[0, 0]);
+        collection.extend_from_slice(&t7);
+        collection.extend_from_slice(&ext_tag(0x23, 4)); // T8VTDB: DMT 23h, then FFh
+        collection.extend_from_slice(&[0x00, 0x23, 0xFF]);
+        collection.extend_from_slice(&ext_tag(0x2A, 8)); // T10VTDB: 1280×720 @ 60 Hz
+        collection.extend_from_slice(&[0x00, 0x00, 0xFF, 0x04, 0xCF, 0x02, 59]);
+
+        let mut bytes = [0u8; 256];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 1;
+        let dtd_offset = 4 + collection.len() as u8;
+        bytes[128..132].copy_from_slice(&[0x02, 0x03, dtd_offset, 0]);
+        bytes[132..132 + collection.len()].copy_from_slice(&collection);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+
+        let source = |timing, index, code| {
+            Some(ModeSource::DisplayId {
+                block: 1,
+                container: DisplayIdContainer::CtaDataBlock,
+                timing,
+                index,
+                code,
+            })
+        };
+        let dmt = |id| Some(TimingCode::Dmt(DmtId::new(id)));
+        let expected = [
+            source(DisplayIdTiming::TypeVII, 1, None),
+            source(DisplayIdTiming::TypeVIII, 0, dmt(0x23)),
+            source(DisplayIdTiming::TypeX, 0, None),
+        ];
+        let unknown = EdidWarning::UnknownTimingCode {
+            code: TimingCode::Dmt(DmtId::new(0xFF)),
+            mode_source: source(DisplayIdTiming::TypeVIII, 1, dmt(0xFF)),
+        };
+        let is_displayid = |m: &&VideoMode| matches!(m.source, Some(ModeSource::DisplayId { .. }));
+
+        let library = ExtensionLibrary::with_standard_handlers();
+        let alloc = capabilities_from_edid(&parsed, &library);
+        let sources: Vec<_> = alloc
+            .supported_modes
+            .iter()
+            .filter(is_displayid)
+            .map(|m| m.source)
+            .collect();
+        assert_eq!(sources, expected);
+        assert!(alloc_warnings(&parsed).contains(&unknown));
+        // The data blocks' own lists carry the sources too.
+        let cea = alloc
+            .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
+            .unwrap();
+        assert_eq!(cea.t7_vtdb[0].mode.source, expected[0]);
+        assert_eq!(cea.t8_vtdb[0].timings[0].source, expected[1]);
+
+        let stat = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
+        let sources: Vec<_> = stat
+            .iter_modes()
+            .filter(is_displayid)
+            .map(|m| m.source)
+            .collect();
+        assert_eq!(sources, expected);
+        assert!(stat.warnings().contains(&unknown));
+    }
+
+    /// A DisplayID CTA block's (`0x81`) declarations are sourced by the DisplayID extension's
+    /// block, and its VICs numbered on from the CTA-861 extension's in `vics`, the same in
+    /// both pipelines.
+    /// An EDID with a CTA-861 extension in block 1, its Video Data Block declaring VICs 16
+    /// and 4, and a DisplayID 2 extension in block 2 holding a CTA DisplayID block whose
+    /// data block collection is `collection`.
+    fn edid_with_a_displayid_cta_block(collection: &[u8]) -> [u8; 384] {
+        let mut bytes = [0u8; 384];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 2;
+        bytes[128..135].copy_from_slice(&[0x02, 0x03, 7, 0, (2 << 5) | 2, 16, 4]);
+        let section = &mut bytes[256..384];
+        section[..5].copy_from_slice(&[0x70, 0x20, 3 + collection.len() as u8, 0, 0]);
+        section[5..8].copy_from_slice(&[0x81, 0x00, collection.len() as u8]);
+        section[8..8 + collection.len()].copy_from_slice(collection);
+        let end = 8 + collection.len();
+        let sum = section[1..end].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        section[end] = 0u8.wrapping_sub(sum);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        bytes
+    }
+
+    /// Runs in every build: the base block's modes come in byte order, in both pipelines:
+    /// the established timings, the standard timings, then the descriptors by slot
+    /// (Established Timings III, a DTD, CVT and standard timing descriptors). Every mode
+    /// differs, so none is merged away.
+    #[test]
+    fn base_block_modes_come_in_byte_order_in_every_pipeline() {
+        let mut bytes = [0u8; 128];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        (bytes[0x12], bytes[0x13]) = (1, 4);
+        bytes[0x23] = 0x20; // 640×480 @ 60 Hz
+        bytes[0x26..0x36].fill(0x01);
+        bytes[0x26..0x28].copy_from_slice(&[129, 0x80]); // 1280×1024 @ 60 Hz
+        // Slot 0: Established Timings III, 1024×768 @ 85 Hz.
+        bytes[0x36..0x3D].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00, 0x0A, 0x02]);
+        // Slot 1: a DTD, 1920×1080 @ 60 Hz.
+        bytes[0x48..0x5A].copy_from_slice(&[
+            0x02, 0x3A, 0x80, 0x18, 0x71, 0x38, 0x2D, 0x40, 0x58, 0x2C, 0x45, 0x00, 0x0F, 0x28,
+            0x21, 0x00, 0x00, 0x1E,
+        ]);
+        // Slot 2: a CVT 3-byte code, 1280×720 @ 50 Hz.
+        bytes[0x5A..0x63].copy_from_slice(&[0x00, 0x00, 0x00, 0xF8, 0x00, 0x01, 0x67, 0x14, 0x10]);
+        // Slot 3: a standard timing descriptor, 1600×1200 @ 60 Hz, the other codes unused.
+        bytes[0x6C..0x71].copy_from_slice(&[0x00, 0x00, 0x00, 0xFA, 0x00]);
+        bytes[0x71..0x7D].fill(0x01);
+        bytes[0x71..0x73].copy_from_slice(&[169, 0x40]);
+        let sum = bytes[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        bytes[127] = 0u8.wrapping_sub(sum);
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+
+        let kind = |m: &VideoMode| match m.source {
+            Some(ModeSource::Established { .. }) => "established",
+            Some(ModeSource::Standard { place: None, .. }) => "standard",
+            Some(ModeSource::Dtd { .. }) => "dtd",
+            Some(ModeSource::EstablishedIii { .. }) => "established III",
+            Some(ModeSource::Cvt3Byte { .. }) => "cvt",
+            Some(ModeSource::Standard { place: Some(_), .. }) => "standard descriptor",
+            _ => "other",
+        };
+        let expected = [
+            "established",
+            "standard",
+            "established III",
+            "dtd",
+            "cvt",
+            "standard descriptor",
+        ];
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        assert!(caps.iter_modes().map(kind).eq(expected));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
+            assert!(caps.supported_modes.iter().map(kind).eq(expected));
+        }
+    }
+
+    /// Runs in every build: the static pipeline numbers the VICs of a DisplayID CTA block on
+    /// from the CTA-861 extension's, and sources them by the DisplayID extension's block.
+    #[test]
+    fn displayid_cta_block_vics_are_numbered_on_in_every_build() {
+        // A Video Data Block with VICs 1 and 5.
+        let bytes = edid_with_a_displayid_cta_block(&[(2 << 5) | 2, 1, 5]);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        let expected = [svd(1, 0, 16), svd(1, 1, 4), svd(2, 2, 1), svd(2, 3, 5)];
+        assert!(caps.iter_modes().map(|m| m.source).eq(expected));
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn displayid_cta_block_declarations_are_sourced_in_both_pipelines() {
+        use crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming, DmtId, TimingCode};
+        // The CTA DisplayID block: a Video Data Block with VICs 1 and 5, and a T8VTDB with
+        // DMT 23h.
+        let collection = [(2 << 5) | 2, 1, 5, (7 << 5) | 3, 0x23, 0x00, 0x23];
+        let bytes = edid_with_a_displayid_cta_block(&collection);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+
+        let expected = [
+            svd(1, 0, 16),
+            svd(1, 1, 4),
+            svd(2, 2, 1),
+            svd(2, 3, 5),
+            Some(ModeSource::DisplayId {
+                block: 2,
+                container: DisplayIdContainer::CtaDataBlock,
+                timing: DisplayIdTiming::TypeVIII,
+                index: 0,
+                code: Some(TimingCode::Dmt(DmtId::new(0x23))),
+            }),
+        ];
+
+        let alloc = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
+        let sources: Vec<_> = alloc.supported_modes.iter().map(|m| m.source).collect();
+        assert_eq!(sources, expected);
+        let cea = alloc
+            .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
+            .unwrap();
+        let vics: Vec<_> = cea.vics.iter().map(|&(vic, _)| vic).collect();
+        assert_eq!(vics, [16, 4, 1, 5]);
+
+        let stat = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        let sources: Vec<_> = stat.iter_modes().map(|m| m.source).collect();
+        assert_eq!(sources, expected);
     }
 
     /// Runs in every build: `capabilities_from_edid` reports the preferred timing too, in
@@ -1092,7 +1567,11 @@ mod static_tests {
         assert_eq!((preferred.width, preferred.h_border), (1920, 2));
         assert_eq!(
             preferred.source,
-            Some(ModeSource::Dtd { block: 0, index: 0 })
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
         );
         let from_static = capabilities_from_edid_static::<8, _>(&parsed, &[]).preferred_timing;
         assert_eq!(caps.preferred_timing, from_static);
@@ -1204,7 +1683,14 @@ mod static_tests {
         let entry = entries.next().unwrap();
         assert!(entries.next().is_none());
         assert_eq!(entry.pixel_clock_khz, Some(148_500));
-        assert_eq!(entry.source, Some(ModeSource::Dtd { block: 0, index: 0 }));
+        assert_eq!(
+            entry.source,
+            Some(ModeSource::Dtd {
+                block: 0,
+                area: DtdArea::Descriptors,
+                index: 0
+            })
+        );
     }
 
     /// A display descriptor before the base block's first timing does not shift its
@@ -1221,7 +1707,11 @@ mod static_tests {
         ]); // 1920×1080 @ 60 Hz in slot 1
         let sum = bytes[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
         bytes[127] = 0u8.wrapping_sub(sum);
-        let first_dtd = Some(ModeSource::Dtd { block: 0, index: 0 });
+        let first_dtd = Some(ModeSource::Dtd {
+            block: 0,
+            area: DtdArea::Descriptors,
+            index: 0,
+        });
 
         let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
         let caps = capabilities_from_edid_static::<8, _>(&parsed, &[]);
@@ -1511,8 +2001,15 @@ mod facts_tests {
 #[cfg(test)]
 mod merge_tests {
     use super::*;
-    use crate::model::capabilities::{ModeSource, VideoMode};
+    use crate::model::capabilities::{
+        DmtId, DtdArea, EstablishedTiming, ModeSource, Vic, VideoMode,
+    };
     use crate::parser::parse_edid;
+
+    /// The source of the established `timing`'s bit.
+    fn established(timing: EstablishedTiming) -> ModeSource {
+        ModeSource::Established { timing }
+    }
 
     /// 1920×1080 progressive, 148.5 MHz, 2200 × 1125 total, front porch 4, sync 5.
     const DTD_1080P60: [u8; 18] = [
@@ -1613,9 +2110,9 @@ mod merge_tests {
         for_each_pipeline(&bytes, |modes| {
             let (mut vic_20, mut vic_39) = (0, 0);
             for mode in modes {
-                match mode.source {
-                    Some(ModeSource::Vic(20)) => vic_20 += 1,
-                    Some(ModeSource::Vic(39)) => vic_39 += 1,
+                match mode.source.and_then(|s| s.vic()).map(Vic::get) {
+                    Some(20) => vic_20 += 1,
+                    Some(39) => vic_39 += 1,
                     _ => {}
                 }
             }
@@ -1960,20 +2457,22 @@ mod merge_tests {
             assert_eq!(count, 1);
             assert!(matches!(
                 mode.unwrap().source,
-                Some(ModeSource::Dtd { block: 1, index: 0 })
+                Some(ModeSource::Dtd {
+                    block: 1,
+                    area: DtdArea::Descriptors,
+                    index: 0
+                })
             ));
         });
     }
 
     #[test]
-    fn the_established_87_hz_timing_is_dmt_0x0f_without_a_source() {
+    fn the_established_87_hz_timing_is_dmt_0x0f() {
         let mut bytes = base_block_with_dtd(&[0u8; 18]);
         bytes[0x24] = 0x10; // established: 1024 × 768 @ 87 Hz interlaced
         seal(&mut bytes);
-        let expected = display_types::cea861::dmt_to_mode(0x0F).map(|mut mode| {
-            mode.source = None;
-            mode
-        });
+        let expected = display_types::cea861::dmt_to_mode(0x0F)
+            .map(|mode| mode.with_source(established(EstablishedTiming::M1024x768At87I)));
         for_each_pipeline(&bytes, |modes| {
             let (count, mode) = matching(modes, |m| m.width == 1024);
             assert_eq!(count, 1);
@@ -2098,18 +2597,18 @@ mod merge_tests {
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
         let caps =
             capabilities_from_edid_static_with_options::<8, _>(&parsed, STANDARD_HANDLERS, options);
+        // Progressive changes the mode, not the source.
+        let expected = VideoMode::new(1024, 768, 87u32, false)
+            .with_source(established(EstablishedTiming::M1024x768At87I));
         let (count, mode) = matching(&mut caps.iter_modes(), |m| m.width == 1024);
         assert_eq!(count, 1);
-        assert_eq!(mode, Some(&VideoMode::new(1024, 768, 87u32, false)));
+        assert_eq!(mode, Some(&expected));
         #[cfg(any(feature = "alloc", feature = "std"))]
         {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(&bytes, &library).unwrap();
             let caps = capabilities_from_edid_with_options(&parsed, &library, options);
-            assert_eq!(
-                caps.supported_modes,
-                [VideoMode::new(1024, 768, 87u32, false)]
-            );
+            assert_eq!(caps.supported_modes, [expected]);
         }
     }
 
@@ -2139,14 +2638,16 @@ mod merge_tests {
         for_each_pipeline(&bytes, |modes| {
             let (count, mode) = matching(modes, |m| m.width == 720);
             assert_eq!(count, 1);
-            assert_eq!(mode, Some(&VideoMode::new(720, 400, 70u32, false)));
+            let expected = VideoMode::new(720, 400, 70u32, false)
+                .with_source(established(EstablishedTiming::M720x400At70));
+            assert_eq!(mode, Some(&expected));
         });
     }
 
     #[test]
     fn of_two_timed_declarations_of_one_mode_the_one_with_a_source_is_kept_in_both_sinks() {
         use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
-        // DMT 0x10 as an established timing (no source) and as a DisplayID-coded DMT ID:
+        // DMT 0x10 without a source (a mode built by hand) and as a DisplayID-coded DMT ID:
         // the same mode, both with a timing, differing in their source.
         let established = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
             m.source = None;
@@ -2183,9 +2684,10 @@ mod merge_tests {
     }
 
     #[test]
-    fn a_vic_keeps_its_source_beside_a_standard_timing_of_its_mode_in_every_pipeline() {
+    fn of_a_standard_timing_and_a_vic_of_one_mode_the_first_is_kept_in_every_pipeline() {
         // Standard timings D1 C0 (1920 x 1080 @ 60, DMT 0x52) and 81 C0 (1280 x 720 @ 60,
         // DMT 0x55) in the base block, VICs 16 and 4 in the CTA block's Video Data Block.
+        // Both kinds have a source, so the merge keeps the first: the base block's.
         let mut bytes = edid_with_cta_dtd(&[0x10, 0x04], &[0u8; 18]);
         bytes[0x26..0x36].fill(0x01);
         bytes[0x26..0x2A].copy_from_slice(&[0xD1, 0xC0, 0x81, 0xC0]);
@@ -2202,8 +2704,13 @@ mod merge_tests {
                 }
                 found
             };
-            assert_eq!(modes[0].and_then(|m| m.source), Some(ModeSource::Vic(16)));
-            assert_eq!(modes[1].and_then(|m| m.source), Some(ModeSource::Vic(4)));
+            let standard = |index, id| ModeSource::Standard {
+                place: None,
+                index,
+                dmt_id: Some(DmtId::new(id)),
+            };
+            assert_eq!(modes[0].and_then(|m| m.source), Some(standard(0, 0x52)));
+            assert_eq!(modes[1].and_then(|m| m.source), Some(standard(1, 0x55)));
         });
     }
 
@@ -2257,7 +2764,8 @@ mod merge_tests {
             let (mut count, mut dmt, mut dtd) = (0, false, false);
             for mode in modes.filter(|m| m.width == 1024) {
                 count += 1;
-                dmt |= mode.pixel_clock_khz == Some(65_000) && mode.source.is_none();
+                dmt |= mode.pixel_clock_khz == Some(65_000)
+                    && mode.source == Some(established(EstablishedTiming::M1024x768At60));
                 dtd |= mode.pixel_clock_khz == Some(63_500)
                     && matches!(mode.source, Some(ModeSource::Dtd { .. }));
             }
@@ -2319,8 +2827,8 @@ mod merge_tests {
             for mode in modes {
                 count += 1;
                 match mode.source {
-                    Some(ModeSource::Vic(20)) => vic_20 = mode.pixel_clock_khz,
                     Some(ModeSource::Dtd { .. }) => dtd = mode.pixel_clock_khz,
+                    Some(s) if s.vic() == Some(Vic::new(20)) => vic_20 = mode.pixel_clock_khz,
                     _ => {}
                 }
             }

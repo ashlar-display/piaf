@@ -6,6 +6,12 @@ use crate::model::warnings::InlineWarnings;
 pub use display_types::{
     CvtAlgorithm, ModeSource, RefreshRate, StereoMode, SyncDefinition, TypeIxStereoMode, VideoMode,
 };
+// `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
+pub use display_types::{
+    CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea,
+    EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings, HdmiVic,
+    TimingCode, Vic,
+};
 // From its module: display-types re-exports it at the root only with `alloc`.
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use display_types::ExtensionData;
@@ -15,7 +21,14 @@ pub use display_types::capabilities::DisplayCapabilities;
 ///
 /// Implemented by [`DisplayCapabilities`] (alloc builds, writes to `Vec`) and
 /// `StaticDisplayCapabilities` (no_alloc builds, writes to a fixed array). Both handler traits —
-/// [`ExtensionHandler`][crate::ExtensionHandler] and `StaticExtensionHandler` — write their output
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " [`ExtensionHandler`][crate::ExtensionHandler] and `StaticExtensionHandler` — write their output"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " `ExtensionHandler` and `StaticExtensionHandler` — write their output"
+)]
 /// through this trait so the core parsing logic is shared across build configurations.
 pub trait ModeSink {
     /// Push a decoded video mode. [`DisplayCapabilities`] and `StaticDisplayCapabilities`
@@ -48,6 +61,28 @@ pub struct StaticContext<'a> {
     options: DecodeOptions,
     facts: EdidFacts,
     block_numbers: &'a [u8],
+    cta_vic_counts: CtaVicCounts,
+}
+
+/// How many VICs the CTA-861 data block collections decoded so far declared (CTA-861
+/// extensions and the CTA blocks inside DisplayID, `0x81`), so the static pipeline numbers
+/// an SVD or a Y420 VDB VIC by its position in `Cea861Capabilities::vics` or `y420_vics`, as
+/// the alloc pipeline does.
+///
+/// The alloc pipeline appends to those lists in handler order: every CTA-861 extension's
+/// VICs, then every DisplayID extension's, with the standard handlers. With `alloc`, the
+/// static pipeline carries the counts from one handler's [`StaticContext`] to the next, so
+/// it numbers in the same order. Without `alloc` the dispatch calls a handler once per
+/// block, each with a new context, and carries the counts from block to block, in block
+/// order: the same numbers wherever the CTA-861 extensions come before the DisplayID
+/// extensions holding CTA blocks.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CtaVicCounts {
+    /// SVDs, decoded into a mode or not.
+    pub(crate) svds: usize,
+    /// Y420 Video Data Block VICs, decoded into a mode or not.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    pub(crate) y420_vics: usize,
 }
 
 impl<'a> StaticContext<'a> {
@@ -59,6 +94,7 @@ impl<'a> StaticContext<'a> {
             options: DecodeOptions::new(),
             facts: EdidFacts::default(),
             block_numbers: &[],
+            cta_vic_counts: CtaVicCounts::default(),
         }
     }
 
@@ -106,6 +142,22 @@ impl<'a> StaticContext<'a> {
     /// The options and facts the decoders take.
     pub(crate) fn env(&self) -> DecodeEnv {
         DecodeEnv::new(self.options, self.facts)
+    }
+
+    /// Sets the VICs counted so far, returning the updated context.
+    pub(crate) fn with_cta_vic_counts(mut self, counts: CtaVicCounts) -> Self {
+        self.cta_vic_counts = counts;
+        self
+    }
+
+    /// The VICs counted so far.
+    pub(crate) fn cta_vic_counts(&self) -> CtaVicCounts {
+        self.cta_vic_counts
+    }
+
+    /// Records the VICs counted after the handler's blocks.
+    pub(crate) fn set_cta_vic_counts(&mut self, counts: CtaVicCounts) {
+        self.cta_vic_counts = counts;
     }
 
     /// Pushes a decoded video mode. Duplicate modes are silently ignored.
@@ -450,8 +502,8 @@ pub(crate) fn merge_mode(modes: &mut crate::model::prelude::Vec<VideoMode>, mode
 
 /// Whether `new` takes over `existing`, an entry that is the same mode: a DTD takes over an
 /// entry from any other source, a mode with a timing takes over one without, and of two
-/// with a timing, a mode with a source takes over one without (an established or standard
-/// timing's DMT entry), so a VIC or a DMT ID reference keeps its source. Otherwise the first
+/// with a timing, a mode with a source takes over one without (a declaration piaf gives no
+/// source, such as a DisplayID timing). Otherwise the first
 /// entry is kept.
 fn takes_over(new: &VideoMode, existing: &VideoMode) -> bool {
     let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));

@@ -94,6 +94,11 @@ pub use capabilities::{
     StaticContext, StaticDisplayCapabilities, StereoMode, SyncDefinition, TypeIxStereoMode,
     VideoMode,
 };
+pub use capabilities::{
+    CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea,
+    EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings, HdmiVic,
+    TimingCode, Vic,
+};
 pub use display_types::{
     CustomColorSpaceEotfCombo, DisplayIdStereoInterfaceV2, DisplayInterfaceFeatures,
     StereoTimingCode, StereoTimingCodeType, StereoTimingScopeV2,

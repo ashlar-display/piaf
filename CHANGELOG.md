@@ -7,6 +7,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **`ModeSource` is display-types 0.8's**, which piaf re-exports: one variant per kind of
+  declaration, each saying where in the EDID the declaration sits. A DTD's source is
+  `Dtd { block, area: DtdArea::Descriptors, index }`; `Vic` and `DmtId` are gone, and a
+  source's code is read with `vic()`, `hdmi_vic()` and `dmt_id()`. display-types' changelog
+  maps the old variants to the new ones.
+- **An SVD's source is `Svd { block, index, vic }`, and a YCbCr 4:2:0 Video Data Block
+  VIC's `Y420Vdb { block, index, vic }`** (both were `Vic(n)`, so a 4:2:0-only VIC looked
+  like an SVD). `block` is the EDID block holding the data block, a CTA-861 extension or a
+  DisplayID extension's CTA block (`0x81`); `index` is the VIC's position in
+  `Cea861Capabilities::vics` or `y420_vics`, one list across the EDID's CTA-861 data, so it
+  finds the SVD's native flag. In both pipelines, which number alike in alloc builds; in
+  bare `no_std`, which numbers in block order, wherever the CTA-861 extensions come before
+  the DisplayID extensions holding CTA blocks. As for a DTD, a VIC decoded without a block
+  number (`ExtensionHandler::process` called directly) has no source.
+- **An Established Timings I or II mode's source is `Established { timing }`, and an
+  Established Timings III mode's `EstablishedIii { slot, timing }`** (both had none): the
+  bit, and for III the descriptor slot (0–3), the same under every `established_*` option,
+  which change only the mode a bit decodes to.
+- **A standard timing's source is `Standard { place, index, dmt_id }`** (it had none):
+  `place` `None` for bytes 26h–35h, or the FAh descriptor's slot; `index` the code's
+  position there, unused codes counted; `dmt_id` the DMT ID DMT 1.13 Table 2-1 gives the
+  code, `None` for a code DMT does not list, whatever `standard_dmt_match` decodes it as.
+- **A CVT 3-byte code's modes are sourced `Cvt3Byte { place, index, rate }`** (they had
+  none): one per supported rate bit, `place` the F8h descriptor's slot and `index` the
+  code's position (0–3). 60 Hz and 60 Hz reduced blanking are still one mode, the first
+  (60 Hz) kept.
+- **A CTA VTB-EXT data block's timings are sourced** (they had none), in `supported_modes`
+  and in `vtb_ext`: its Detailed Timing Blocks `Dtd { block, area: DtdArea::VtbExt, index }`,
+  its CVT 3-byte codes `Cvt3Byte` and its standard timings `Standard`, both with
+  `place: DescriptorPlace::VtbExt { block }`; `block` the CTA extension, `index` the
+  position among the data block's timings of that kind. A repeated timing is still listed
+  once, the first kept.
+- **A DisplayID timing's source is `DisplayId { block, container: Section, timing, index,
+  code }`**: `block` the EDID block holding the DisplayID section, `timing` the data block's
+  type, and `index` the declaration's position among the block's declarations of that type,
+  counted on across data blocks of the type, those that decode to no mode included.
+  Detailed and short timings (Type I, II, III, V, VI, VII, IX) had none and have `code:
+  None`. Coded ones (Type IV, Type VIII, the VESA and CTA timing bitmaps) were sourced by
+  their table and now carry their code (`TimingCode::Dmt`, `Vic` or `HdmiVic`); an HDMI VIC
+  had none. A bitmap's `index` is its bit's. In both pipelines; without a block number
+  (`ExtensionHandler::process` called directly) there is no source.
+- **A DisplayID timing carried in a CTA data block (T7VTDB, T8VTDB, T10VTDB) is sourced
+  `DisplayId { block, container: CtaDataBlock, timing, index, code }`** (they had none, a
+  T8VTDB code its table's `Table(..)`), in `supported_modes` and in `Cea861Capabilities`'
+  `t7_vtdb` and `t8_vtdb`: `block` the CTA extension, `index` the position among the
+  collection's timings of that type (a T7VTDB's one descriptor counted whether or not it
+  decodes, each code a T8VTDB reads, each T10VTDB descriptor), and a T8VTDB's `code` its DMT
+  code; inside a DisplayID CTA block (`0x81`), `block` is the DisplayID extension. These
+  blocks are decoded in alloc builds only, as before.
+- **Merging follows the new sources:** of two timed declarations of one mode that both have
+  a source, the first is kept. So an established or standard timing's DMT entry is no
+  longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
+- **The base block's modes come in byte order, in both pipelines:** the established
+  timings, the standard timings, then the four 18-byte descriptors by slot, each a detailed
+  timing or a display descriptor's modes (Established Timings III, CVT 3-byte codes,
+  standard timings). Alloc builds listed the display descriptors' modes first and the
+  detailed timings last; bare `no_std` the detailed timings before the display descriptors,
+  whatever their slots. As the first declaration of a mode is kept, a mode declared both in
+  bytes 23h–35h and by a display descriptor now keeps the earlier one's source.
+
+### Added
+
+- **`ModeSource`'s parts are re-exported at the crate root** (`DtdArea`, `DescriptorPlace`,
+  `DisplayIdContainer`, `DisplayIdTiming`, `TimingCode`, the codes `Vic`, `HdmiVic` and
+  `DmtId`, and the established-timing and CVT-rate types), so a caller builds and matches a
+  source without naming display-types.
+- **`EdidWarning::UnknownTimingCode { code, mode_source }`**: an SVD or a YCbCr 4:2:0 Video
+  Data Block VIC that piaf's VIC table does not list was skipped without a word; it still
+  gives no mode, and now this warning, with the code and the declaration's source. The VIC
+  keeps its entry in `Cea861Capabilities::vics`, as before. piaf's SVD reader still takes a
+  00h or 80h byte as a prefix to a VIC in the next byte, and bits 6:0 of any other byte as a
+  VIC, so the warning is reported only for a VIC read after such a prefix. A DisplayID Type
+  IV or Type VIII code (a T8VTDB's included), or a VESA or CTA timing bitmap bit, that its
+  table does not list gives the warning too (a VIC or HDMI VIC above 255 included); a code of the reserved code
+  type still gives neither mode nor warning.
+
+### Fixed
+
+- **`capabilities_from_edid` reports warnings in the order they occurred**, as
+  `capabilities_from_edid_static` does: the parser's first, then each handler's in the
+  order it found them. It used to list the warnings handlers pushed into `caps` first,
+  then the parser's, then those handlers returned in their `warnings` list, so the base
+  block's `DtdBordersAmbiguous` came before its `InvalidManufacturerId` and a CTA-861
+  block's `MalformedDataBlock` after every other warning. The built-in handlers now push
+  every warning into `caps` where they find it and leave `warnings` empty; a custom
+  handler's `warnings` list is appended as soon as that handler returns.
+- **`capabilities_from_edid` reports a DisplayID CTA block's (`0x81`) warnings once.** It
+  decoded the block twice, for its modes and again for its CTA-861 data, and reported each
+  warning (`MalformedDataBlock`, an unknown VIC's `UnknownTimingCode`) twice. The block is
+  now decoded once, at its place among the section's data blocks, in both pipelines.
+
 ### Internal
 
 - **Release Prep calls the shared workflow in `ashlar-display/.github`** (pinned to v1.0.0),

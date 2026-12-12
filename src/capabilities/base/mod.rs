@@ -1,17 +1,13 @@
 use crate::model::capabilities::DisplayCapabilities;
-#[cfg(not(any(feature = "alloc", feature = "std")))]
-use crate::model::capabilities::ModeSink;
-#[cfg(not(any(feature = "alloc", feature = "std")))]
-use crate::model::capabilities::VideoMode;
+use crate::model::capabilities::{ModeSink, VideoMode};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
-#[cfg(not(any(feature = "alloc", feature = "std")))]
 use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::prelude::{Arc, Vec};
+use crate::model::prelude::Vec;
 
 mod descriptors;
 mod header;
@@ -22,30 +18,51 @@ pub(crate) mod timings;
 // and color bit depth (display params and display device data blocks).
 pub(crate) use header::{decode_color_bit_depth, decode_manufacture_date};
 
-/// Decodes the base block fields that are available in all build configurations,
-/// including bare `no_std` without `alloc`.
+/// Decodes the base block's modes into `sink` in byte order: the established timings
+/// (bytes 23h–25h), the standard timings (26h–35h), then the four 18-byte descriptors
+/// (36h–7Dh) in slot order, each a detailed timing, decoded by `decode_dtd` with its index
+/// among the timing descriptors, or a display descriptor whose modes (Established Timings
+/// III, CVT 3-byte codes, standard timings) are decoded here. Returns the preferred timing,
+/// the first detailed timing when the EDID declares one.
 ///
-/// Called by [`capabilities_from_edid`][crate::capabilities_from_edid] in `no_std` builds
-/// where the handler pipeline is unavailable. In `std`/`alloc` builds the full
-/// [`BaseBlockHandler`] is used instead, which additionally decodes variable-length fields
-/// and emits diagnostics.
-/// Decodes all mode-producing sections of the base block into `sink`.
-///
-/// Covers established timings, standard timings, detailed timings (sink-based,
-/// no `preferred_image_size_mm`), and mode-producing descriptor types. Returns the
-/// preferred timing, decoded once with the mode list.
-/// Called by `capabilities_from_edid_static` in bare `no_std` builds.
-#[cfg(not(any(feature = "alloc", feature = "std")))]
-pub(super) fn decode_base_modes(
+/// Both pipelines decode through it, so they list the base block's modes in one order.
+fn decode_modes<S: ModeSink>(
     base: &[u8; 128],
-    sink: &mut dyn ModeSink,
+    sink: &mut S,
     env: DecodeEnv,
+    mut decode_dtd: impl FnMut(&[u8], &mut S, u8) -> Option<VideoMode>,
 ) -> Option<VideoMode> {
     timings::decode_established_timings(base, sink, env);
     timings::decode_standard_timings(base, sink, env);
-    let preferred = timings::decode_detailed_timings(base, sink, env);
-    descriptors::decode_descriptors_modes(base, sink, env);
+    let has_preferred = timings::has_preferred_timing(base);
+    let mut preferred = None;
+    let mut index = 0u8;
+    for (slot, descriptor) in base[0x36..0x7E].chunks_exact(18).enumerate() {
+        if timings::is_timing_descriptor(descriptor) {
+            let decoded = decode_dtd(descriptor, sink, index);
+            if index == 0 && has_preferred {
+                preferred = decoded;
+            }
+            index += 1;
+        } else {
+            descriptors::decode_descriptor_modes(base, slot, sink, env);
+        }
+    }
     preferred
+}
+
+/// Decodes all mode-producing sections of the base block into `sink`, in byte order
+/// ([`decode_modes`]), with the sink-based DTD decoder. Returns the preferred timing.
+/// Called by `capabilities_from_edid_static` in bare `no_std` builds.
+#[cfg(not(any(feature = "alloc", feature = "std")))]
+pub(super) fn decode_base_modes<S: ModeSink>(
+    base: &[u8; 128],
+    sink: &mut S,
+    env: DecodeEnv,
+) -> Option<VideoMode> {
+    decode_modes(base, sink, env, |dtd, sink, index| {
+        timings::decode_dtd_slot_into_sink(dtd, sink, Some(0), index, env)
+    })
 }
 
 /// The preferred timing's image-shape warning, if any; see
@@ -70,6 +87,13 @@ pub(super) fn decode_preferred_timing(
     timings::decode_preferred_timing(base, env, &mut |w| warn.push_warning(w))
 }
 
+/// Decodes the base block fields that are available in all build configurations,
+/// including bare `no_std` without `alloc`.
+///
+/// Called by [`capabilities_from_edid`][crate::capabilities_from_edid] in `no_std` builds
+/// where the handler pipeline is unavailable. In `std`/`alloc` builds the full
+/// [`BaseBlockHandler`] is used instead, which additionally decodes variable-length fields
+/// and emits diagnostics.
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 pub(super) fn decode_base_block(
     base: &[u8; 128],
@@ -110,7 +134,8 @@ impl ExtensionHandler for BaseBlockHandler {
         &self,
         blocks: &[&[u8; 128]],
         caps: &mut DisplayCapabilities,
-        warnings: &mut Vec<ParseWarning>,
+        // Unused: warnings go straight into `caps`, in the order found.
+        _warnings: &mut Vec<ParseWarning>,
         ctx: &HandlerContext<'_>,
     ) {
         let env = ctx.env();
@@ -118,30 +143,17 @@ impl ExtensionHandler for BaseBlockHandler {
         // base block. Guard against an empty slice from a misconfigured call site.
         let Some(base) = blocks.first() else { return };
         if !header::decode_header_fields(base, caps) {
-            warnings.push(Arc::new(EdidWarning::InvalidManufacturerId));
+            caps.push_warning(EdidWarning::InvalidManufacturerId);
         }
         descriptors::decode_descriptors_meta(base, caps);
-        descriptors::decode_descriptors_modes(base, caps, env);
-        timings::decode_established_timings(base, caps, env);
-        timings::decode_standard_timings(base, caps, env);
         caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
-        timings::preferred_timing_warnings(base, &mut |w| warnings.push(Arc::new(w)));
-        // The preferred timing is the first timing descriptor, decoded once for both the
-        // field and the mode list (so its warnings are reported once).
-        let has_preferred = timings::has_preferred_timing(base);
-        caps.preferred_timing = None;
-        // Use decode_dtd_slot (not decode_detailed_timings) to preserve upgrade-in-place
-        // semantics.
-        let mut index = 0u8;
-        for slot in base[0x36..0x7E].chunks_exact(18) {
-            let decoded = timings::decode_dtd_slot(slot, caps, Some(0), index, env);
-            if timings::is_timing_descriptor(slot) {
-                if index == 0 && has_preferred {
-                    caps.preferred_timing = decoded;
-                }
-                index += 1;
-            }
-        }
+        timings::preferred_timing_warnings(base, &mut |w| caps.push_warning(w));
+        // The modes in byte order. The preferred timing is the first timing descriptor,
+        // decoded once for both the field and the mode list (so its warnings are reported
+        // once). `decode_dtd_slot` keeps the DTD's upgrade in place.
+        caps.preferred_timing = decode_modes(base, caps, env, |dtd, caps, index| {
+            timings::decode_dtd_slot(dtd, caps, Some(0), index, env)
+        });
         // After the DTDs' warnings, as in bare `no_std` builds.
         if let (Some(mode), Some(size)) = (&caps.preferred_timing, caps.preferred_image_size_mm) {
             if let Some(w) = timings::preferred_image_shape_warning(mode, size) {

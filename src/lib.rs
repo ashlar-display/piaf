@@ -75,6 +75,12 @@ pub use model::{
     TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, TypeIxStereoMode, Vic39Dtd, VideoInputFlags,
     VideoInterface, VideoMode, WhitePoint, ZeroPixelLocation,
 };
+// `ModeSource`'s parts, from display-types.
+pub use model::{
+    CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea,
+    EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings, HdmiVic,
+    TimingCode, Vic,
+};
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::{DisplayIdTransferCharacteristic, TransferCurve};
 #[cfg(any(feature = "alloc", feature = "std"))]

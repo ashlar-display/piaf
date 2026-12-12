@@ -128,13 +128,14 @@ rather than `u8` because the `0xFD` range limits descriptor can add a 255-unit o
 extend beyond the 8-bit range.
 
 `preferred_timing` is the base block's first timing descriptor, with its full timing and
-source `Dtd { block: 0, index: 0 }`: EDID 1.4 and later always have one, EDID 1.3 and earlier
-only with the preferred-timing feature bit set (as edid-decode, libdisplay-info and Linux's
-DRM read it). `preferred_image_size_mm` is that descriptor's image size, under the same
-rule. Known gap until each descriptor's own size is decoded: an EDID 1.3 or earlier without
-the feature bit reports no size, even when its first timing descriptor gives one; the
-field's documentation in display-types says where to read it meanwhile. Extension blocks never fill either. Only the base block's handler sets them; a base
-handler that corrects them is registered after it ([extensibility](extensibility.md)).
+source `Dtd { block: 0, area: DtdArea::Descriptors, index: 0 }`: EDID 1.4 and later always
+have one, EDID 1.3 and earlier only with the preferred-timing feature bit set (as
+edid-decode, libdisplay-info and Linux's DRM read it). `preferred_image_size_mm` is that
+descriptor's image size, under the same rule. Known gap until each descriptor's own size is
+decoded: an EDID 1.3 or earlier without the feature bit reports no size, even when its first
+timing descriptor gives one; the field's documentation in display-types says where to read
+it meanwhile. Extension blocks never fill either. Only the base block's handler sets them; a
+base handler that corrects them is registered after it ([extensibility](extensibility.md)).
 
 ### `StaticDisplayCapabilities<const MAX_MODES: usize>` (static pipeline, all tiers)
 
