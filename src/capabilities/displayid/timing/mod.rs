@@ -8,9 +8,8 @@ use super::{
     TAG_V2_TYPE_IX_TIMING, TAG_V2_TYPE_VII_TIMING, TAG_V2_TYPE_VIII_TIMING, TAG_VESA_VIDEO_TIMING,
     for_each_data_block,
 };
-use crate::capabilities::cea861::cea861_collection_into_sink;
 use crate::model::capabilities::{
-    CtaVicCounts, DisplayIdContainer, DisplayIdTiming, ModeSink, ModeSource, TimingCode, VideoMode,
+    DisplayIdContainer, DisplayIdTiming, ModeSink, ModeSource, TimingCode, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::DecodeEnv;
@@ -94,6 +93,15 @@ impl ModeSink for Sourced<'_> {
     }
 }
 
+/// Where [`process_data_blocks`] writes: modes and warnings, and the CTA DisplayID blocks
+/// (`0x81`), which each pipeline decodes its own way. Each is decoded once, at its place
+/// among the section's data blocks, so its modes and warnings come in the order found.
+pub(super) trait DataBlockSink: ModeSink {
+    /// Decodes the CTA-861 data block collection `collection` of a CTA DisplayID block
+    /// whose block revision is `revision`.
+    fn cta_collection(&mut self, collection: &[u8], revision: u8, env: DecodeEnv);
+}
+
 /// Iterates DisplayID data blocks within a fragment's payload region and pushes
 /// decoded modes to `sink`.
 ///
@@ -106,11 +114,11 @@ impl ModeSink for Sourced<'_> {
 ///
 /// `block` is the number of the EDID block holding the fragment; each mode's source names
 /// it, and without it the modes have no source.
-pub(super) fn process_data_blocks(
+pub(super) fn process_data_blocks<S: DataBlockSink>(
     payload: &[u8],
     version: u8,
     block: Option<u8>,
-    sink: &mut dyn ModeSink,
+    sink: &mut S,
     env: DecodeEnv,
 ) {
     let is_v2 = version == DISPLAYID_V2;
@@ -157,11 +165,7 @@ pub(super) fn process_data_blocks(
                 }
                 TAG_V2_CTA_DISPLAYID => {
                     // CTA DisplayID Block — payload is a CTA-861 data block collection.
-                    // Mode-producing entries (VICs, VTB-EXT, T7/T8/T10VTDB, Y420) are
-                    // emitted; CTA metadata is dropped on the static path. No block number
-                    // reaches here, so they have no source and count no position.
-                    let mut counts = CtaVicCounts::default();
-                    cea861_collection_into_sink(block_payload, None, &mut counts, sink, env);
+                    sink.cta_collection(block_payload, revision, env);
                 }
                 _ => {}
             }
@@ -779,6 +783,10 @@ mod tests {
             self.0.push(mode);
         }
         fn push_warning(&mut self, _: EdidWarning) {}
+    }
+
+    impl DataBlockSink for Collect {
+        fn cta_collection(&mut self, _: &[u8], _: u8, _: DecodeEnv) {}
     }
 
     fn section(timing: DisplayIdTiming, block: u8, index: u8) -> Option<ModeSource> {

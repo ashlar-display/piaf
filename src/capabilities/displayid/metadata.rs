@@ -1428,7 +1428,6 @@ pub(super) fn scan_all_metadata_blocks(
     version: u8,
     caps: &mut DisplayCapabilities,
     did: &mut DisplayIdCapabilities,
-    env: DecodeEnv,
 ) {
     if version == DISPLAYID_V2 {
         let mut found_v2_product_id = false;
@@ -1469,9 +1468,6 @@ pub(super) fn scan_all_metadata_blocks(
             }
             TAG_V2_VENDOR_SPECIFIC => {
                 decode_v2_vendor_specific_block(block_payload, did);
-            }
-            TAG_V2_CTA_DISPLAYID => {
-                decode_v2_cta_displayid_block(block_payload, revision, caps, env);
             }
             _ => {}
         });
@@ -1544,6 +1540,7 @@ pub(super) fn scan_all_metadata_blocks(
 #[cfg(test)]
 #[cfg(any(feature = "alloc", feature = "std"))]
 mod tests {
+    use super::super::process_data_blocks;
     use super::*;
     use crate::model::color::{Chromaticity, ColorBitDepth};
     use crate::model::manufacture::{ManufactureDate, ManufacturerId, MonitorString};
@@ -1863,26 +1860,14 @@ mod tests {
         // V1 section: nothing should be decoded.
         let mut caps_v1 = DisplayCapabilities::default();
         let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps_v1, &mut did_v1);
         assert_eq!(did_v1.manufacturer_oui, None);
         assert_eq!(caps_v1.product_code, None);
 
         // V2 section: decoder runs.
         let mut caps_v2 = DisplayCapabilities::default();
         let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps_v2, &mut did_v2);
         assert_eq!(did_v2.manufacturer_oui, Some([0x00, 0x1A, 0x7E]));
         assert_eq!(caps_v2.product_code, Some(0xAAAA));
     }
@@ -2329,25 +2314,13 @@ mod tests {
         // V1 section: should not decode V2 0x21.
         let mut caps_v1 = DisplayCapabilities::default();
         let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps_v1, &mut did_v1);
         assert!(did_v1.display_params_v2.is_none());
 
         // V2 section: decoder runs.
         let mut caps_v2 = DisplayCapabilities::default();
         let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps_v2, &mut did_v2);
         assert!(did_v2.display_params_v2.is_some());
         let size = DisplayIdImageSize::new(597, 336, ImageSizeUnit::Millimetre);
         assert_eq!(did_v2.image_size, Some(size));
@@ -2467,25 +2440,13 @@ mod tests {
         // V1 section: must not decode.
         let mut caps_v1 = DisplayCapabilities::default();
         let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps_v1, &mut did_v1);
         assert!(did_v1.dynamic_timing_range.is_none());
 
         // V2 section: decoder runs.
         let mut caps_v2 = DisplayCapabilities::default();
         let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps_v2, &mut did_v2);
         let r = did_v2.dynamic_timing_range.unwrap();
         assert_eq!(r.max_pixel_clock_khz, 600_000);
         assert!(r.vrr_supported);
@@ -2614,25 +2575,13 @@ mod tests {
         // V1 section: must not decode.
         let mut caps_v1 = DisplayCapabilities::default();
         let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps_v1, &mut did_v1);
         assert!(did_v1.interface_features.is_none());
 
         // V2 section: decoder runs.
         let mut caps_v2 = DisplayCapabilities::default();
         let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps_v2, &mut did_v2);
         let f = did_v2.interface_features.unwrap();
         assert_eq!(f.color_depth_rgb.bits(), 0x3E);
         assert_eq!(f.audio_flags, 0x80);
@@ -2652,13 +2601,7 @@ mod tests {
         }
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&payload, DISPLAYID_V2, &mut caps, &mut did);
         let f = did.interface_features.unwrap();
         assert_eq!(f.color_depth_rgb.bits(), 0x3E);
         assert_eq!(f.audio_flags, 0x80);
@@ -3712,13 +3655,7 @@ mod tests {
 
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps, &mut did);
         let t = caps
             .tiled_topology
             .expect("V2 0x28 should populate tiled_topology");
@@ -3738,13 +3675,7 @@ mod tests {
 
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps, &mut did);
         assert!(caps.tiled_topology.is_none());
     }
 
@@ -3760,13 +3691,7 @@ mod tests {
 
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps, &mut did);
         assert!(caps.tiled_topology.is_none());
     }
 
@@ -3783,13 +3708,7 @@ mod tests {
         }
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&payload, DISPLAYID_V2, &mut caps, &mut did);
         let t = caps
             .tiled_topology
             .expect("first 0x28 should populate tiled_topology");
@@ -3984,25 +3903,13 @@ mod tests {
         // V1 section: must not decode.
         let mut caps_v1 = DisplayCapabilities::default();
         let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps_v1, &mut did_v1);
         assert!(did_v1.stereo_interface_v2.is_none());
 
         // V2 section: decoder runs.
         let mut caps_v2 = DisplayCapabilities::default();
         let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps_v2, &mut did_v2);
         let r = did_v2.stereo_interface_v2.unwrap();
         assert_eq!(
             r.method,
@@ -4025,13 +3932,7 @@ mod tests {
         }
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&payload, DISPLAYID_V2, &mut caps, &mut did);
         let r = did.stereo_interface_v2.unwrap();
         assert!(matches!(r.method, StereoViewingMethodV2::SideBySide { .. }));
     }
@@ -4133,25 +4034,13 @@ mod tests {
         // V1 section: must not decode.
         let mut caps_v1 = DisplayCapabilities::default();
         let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps_v1, &mut did_v1);
         assert!(did_v1.container_id.is_none());
 
         // V2 section: decoder runs.
         let mut caps_v2 = DisplayCapabilities::default();
         let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps_v2, &mut did_v2);
         assert_eq!(did_v2.container_id, Some(SAMPLE_UUID));
     }
 
@@ -4167,13 +4056,7 @@ mod tests {
         }
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&payload, DISPLAYID_V2, &mut caps, &mut did);
         assert_eq!(did.container_id, Some(SAMPLE_UUID));
     }
 
@@ -4231,25 +4114,13 @@ mod tests {
         // V1 section: 0x7E is not a 1.x tag — must not decode.
         let mut caps_v1 = DisplayCapabilities::default();
         let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, 0x13, &mut caps_v1, &mut did_v1);
         assert!(did_v1.vendor_specific.is_empty());
 
         // V2 section: decoder runs.
         let mut caps_v2 = DisplayCapabilities::default();
         let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&block_payload, DISPLAYID_V2, &mut caps_v2, &mut did_v2);
         assert_eq!(did_v2.vendor_specific.len(), 1);
         assert_eq!(did_v2.vendor_specific[0].oui, DOLBY_OUI);
     }
@@ -4275,13 +4146,7 @@ mod tests {
         }
         let mut caps = DisplayCapabilities::default();
         let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            DecodeEnv::default(),
-        );
+        scan_all_metadata_blocks(&payload, DISPLAYID_V2, &mut caps, &mut did);
         assert_eq!(did.vendor_specific.len(), 2);
         assert_eq!(did.vendor_specific[0].oui, DOLBY_OUI);
         assert_eq!(did.vendor_specific[0].data.as_slice(), &[0x11]);
@@ -4502,12 +4367,11 @@ mod tests {
     fn test_v2_cta_displayid_reports_an_hf_eeodb_as_misplaced() {
         let payload = make_v2_cta_displayid_block(0, &[(7 << 5) | 2, 0x78, 3]);
         let mut caps = DisplayCapabilities::default();
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
+        process_data_blocks(
             &payload,
             DISPLAYID_V2,
+            None,
             &mut caps,
-            &mut did,
             DecodeEnv::default(),
         );
         assert!(caps.warnings.iter().any(|w| {
@@ -4526,12 +4390,11 @@ mod tests {
         let collection = cta_video_data_block(&[1]);
         let payload = make_v2_cta_displayid_block(0, &collection);
         let mut caps = DisplayCapabilities::default();
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
+        process_data_blocks(
             &payload,
             DISPLAYID_V2,
+            None,
             &mut caps,
-            &mut did,
             DecodeEnv::default(),
         );
 
@@ -4558,14 +4421,7 @@ mod tests {
 
         // V1 section: 0x81 is outside the V1 metadata tag space; decoder must not run.
         let mut caps_v1 = DisplayCapabilities::default();
-        let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            DecodeEnv::default(),
-        );
+        process_data_blocks(&payload, 0x13, None, &mut caps_v1, DecodeEnv::default());
         assert!(
             caps_v1
                 .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
@@ -4586,12 +4442,11 @@ mod tests {
         // Now run 0x81 carrying VIC 1 (640x480@60).
         let collection = cta_video_data_block(&[1]);
         let payload = make_v2_cta_displayid_block(0, &collection);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
+        process_data_blocks(
             &payload,
             DISPLAYID_V2,
+            None,
             &mut caps,
-            &mut did,
             DecodeEnv::default(),
         );
 
@@ -4615,12 +4470,11 @@ mod tests {
 
         let collection = cta_video_data_block(&[1]);
         let payload = make_v2_cta_displayid_block(0, &collection);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
+        process_data_blocks(
             &payload,
             DISPLAYID_V2,
+            None,
             &mut caps,
-            &mut did,
             DecodeEnv::default(),
         );
 
@@ -4637,12 +4491,11 @@ mod tests {
         let collection = cta_video_data_block(&[1]);
         let payload = make_v2_cta_displayid_block(0x05, &collection);
         let mut caps = DisplayCapabilities::default();
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
+        process_data_blocks(
             &payload,
             DISPLAYID_V2,
+            None,
             &mut caps,
-            &mut did,
             DecodeEnv::default(),
         );
 
@@ -4665,12 +4518,11 @@ mod tests {
         let mut payload = make_v2_cta_displayid_block(0, &cta_video_data_block(&[1]));
         payload.extend(make_v2_cta_displayid_block(0, &cta_video_data_block(&[16])));
         let mut caps = DisplayCapabilities::default();
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
+        process_data_blocks(
             &payload,
             DISPLAYID_V2,
+            None,
             &mut caps,
-            &mut did,
             DecodeEnv::default(),
         );
 
