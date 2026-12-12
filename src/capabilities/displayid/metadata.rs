@@ -683,6 +683,9 @@ pub(super) fn decode_v2_vendor_specific_block(payload: &[u8], did: &mut DisplayI
 /// 0x81-derived data combines with any data parsed from a real CEA-861 extension
 /// block on the same EDID — regardless of which extension was processed first.
 ///
+/// `block` is the EDID block holding the DisplayID section; the declarations' sources name
+/// it, and without it they have no source.
+///
 /// DisplayID marks revision 0 as the only defined value; non-zero revisions emit
 /// [`EdidWarning::UnsupportedV2BlockRevision`] and the payload is parsed anyway
 /// using the revision-0 wire format.
@@ -690,6 +693,7 @@ pub(super) fn decode_v2_vendor_specific_block(payload: &[u8], did: &mut DisplayI
 pub(super) fn decode_v2_cta_displayid_block(
     payload: &[u8],
     revision: u8,
+    block: Option<u8>,
     caps: &mut DisplayCapabilities,
     env: DecodeEnv,
 ) {
@@ -708,7 +712,7 @@ pub(super) fn decode_v2_cta_displayid_block(
         });
     parse_cea861_data_block_collection(
         payload,
-        crate::capabilities::cea861::CollectionPlace::DisplayId,
+        crate::capabilities::cea861::CollectionPlace::DisplayId(block),
         caps,
         &mut cea_caps,
         env,
@@ -4408,8 +4412,8 @@ mod tests {
                 .any(|m| m.width == 640 && m.height == 480),
             "VIC 1 mode 640x480 must reach caps.supported_modes",
         );
-        // A CTA block inside DisplayID is parsed with no block number, so its VICs have no
-        // source (an `Svd` needs a block).
+        // Decoded here without a block number, its VICs have no source (an `Svd` needs a
+        // block).
         assert!(caps.supported_modes.iter().all(|m| m.source.is_none()));
         assert!(caps.warnings.is_empty(), "revision 0 must not warn");
     }

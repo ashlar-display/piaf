@@ -98,8 +98,14 @@ impl ModeSink for Sourced<'_> {
 /// among the section's data blocks, so its modes and warnings come in the order found.
 pub(super) trait DataBlockSink: ModeSink {
     /// Decodes the CTA-861 data block collection `collection` of a CTA DisplayID block
-    /// whose block revision is `revision`.
-    fn cta_collection(&mut self, collection: &[u8], revision: u8, env: DecodeEnv);
+    /// whose block revision is `revision`, in EDID block `block`.
+    fn cta_collection(
+        &mut self,
+        collection: &[u8],
+        revision: u8,
+        block: Option<u8>,
+        env: DecodeEnv,
+    );
 }
 
 /// Iterates DisplayID data blocks within a fragment's payload region and pushes
@@ -165,7 +171,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                 }
                 TAG_V2_CTA_DISPLAYID => {
                     // CTA DisplayID Block — payload is a CTA-861 data block collection.
-                    sink.cta_collection(block_payload, revision, env);
+                    sink.cta_collection(block_payload, revision, block, env);
                 }
                 _ => {}
             }
@@ -786,7 +792,7 @@ mod tests {
     }
 
     impl DataBlockSink for Collect {
-        fn cta_collection(&mut self, _: &[u8], _: u8, _: DecodeEnv) {}
+        fn cta_collection(&mut self, _: &[u8], _: u8, _: Option<u8>, _: DecodeEnv) {}
     }
 
     fn section(timing: DisplayIdTiming, block: u8, index: u8) -> Option<ModeSource> {

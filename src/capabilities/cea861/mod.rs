@@ -254,19 +254,18 @@ pub(crate) fn parse_cea861_data_block_collection(
 pub(crate) enum CollectionPlace {
     /// A CTA-861 extension block, with its EDID block number when the caller knows it.
     CtaBlock(Option<u8>),
-    /// A DisplayID CTA block (`0x81`).
-    DisplayId,
+    /// A DisplayID CTA block (`0x81`), with the EDID block number of the DisplayID
+    /// extension holding it when the caller knows it.
+    DisplayId(Option<u8>),
 }
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl CollectionPlace {
     /// The EDID block the collection sits in, for the sources of its declarations: `None`
-    /// when the caller does not know it, and for a DisplayID CTA block, whose handler does
-    /// not pass block numbers. A declaration without a block has no source.
+    /// when the caller does not know it. A declaration without a block has no source.
     fn block(self) -> Option<u8> {
         match self {
-            Self::CtaBlock(block) => block,
-            Self::DisplayId => None,
+            Self::CtaBlock(block) | Self::DisplayId(block) => block,
         }
     }
 }
@@ -280,7 +279,7 @@ fn check_hf_eeodb_place(place: CollectionPlace, first: bool, caps: &mut DisplayC
         CollectionPlace::CtaBlock(None) => return,
         CollectionPlace::CtaBlock(Some(1)) if first => return,
         CollectionPlace::CtaBlock(block) => block,
-        CollectionPlace::DisplayId => None,
+        CollectionPlace::DisplayId(_) => None,
     };
     caps.push_warning(EdidWarning::HfEeodbMisplaced { block });
 }
@@ -528,8 +527,8 @@ fn handle_extended_tag_block(
 ///
 /// An SVD's or Y420 VDB VIC's source counts its position from `counts`, the VICs the
 /// collections before this one declared, as the alloc pipeline counts positions in
-/// `vics` and `y420_vics` when the CTA-861 handler runs first (see `CtaVicCounts`);
-/// `counts` is advanced by this collection's VICs.
+/// `vics` and `y420_vics` (see `CtaVicCounts`); `counts` is advanced by this collection's
+/// VICs.
 pub(crate) fn cea861_collection_into_sink(
     collection: &[u8],
     block: Option<u8>,

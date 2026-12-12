@@ -4,7 +4,7 @@ mod timing;
 use crate::capabilities::cea861::cea861_collection_into_sink;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::DisplayCapabilities;
-use crate::model::capabilities::{CtaVicCounts, StaticContext};
+use crate::model::capabilities::StaticContext;
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
@@ -228,17 +228,31 @@ impl ExtensionHandler for DisplayIdHandler {
 /// extension: its VICs into `Cea861Capabilities`, its metadata, modes and warnings.
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl DataBlockSink for DisplayCapabilities {
-    fn cta_collection(&mut self, collection: &[u8], revision: u8, env: DecodeEnv) {
-        metadata::decode_v2_cta_displayid_block(collection, revision, self, env);
+    fn cta_collection(
+        &mut self,
+        collection: &[u8],
+        revision: u8,
+        block: Option<u8>,
+        env: DecodeEnv,
+    ) {
+        metadata::decode_v2_cta_displayid_block(collection, revision, block, self, env);
     }
 }
 
-/// The static pipeline decodes a CTA DisplayID block's modes and warnings only. No block
-/// number reaches it, so its VICs have no source and count no position.
+/// The static pipeline decodes a CTA DisplayID block's modes and warnings only. Its VICs
+/// are numbered on from the context's counts, as the alloc pipeline appends them to
+/// `Cea861Capabilities::vics` (see `CtaVicCounts`).
 impl DataBlockSink for StaticContext<'_> {
-    fn cta_collection(&mut self, collection: &[u8], _revision: u8, env: DecodeEnv) {
-        let mut counts = CtaVicCounts::default();
-        cea861_collection_into_sink(collection, None, &mut counts, self, env);
+    fn cta_collection(
+        &mut self,
+        collection: &[u8],
+        _revision: u8,
+        block: Option<u8>,
+        env: DecodeEnv,
+    ) {
+        let mut counts = self.cta_vic_counts();
+        cea861_collection_into_sink(collection, block, &mut counts, self, env);
+        self.set_cta_vic_counts(counts);
     }
 }
 
@@ -669,6 +683,31 @@ mod tests {
         let mut ctx = crate::model::StaticContext::new(&mut caps);
         StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
         assert_eq!(caps.warnings(), expected);
+    }
+
+    /// The static handler numbers the VICs of each CTA DisplayID block on from the ones
+    /// before it, as the alloc pipeline appends them to `vics`.
+    #[test]
+    fn test_static_handler_numbers_vics_across_cta_displayid_blocks() {
+        // Two CTA DisplayID blocks, each a Video Data Block: VIC 1, then VIC 5.
+        let mut data_blocks = vec![TAG_V2_CTA_DISPLAYID, 0x00, 2, (2 << 5) | 1, 1];
+        data_blocks.extend_from_slice(&[TAG_V2_CTA_DISPLAYID, 0x00, 2, (2 << 5) | 1, 5]);
+        let block = make_displayid_block(DISPLAYID_V2, &data_blocks);
+        let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
+        let mut ctx = crate::model::StaticContext::new(&mut caps).with_block_numbers(&[2]);
+        StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
+        let svd = |index, vic| {
+            Some(crate::model::capabilities::ModeSource::Svd {
+                block: 2,
+                index,
+                vic: crate::model::capabilities::Vic::new(vic),
+            })
+        };
+        assert!(
+            caps.iter_modes()
+                .map(|m| m.source)
+                .eq([svd(0, 1), svd(1, 5)])
+        );
     }
 
     #[test]

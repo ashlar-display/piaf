@@ -323,15 +323,21 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     // formats receive one call per fragment and are responsible for handling that gracefully.
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
-        use crate::model::capabilities::StaticContext;
+        use crate::model::capabilities::{CtaVicCounts, StaticContext};
+        // The VIC counts go from each handler's context to the next, so the VICs of
+        // DisplayID's CTA blocks are numbered on from the CTA-861 extensions', in handler
+        // order, as the alloc pipeline appends them to `vics`.
+        let mut cta_vic_counts = CtaVicCounts::default();
         for handler in handlers {
             let (blocks, numbers) = blocks_with_tag(parsed, handler.tag());
             if !blocks.is_empty() {
                 let mut ctx = StaticContext::new(&mut caps)
                     .with_options(options)
                     .with_facts(facts)
-                    .with_block_numbers(&numbers);
+                    .with_block_numbers(&numbers)
+                    .with_cta_vic_counts(cta_vic_counts);
                 handler.process(&blocks, &mut ctx);
+                cta_vic_counts = ctx.cta_vic_counts();
             }
         }
     }
@@ -340,7 +346,7 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     {
         use crate::model::capabilities::{CtaVicCounts, StaticContext};
         // One call per block: the VIC counts go from each context to the next, so an
-        // SVD's index counts the SVDs of the CTA-861 blocks before it.
+        // SVD's index counts the SVDs of the blocks before it, in block order.
         let mut cta_vic_counts = CtaVicCounts::default();
         for (ext, number) in parsed.extension_blocks().zip(1..=u8::MAX) {
             if let Some(handler) = handlers.iter().find(|h| h.tag() == ext[0]) {
@@ -1410,6 +1416,82 @@ mod static_tests {
             .collect();
         assert_eq!(sources, expected);
         assert!(stat.warnings().contains(&unknown));
+    }
+
+    /// A DisplayID CTA block's (`0x81`) declarations are sourced by the DisplayID extension's
+    /// block, and its VICs numbered on from the CTA-861 extension's in `vics`, the same in
+    /// both pipelines.
+    /// An EDID with a CTA-861 extension in block 1, its Video Data Block declaring VICs 16
+    /// and 4, and a DisplayID 2 extension in block 2 holding a CTA DisplayID block whose
+    /// data block collection is `collection`.
+    fn edid_with_a_displayid_cta_block(collection: &[u8]) -> [u8; 384] {
+        let mut bytes = [0u8; 384];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 2;
+        bytes[128..135].copy_from_slice(&[0x02, 0x03, 7, 0, (2 << 5) | 2, 16, 4]);
+        let section = &mut bytes[256..384];
+        section[..5].copy_from_slice(&[0x70, 0x20, 3 + collection.len() as u8, 0, 0]);
+        section[5..8].copy_from_slice(&[0x81, 0x00, collection.len() as u8]);
+        section[8..8 + collection.len()].copy_from_slice(collection);
+        let end = 8 + collection.len();
+        let sum = section[1..end].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        section[end] = 0u8.wrapping_sub(sum);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        bytes
+    }
+
+    /// Runs in every build: the static pipeline numbers the VICs of a DisplayID CTA block on
+    /// from the CTA-861 extension's, and sources them by the DisplayID extension's block.
+    #[test]
+    fn displayid_cta_block_vics_are_numbered_on_in_every_build() {
+        // A Video Data Block with VICs 1 and 5.
+        let bytes = edid_with_a_displayid_cta_block(&[(2 << 5) | 2, 1, 5]);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        let expected = [svd(1, 0, 16), svd(1, 1, 4), svd(2, 2, 1), svd(2, 3, 5)];
+        assert!(caps.iter_modes().map(|m| m.source).eq(expected));
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn displayid_cta_block_declarations_are_sourced_in_both_pipelines() {
+        use crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming, DmtId, TimingCode};
+        // The CTA DisplayID block: a Video Data Block with VICs 1 and 5, and a T8VTDB with
+        // DMT 23h.
+        let collection = [(2 << 5) | 2, 1, 5, (7 << 5) | 3, 0x23, 0x00, 0x23];
+        let bytes = edid_with_a_displayid_cta_block(&collection);
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+
+        let expected = [
+            svd(1, 0, 16),
+            svd(1, 1, 4),
+            svd(2, 2, 1),
+            svd(2, 3, 5),
+            Some(ModeSource::DisplayId {
+                block: 2,
+                container: DisplayIdContainer::CtaDataBlock,
+                timing: DisplayIdTiming::TypeVIII,
+                index: 0,
+                code: Some(TimingCode::Dmt(DmtId::new(0x23))),
+            }),
+        ];
+
+        let alloc = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
+        let sources: Vec<_> = alloc.supported_modes.iter().map(|m| m.source).collect();
+        assert_eq!(sources, expected);
+        let cea = alloc
+            .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
+            .unwrap();
+        let vics: Vec<_> = cea.vics.iter().map(|&(vic, _)| vic).collect();
+        assert_eq!(vics, [16, 4, 1, 5]);
+
+        let stat = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        let sources: Vec<_> = stat.iter_modes().map(|m| m.source).collect();
+        assert_eq!(sources, expected);
     }
 
     /// Runs in every build: `capabilities_from_edid` reports the preferred timing too, in
