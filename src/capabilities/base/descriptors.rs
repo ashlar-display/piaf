@@ -1048,4 +1048,40 @@ mod tests {
             ]
         );
     }
+
+    /// A CVT or Standard Timing Identifier descriptor in a slot other than the first is
+    /// sourced by that slot.
+    #[test]
+    fn cvt_and_standard_timing_descriptors_are_sourced_by_their_slot() {
+        use crate::model::capabilities::{CvtRate, DescriptorPlace, DmtId};
+        let mut base = [0u8; 128];
+        // Slot 2 (0x5A): a Standard Timing Identifier descriptor, 1920×1080 @ 60 Hz first,
+        // the other five codes unused.
+        base[0x5A..0x5F].copy_from_slice(&[0x00, 0x00, 0x00, 0xFA, 0x00]);
+        base[0x5F..0x61].copy_from_slice(&[209, 0xC0]);
+        base[0x61..0x6B].fill(0x01);
+        // Slot 3 (0x6C): a CVT descriptor, 1280×720 @ 50 Hz first.
+        base[0x6C..0x72].copy_from_slice(&[0x00, 0x00, 0x00, 0xF8, 0x00, 0x01]);
+        base[0x72..0x75].copy_from_slice(&[0x67, 0x14, 0x10]);
+
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+
+        let sources: Vec<_> = caps.supported_modes.iter().map(|m| m.source).collect();
+        assert_eq!(
+            sources,
+            [
+                Some(ModeSource::Standard {
+                    place: Some(DescriptorPlace::Descriptor { slot: 2 }),
+                    index: 0,
+                    dmt_id: Some(DmtId::new(0x52)),
+                }),
+                Some(ModeSource::Cvt3Byte {
+                    place: DescriptorPlace::Descriptor { slot: 3 },
+                    index: 0,
+                    rate: CvtRate::At50,
+                }),
+            ]
+        );
+    }
 }

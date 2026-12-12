@@ -681,6 +681,19 @@ mod test_static {
     fn test_static_handler_tag() {
         assert_eq!(StaticExtensionHandler::tag(&Cea861Handler), 0x02);
     }
+
+    /// A VIC's source holds its position up to 255, the last a `u8` index holds; past it,
+    /// and without a block number, there is no source (the position is not wrapped).
+    #[test]
+    fn cta_vic_source_has_no_source_past_position_255() {
+        let svd = |block, index, vic| ModeSource::Svd { block, index, vic };
+        assert_eq!(
+            cta_vic_source(Some(1), 255, 16, svd),
+            Some(svd(1, 255, Vic::new(16)))
+        );
+        assert_eq!(cta_vic_source(Some(1), 256, 16, svd), None);
+        assert_eq!(cta_vic_source(None, 0, 16, svd), None);
+    }
 }
 
 #[cfg(test)]
