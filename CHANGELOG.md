@@ -42,13 +42,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `place: DescriptorPlace::VtbExt { block }`; `block` the CTA extension, `index` the
   position among the data block's timings of that kind. A repeated timing is still listed
   once, the first kept.
-- **A DisplayID detailed or short timing's source is `DisplayId { block, container:
-  Section, timing, index, code: None }`** (it had none), for Type I, II, III, V, VI, VII and
-  IX: `block` the EDID
-  block holding the DisplayID section, `timing` the descriptor's type, and `index` its
-  position among the block's descriptors of that type, counted on across data blocks of the
-  type, a descriptor that decodes to no mode included. In both pipelines; without a block
-  number (`ExtensionHandler::process` called directly) there is no source.
+- **A DisplayID timing's source is `DisplayId { block, container: Section, timing, index,
+  code }`**: `block` the EDID block holding the DisplayID section, `timing` the data block's
+  type, and `index` the declaration's position among the block's declarations of that type,
+  counted on across data blocks of the type, those that decode to no mode included.
+  Detailed and short timings (Type I, II, III, V, VI, VII, IX) had none and have `code:
+  None`. Coded ones (Type IV, Type VIII, the VESA and CTA timing bitmaps) were sourced by
+  their table and now carry their code (`TimingCode::Dmt`, `Vic` or `HdmiVic`); an HDMI VIC
+  had none. A bitmap's `index` is its bit's. In both pipelines; without a block number
+  (`ExtensionHandler::process` called directly) there is no source.
 - **Merging follows the new sources:** of two timed declarations of one mode that both have
   a source, the first is kept. So an established or standard timing's DMT entry is no
   longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
@@ -64,7 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   gives no mode, and now this warning, with the code and the declaration's source. The VIC
   keeps its entry in `Cea861Capabilities::vics`, as before. piaf's SVD reader still takes a
   00h or 80h byte as a prefix to a VIC in the next byte, and bits 6:0 of any other byte as a
-  VIC, so the warning is reported only for a VIC read after such a prefix.
+  VIC, so the warning is reported only for a VIC read after such a prefix. A DisplayID Type
+  IV or Type VIII code, or a VESA or CTA timing bitmap bit, that its table does not list
+  gives the warning too (a VIC or HDMI VIC above 255 included); a code of the reserved code
+  type still gives neither mode nor warning.
 
 ### Fixed
 
