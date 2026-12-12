@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `place: DescriptorPlace::VtbExt { block }`; `block` the CTA extension, `index` the
   position among the data block's timings of that kind. A repeated timing is still listed
   once, the first kept.
-- **A DisplayID detailed timing's source is `DisplayId { block, container: Section,
-  timing, index, code: None }`** (it had none), for Type I, II, VI and VII: `block` the EDID
+- **A DisplayID detailed or short timing's source is `DisplayId { block, container:
+  Section, timing, index, code: None }`** (it had none), for Type I, II, III, V, VI, VII and
+  IX: `block` the EDID
   block holding the DisplayID section, `timing` the descriptor's type, and `index` its
   position among the block's descriptors of that type, counted on across data blocks of the
   type, a descriptor that decodes to no mode included. In both pipelines; without a block
