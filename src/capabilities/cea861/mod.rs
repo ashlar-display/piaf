@@ -285,7 +285,6 @@ fn check_hf_eeodb_place(place: CollectionPlace, first: bool, caps: &mut DisplayC
     caps.push_warning(EdidWarning::HfEeodbMisplaced { block });
 }
 
-/// Adds `mode` to `modes` by the "Merging" rule (`merge_mode`).
 /// Where the next DisplayID timing of each type carried in CTA data blocks (T7VTDB, T8VTDB,
 /// T10VTDB) sits in one data block collection, a CTA extension's or a DisplayID CTA block's:
 /// the `index` of its source, counted across the collection's data blocks of the type. A
@@ -310,6 +309,7 @@ fn cta_displayid_source(
     displayid_source(block, container, timing, position, None)
 }
 
+/// Adds `mode` to `modes` by the "Merging" rule (`merge_mode`).
 #[cfg(any(feature = "alloc", feature = "std"))]
 fn push_mode_dedup(modes: &mut Vec<VideoMode>, mode: VideoMode) {
     merge_mode(modes, mode);
