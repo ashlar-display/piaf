@@ -112,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`DecodeOptions::interface_content_protection`** (`InterfaceContentProtectionField`): which
+  bits of a DisplayID Display Interface block's content protection byte are read. `Bits2To0`,
+  the default, is the standard (DisplayID 1.3 §4.12.4) and NVIDIA's reading; `Bits3To0` is
+  edid-decode's, which reads reserved bit 3 into a reserved code.
 - **`mode_groups(&rule)` on both outputs**, the declarations grouped into modes by a
   `ModeMatch` (display-types' `group_modes`), every stored mode in one group:
   `DisplayCapabilities::mode_groups` (display-types, `alloc`) and

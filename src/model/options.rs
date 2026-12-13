@@ -50,6 +50,9 @@ pub struct DecodeOptions {
     pub standard_aspect_00: StandardAspect00,
     /// How a standard timing is matched to a VESA DMT entry.
     pub standard_dmt_match: StandardDmtMatch,
+    /// Which bits of a DisplayID Display Interface Data Block's content protection byte are
+    /// read.
+    pub interface_content_protection: InterfaceContentProtectionField,
 }
 
 impl DecodeOptions {
@@ -72,7 +75,18 @@ impl DecodeOptions {
             standard_ascii_spaces: StandardAsciiSpaces::Decode,
             standard_aspect_00: StandardAspect00::ByVersion,
             standard_dmt_match: StandardDmtMatch::ByCode,
+            interface_content_protection: InterfaceContentProtectionField::Bits2To0,
         }
+    }
+
+    /// Sets which bits of the Display Interface content protection byte are read, returning
+    /// the updated options.
+    pub const fn with_interface_content_protection(
+        mut self,
+        setting: InterfaceContentProtectionField,
+    ) -> Self {
+        self.interface_content_protection = setting;
+        self
     }
 
     /// Sets the DTD border policy, returning the updated options.
@@ -563,6 +577,29 @@ pub enum StandardDmtMatch {
     /// nothing. NVIDIA's table also holds two 640 × 400 timings of its own (ID 0,
     /// `nvt_dmt.c:147`–`:154`); piaf has none, and reads those codes as size and rate.
     SizeAndRateNormalFirst,
+}
+
+/// Which bits of a DisplayID 1.x Display Interface Data Block's content protection byte are
+/// read (DisplayID 1.3 §4.12.4, Table 4-57: the method in bits 2:0, bits 7:3 reserved).
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum InterfaceContentProtectionField {
+    /// Bits 2:0, as the standard defines the field and NVIDIA open-gpu-kernel-modules reads it
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/displayid.h:574`,
+    /// `NVT_DISPLAYID_INTERFACE_CONTENT 2:0`).
+    #[default]
+    Bits2To0,
+    /// Bits 3:0, as edid-decode reads it (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:856`, `x[8] & 0xf`): a set reserved bit 3
+    /// gives a reserved code, `8`–`15`.
+    Bits3To0,
+}
+
+impl InterfaceContentProtectionField {
+    /// The field [`Bits3To0`][Self::Bits3To0] reads.
+    pub(crate) const BITS_3_TO_0_MASK: u8 = 0x0F;
 }
 
 /// Facts about an EDID that decoders need before they reach the block that carries them.

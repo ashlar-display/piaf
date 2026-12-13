@@ -473,8 +473,8 @@ Payload:
 ```
 
 Decoded into `caps.display_id_interface` by `DisplayIdInterface::from_bytes`. Reserved codes
-are kept (`Reserved(n)`); the content protection byte is kept as read, with
-`content_protection()` decoding bits 2:0 (edid-decode reads bits 3:0); the attribute bytes are
+are kept (`Reserved(n)`). Content protection is bits 2:0, the standard; the
+`interface_content_protection` setting reads bits 3:0 instead, as edid-decode does. The attribute bytes are
 kept as read, with `lvds_attributes()` and `proprietary_data_enable()` for those interface
 types. A payload of any other length is skipped, as edid-decode and NVIDIA skip it.
 

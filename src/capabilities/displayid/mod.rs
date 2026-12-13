@@ -225,7 +225,7 @@ impl ExtensionHandler for DisplayIdHandler {
             };
             process_data_blocks(payload, version, ctx.block_number(i), &mut sink, env);
             vics = sink.vics;
-            scan_all_metadata_blocks(payload, version, caps, &mut did);
+            scan_all_metadata_blocks(payload, version, caps, &mut did, &env.options);
         }
 
         caps.set_extension_data(0x70, did);

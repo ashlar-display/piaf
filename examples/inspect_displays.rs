@@ -313,7 +313,7 @@ fn main() {
                                     depths(iface.rgb_depths),
                                     depths(iface.ycbcr444_depths),
                                     depths(iface.ycbcr422_depths),
-                                    iface.content_protection(),
+                                    iface.content_protection,
                                     iface.spread_spectrum,
                                     f64::from(iface.spread_tenths_percent) / 10.0,
                                 );
