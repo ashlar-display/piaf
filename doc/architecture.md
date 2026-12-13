@@ -289,10 +289,10 @@ readings.
 pipelines and every build: a mode the EDID declares as an established timing, a standard
 timing, a DTD and an SVD is four entries, each with its source and its own timing (the
 table's for a code, the descriptor's for a DTD). piaf merges nothing: everywhere a mode is
-added (`ModeSink::push_mode` for `DisplayCapabilities` and the static pipeline, the DTD
-decoder, the CTA paths) it is appended. Which declarations are one mode is a rule the
-caller chooses, with `mode_groups` on either output (display-types' `group_modes`) and
-`ExactTiming` or a rule of its own:
+added (`ModeSink::push_mode`, the DTD decoder, the CTA paths) it is kept, appended to
+`DisplayCapabilities` and, in the static pipeline, stored where the caller's `ModeOrder`
+ranks it. Which declarations are one mode is a rule the caller chooses, with `mode_groups`
+on either output (display-types' `group_modes`) and `ExactTiming` or a rule of its own:
 whether a DTD's 60.004 Hz and the established 60 Hz entry are one mode, or VIC 20 and a VIC
 39 DTD the EDID does not list as VIC 39, is that rule's answer, not the parser's.
 

@@ -96,8 +96,10 @@ pub struct DisplayCapabilities {
     pub max_pixel_clock_mhz: Option<u16>,
     pub timing_formula: Option<TimingFormula>,
     pub preferred_timing: Option<VideoMode>, // every build, unlike supported_modes
+    pub timing_bits: Option<BaseTimingBits>, // the base block's timing bits, as read
     // alloc/std only:
-    pub supported_modes: Vec<VideoMode>,
+    pub supported_modes: Vec<VideoMode>, // every declaration, in `modes_order`
+    pub modes_order: OrderKind, // the order the list was kept in, `List` by default
     // Panel (from DisplayID, alloc/std only):
     pub display_technology: Option<DisplayTechnology>,
     pub operating_mode: Option<OperatingMode>,
@@ -149,12 +151,14 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     pub manufacturer: Option<ManufacturerId>,
     // ...
     pub preferred_timing: Option<VideoMode>, // set even when supported_modes is full
+    pub timing_bits: Option<BaseTimingBits>,
 
-    // Mode storage
+    // Mode storage: the first MAX_MODES declarations by the order
     pub supported_modes: [Option<VideoMode>; MAX_MODES],
     pub num_modes: usize,
 
-    // Warning storage and the dropped-mode count (private; see the accessors below)
+    // Warning storage, the dropped-mode count and the order's kind (private; see the
+    // accessors below)
 }
 ```
 

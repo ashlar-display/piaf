@@ -820,8 +820,8 @@ pub(crate) fn build_dtd_mode(
 /// Returns without modifying `caps` if the slot is a monitor descriptor (zero pixel clock)
 /// or contains invalid geometry; otherwise appends the mode, whatever else declares it.
 ///
-/// The mode's source is `Dtd { block, index }`; without a `block` (the caller does not know
-/// where the descriptor sits) the mode has no source.
+/// The mode's source is `Dtd { block, area: DtdArea::Descriptors, index }`; without a `block`
+/// (the caller does not know where the descriptor sits) the mode has no source.
 ///
 /// Returns the decoded mode, or `None` when the
 /// slot holds no decodable timing.

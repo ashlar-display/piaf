@@ -199,7 +199,8 @@ impl ModeSink for StaticContext<'_> {
 
 /// `ModeSink` implementation for `DisplayCapabilities` (alloc/std builds only).
 ///
-/// `push_mode` appends the mode to `supported_modes`, as the static pipeline stores it.
+/// `push_mode` appends the mode to `supported_modes`; the pipeline puts the list in its order
+/// once every handler has run.
 /// `push_warning` delegates to the inherent `push_warning` method from display-types.
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ModeSink for DisplayCapabilities {

@@ -115,9 +115,9 @@ bytes inside the returned value, so every stored mode is grouped; the declaratio
 Declarations beyond capacity are not stored but counted in `modes_dropped()` (saturating at
 `u16::MAX`), each on its own, a repeat of a mode included. 64 is a reasonable default for
 `MAX_MODES`: in a corpus of 166 real EDIDs, a display declares 30 modes at the median, 47 at
-the 90th percentile and 58 at most, counting every declaration. Up to `MAX_STATIC_WARNINGS` (8) warnings
-are stored; `warnings_dropped()` counts the ones that did not fit (saturating at
-`u16::MAX`). The warning API is the same in every build.
+the 90th percentile and 58 at most, counting every declaration. Up to `MAX_STATIC_WARNINGS`
+(8) warnings are stored; `warnings_dropped()` counts the ones that did not fit (saturating
+at `u16::MAX`). The warning API is the same in every build.
 
 ### `StaticExtensionHandler`
 

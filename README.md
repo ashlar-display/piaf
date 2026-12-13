@@ -48,6 +48,7 @@ println!("Display: {}", caps.display_name.as_deref().unwrap_or("unknown"));
 if let Some(ScreenSize::Physical { width_cm, height_cm }) = caps.screen_size {
     println!("{}×{} cm", width_cm, height_cm);
 }
+// Every declaration, a mode the EDID lists twice included; "Modes" below groups them.
 for mode in &caps.supported_modes {
     match mode.refresh_rate {
         Some(rate) => println!("  {}×{}@{}", mode.width, mode.height, rate),
@@ -182,6 +183,42 @@ let caps: StaticDisplayCapabilities<64> =
 Static handlers extract modes only — audio, VSDB, colorimetry, and similar rich metadata
 require the dynamic pipeline.
 
+## Modes
+
+`supported_modes` holds every declaration, each with the `ModeSource` saying where in the
+EDID it sits: a mode the EDID declares as an established timing, a DTD and an SVD is three
+entries. piaf merges nothing; which declarations are one mode is the caller's rule.
+
+**Order.** Under the default `ListOrder` the list is in address order: blocks by number,
+each in byte order, in both pipelines, however the extension blocks interleave. Any other
+order is derived from it with `sort_modes`, stably, or chosen when parsing: the
+`_with_options` functions take a `ModeOrder` (`ListOrder`, `EEdidOrder`, `DetailOrder`, a
+type of the caller's or a closure) and record its kind in `modes_order`. Both pipelines give
+the same list in every order. A static list holds `N` declarations and keeps the first `N`
+by its order, so one parsed under another order and full enough to drop some cannot give
+address order back: parse with `ListOrder` when both are needed, and sort a copy.
+
+**One entry per mode.** `mode_groups` on either output groups the declarations by a
+`ModeMatch`: `ExactTiming` (two declarations with a timing are one mode when every timing
+field both carry is equal; one without a timing matches by size, scan and rate to the
+hertz) or a closure. Each group's representative is read with an order:
+
+```rust
+# #[cfg(feature = "alloc")]
+# fn example(bytes: &[u8]) -> Result<(), piaf::EdidError> {
+use piaf::{capabilities_from_edid, parse_edid, DetailOrder, ExactTiming, ExtensionLibrary};
+
+let library = ExtensionLibrary::with_standard_handlers();
+let caps = capabilities_from_edid(&parse_edid(bytes, &library)?, &library);
+for group in &caps.mode_groups(&ExactTiming) {
+    // A DTD first, then a declaration with a timing: the entry piaf 0.9 kept.
+    let mode = group.representative(&DetailOrder);
+    println!("{}×{}, declared {} times", mode.width, mode.height, group.len());
+}
+# Ok(())
+# }
+```
+
 ## Decode options
 
 Where EDID data allows more than one reading, piaf takes the one EDIDs follow in practice
@@ -287,8 +324,10 @@ These fields are absent from `DisplayCapabilities` without `alloc` or `std`:
 **For supported modes and warnings without heap allocation**, use
 `capabilities_from_edid_static` instead. It returns `StaticDisplayCapabilities<N>`, which holds
 all the scalar fields above plus a fixed-capacity `[Option<VideoMode>; N]` array accessible via
-`iter_modes()`, and up to `MAX_STATIC_WARNINGS` (8) `EdidWarning`s through `warnings()` /
-`iter_warnings()`, with `warnings_dropped()` counting any that did not fit.
+`iter_modes()` (declarations that do not fit counted by `modes_dropped()`, which are dropped
+following the order, as "Modes" says), and up to `MAX_STATIC_WARNINGS` (8) `EdidWarning`s
+through `warnings()` / `iter_warnings()`, with `warnings_dropped()` counting any that did not
+fit.
 
 Fixed-length string fields (`MonitorString`, `ManufacturerId`) use fixed-size byte
 array newtypes with `Display` and `Deref<Target = str>` impls, so they behave like
