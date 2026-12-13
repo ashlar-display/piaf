@@ -1,6 +1,11 @@
 # CEA-861 / CTA-861 Extended Tag Codes
 
-Source: CTA-861-H Table 62 (confirmed against the published CTA-861-H).
+The assignments are those three independent implementations read: edid-decode (v4l-utils
+`d2e8924`, `utils/edid-decode/parse-cta-block.cpp:2850`–`:2878`), libdisplay-info (`548330b`,
+`cta.c:2468`–`:2577`) and NVIDIA's open-gpu-kernel-modules (`a4b95f6`,
+`src/common/modeset/timing/nvtiming.h:484`–`:519`); Linux (`4dce97c`,
+`drivers/gpu/drm/drm_edid.c:4213`–`:4219`) names the tags it decodes. They agree on every
+tag below except where the table says otherwise.
 
 Extended tag data blocks use outer CTA tag `0x07`, with the first payload byte as the extended tag code. Max 30 payload bytes (after the outer length byte).
 
@@ -16,7 +21,8 @@ Extended tag data blocks use outer CTA tag `0x07`, with the first payload byte a
 | `0x05` | Colorimetry Data Block (CDB) | ✓ implemented |
 | `0x06` | HDR Static Metadata Data Block | ✓ implemented |
 | `0x07` | HDR Dynamic Metadata Data Block | ✓ implemented |
-| `0x08`–`0x0C` | Reserved for video-related blocks | — reserved |
+| `0x08` | Native Video Resolution Data Block (NVRDB) | — not decoded |
+| `0x09`–`0x0C` | Reserved for video-related blocks | — reserved |
 | `0x0D` | Video Format Preference Data Block (VFPDB) | ✓ implemented |
 | `0x0E` | YCbCr 4:2:0 Video Data Block (Y420VDB) | ✓ implemented |
 | `0x0F` | YCbCr 4:2:0 Capability Map Data Block (Y420CMDB) | ✓ implemented |
@@ -27,7 +33,7 @@ Extended tag data blocks use outer CTA tag `0x07`, with the first payload byte a
 | `0x14` | Speaker Location Data Block (SLDB) | ✓ implemented |
 | `0x15`–`0x1F` | Reserved for audio-related blocks | — reserved |
 | `0x20` | InfoFrame Data Block (IFDB) | ✓ implemented |
-| `0x21` | Reserved | — reserved |
+| `0x21` | Product Information Data Block in edid-decode (`:2870`); reserved in NVIDIA (`nvtiming.h:506`) and libdisplay-info | — not decoded |
 | `0x22` | DisplayID Type VII Video Timing Data Block (T7VTDB) | ✓ implemented (`T7VtdbBlock`) |
 | `0x23` | DisplayID Type VIII Video Timing Data Block (T8VTDB) | ✓ implemented (`T8VtdbBlock`) |
 | `0x24`–`0x29` | Reserved | — reserved |
@@ -35,14 +41,17 @@ Extended tag data blocks use outer CTA tag `0x07`, with the first payload byte a
 | `0x2B`–`0x77` | Reserved | — reserved |
 | `0x78` | HDMI Forum EDID Extension Override Data Block | ✓ implemented (`hf_eeodb_extension_count`) |
 | `0x79` | HDMI Forum Sink Capability Data Block (HF-SCDB) | ✓ implemented (`HdmiForumSinkCap`) |
-| `0x7A`–`0x7F` | Reserved for HDMI | — reserved |
+| `0x7A` | HDMI Forum Source-Based Tone Mapping Data Block in edid-decode (`:2878`); reserved for HDMI in NVIDIA (`nvtiming.h:516`) and libdisplay-info | — not decoded |
+| `0x7B`–`0x7F` | Reserved for HDMI | — reserved |
 | `0x80`–`0xFF` | Reserved | — reserved |
 
 ## Block structures
 
 ### VSVDB — Vendor-Specific Video Data Block (`0x01`)
 
-Source: CTA-861-H / CEA-861-E Table 56, Section 7.5.7.
+The OUI is read least significant byte first, as edid-decode (`edid-decode.cpp:861`, from
+`parse-cta-block.cpp:2900`), libdisplay-info (`cta.c:2364`) and NVIDIA
+(`nvt_edidext_861.c:1999`–`:2001`) read it.
 
 ```
 Byte 1:  Tag Code (0x07) | Length L
@@ -59,7 +68,9 @@ Byte 6…L+1: Vendor-specific payload (L-4 bytes)
 
 ### VSADB — Vendor-Specific Audio Data Block (`0x11`)
 
-Source: CTA-861-H / CEA-861-E Table 57, Section 7.5.8.
+One implementation reads this block's OUI, edid-decode, as the VSVDB's
+(`parse-cta-block.cpp:2897`–`:2900`); libdisplay-info rejects the block (`cta.c:2573`) and
+NVIDIA names only its tag (`nvtiming.h:499`). piaf reads it as edid-decode does.
 
 ```
 Byte 1:  Tag Code (0x07) | Length L
@@ -74,19 +85,29 @@ Identical structure to VSVDB; semantics are audio-capability-related rather than
 
 ### DisplayID Type VII (`0x22`)
 
-Source: CTA-861-H Table 104. One 20-byte DisplayID-style timing descriptor per block.
-Pixel clock in kHz (24-bit LE); 16-bit H/V fields; T7Y420 flag. Implemented as `T7VtdbBlock`.
+DisplayID 2.1a §4.3.1's Type VII Detailed Timing Data Block inside a CTA data block, without
+its payload-length byte (§4.3.1): a revision byte, then one 20-byte descriptor, as edid-decode
+(`parse-cta-block.cpp:2652`–`:2662`), libdisplay-info (`cta.c:1937`, `:1943`) and NVIDIA
+(`nvt_edidext_861.c:2066`–`:2068`) read it. Pixel clock in kHz (24-bit LE); 16-bit H/V
+fields; T7Y420 flag. Implemented as `T7VtdbBlock`.
 
 ### DisplayID Type VIII (`0x23`)
 
-Source: CTA-861-H Table 107. List of VESA DMT ID codes (1-byte when TCS=0, 2-byte LE
-when TCS=1). Only `Code_Type = 0x00` (DMT) is defined for CTA-861. Implemented as
-`T8VtdbBlock` with a built-in lookup table for DMT IDs 0x01–0x58.
+DisplayID 2.1a §4.3.2's Type VIII Enumerated Timing Code Data Block inside a CTA data
+block, without its payload-length byte: a list of timing codes, 1 byte each when TCS=0 and
+2 bytes LE when TCS=1 (edid-decode `parse-cta-block.cpp:2673`). DisplayID defines DMT, CTA
+VIC and HDMI VIC code types; inside a CTA block edid-decode (`:2683`) and NVIDIA
+(`nvt_edidext_861.c:4052`–`:4055`) read DMT codes (`Code_Type = 0x00`) only, and so does
+piaf. Implemented as `T8VtdbBlock` with a built-in lookup table for DMT IDs 0x01–0x58.
 
 ### DisplayID Type X (`0x2A`)
 
-Source: CTA-861-H Tables 109–110. CVT formula-based timing descriptors of 6–8 bytes
-each (size = 6 + M, where M = bits[6:4] of the `rev` byte). Per descriptor:
+DisplayID 2.1a §4.3.4's Type X Formula-based Timing Data Block inside a CTA data block,
+without its payload-length byte: CVT formula-based timing descriptors of 6–8 bytes each
+(size = 6 + M, where M = bits[6:4] of the `rev` byte), as edid-decode reads them
+(`parse-cta-block.cpp:2709`). NVIDIA reads 6- and 7-byte descriptors only
+(`nvt_edidext_861.c:2115`, `:2124`); piaf follows DisplayID and edid-decode. Per
+descriptor:
 
 ```
 [0]     flags: YCC420[7] | Stereo[6:5] | VR_HB[4] | EVS[3] | Formula[2:0]

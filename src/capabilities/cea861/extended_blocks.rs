@@ -76,23 +76,27 @@ pub(super) const IMPLEMENTED_EXTENDED_TAGS: &[u8] = &[
     EXT_TAG_HF_SCDB,                 // 0x79
 ];
 
-/// Extended tag ranges that are explicitly reserved or deferred.
+/// Extended tag ranges piaf does not decode: reserved, or assigned to a block piaf does not
+/// read yet.
 ///
 /// Each entry is an inclusive `(first, last)` range. These are listed here so
 /// that `test_all_extended_tags_accounted_for` can confirm there are no gaps.
-/// When CTA-861 assigns a new tag, remove it from the appropriate range,
+/// The assignments are those edid-decode, libdisplay-info and NVIDIA read
+/// (`doc/cea861-extended-tags.md` cites them). To decode a tag, remove it from its range,
 /// add an `EXT_TAG_*` constant, and implement the block (or add it to
 /// `IMPLEMENTED_EXTENDED_TAGS` as a no-op stub).
 #[cfg(test)]
 pub(super) const RESERVED_EXTENDED_TAG_RANGES: &[(u8, u8)] = &[
     (0x04, 0x04), // HDMI Forum Video Data Block — no public structure without Forum membership
-    (0x08, 0x0C), // Reserved for video-related blocks (CTA-861-H Table 62)
+    (0x08, 0x08), // Native Video Resolution Data Block — not decoded
+    (0x09, 0x0C), // Reserved for video-related blocks
     (0x10, 0x10), // Reserved for CTA Miscellaneous Audio Fields (MAF)
     (0x15, 0x1F), // Reserved for audio-related blocks
-    (0x21, 0x21), // Reserved
+    (0x21, 0x21), // Product Information Data Block in edid-decode, reserved elsewhere
     (0x24, 0x29), // Reserved
     (0x2B, 0x77), // Reserved
-    (0x7A, 0xFF), // Reserved (including HDMI Forum reserved range 0x7A–0x7F)
+    (0x7A, 0x7A), // HDMI Forum Source-Based Tone Mapping DB in edid-decode, reserved elsewhere
+    (0x7B, 0xFF), // Reserved (HDMI's 0x7B–0x7F included)
 ];
 
 // ---------------------------------------------------------------------------
@@ -546,7 +550,7 @@ pub(super) fn parse_t8vtdb(
 /// Returns `None` for an empty payload or an invalid descriptor-size extension
 /// (`M > 2`). Descriptors that do not divide evenly into the payload are ignored.
 ///
-/// Layout (CTA-861-H Table 109–110 / DisplayID 2.x Type X):
+/// Layout (DisplayID 2.1a §4.3.4, Type X; in a CTA data block, without its payload-length byte):
 /// - `block_data[0]`: `rev` byte — bits[6:4] = M (0→6 B, 1→7 B, 2→8 B per descriptor)
 /// - `block_data[1..]`: array of N descriptors of `6 + M` bytes each
 ///
