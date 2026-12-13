@@ -285,26 +285,15 @@ default a first byte `00` is unused too, and a first byte `01` with another seco
 `standard_ascii_spaces`, `standard_aspect_00` and `standard_dmt_match`) give the other
 readings.
 
-**Merging.** Two modes are one mode when their width, height and scan are equal, their
-rates round to the same hertz, and their frame totals are equal where both are known. A
-DTD's 60.004 Hz and the established 60 Hz entry merge when their frame totals agree (DMT
-0x10's 1344 × 806 and a DTD of that timing); VIC 20 (1125 lines) and VIC 39 (1250)
-stay apart, and so do VIC 20 and a VIC 39 DTD the EDID does not list as VIC 39 (1251 lines,
-49.96 Hz), whose scans and rounded rates are equal; an interlaced mode whose field rule is
-unknown merges with the same mode with a known rule. An interlaced DTD takes over its VIC's
-entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule is
-applied everywhere a mode is added, in both pipelines: where DTDs upgrade entries in place,
-where CTA entries are added, and in `ModeSink::push_mode` for `DisplayCapabilities` and the
-static pipeline's mode list. The first entry for a mode is kept and a later one dropped,
-unless the later one is a DTD and the entry is not, the later one has a timing (a pixel
-clock) and the entry, an established or standard timing known by its size and rate only,
-has none, or both have a timing and only the later one has a source; then the later one
-takes the entry's place. So the DMT timing of an established timing and a standard timing
-naming the same mode are one entry, whichever comes first; Established Timings III's
-1920 × 1200 @ 60 Hz with and without reduced blanking (frame totals 1235 and 1245) stay two
-beside a standard timing naming that size and rate; and two declarations of one mode that
-both carry a timing and a source, such as a standard timing's DMT 1920 × 1080 @ 60 Hz and
-VIC 16, are one entry: the first, here the standard timing's.
+**Every declaration.** `supported_modes` holds one entry per declaration, in both
+pipelines and every build: a mode the EDID declares as an established timing, a standard
+timing, a DTD and an SVD is four entries, each with its source and its own timing (the
+table's for a code, the descriptor's for a DTD). piaf merges nothing: everywhere a mode is
+added (`ModeSink::push_mode` for `DisplayCapabilities` and the static pipeline, the DTD
+decoder, the CTA paths) it is appended. Which declarations are one mode is a rule the
+caller chooses, as display-types' `group_modes` with `ExactTiming` or a rule of its own:
+whether a DTD's 60.004 Hz and the established 60 Hz entry are one mode, or VIC 20 and a VIC
+39 DTD the EDID does not list as VIC 39, is that rule's answer, not the parser's.
 
 **DisplayID Type II.** The vertical blanking is byte 9 plus one, and the front porch and
 sync width are the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode

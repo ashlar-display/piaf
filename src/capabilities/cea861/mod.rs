@@ -33,8 +33,6 @@ use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::StaticContext;
 use crate::model::capabilities::VideoMode;
-#[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::capabilities::merge_mode;
 use crate::model::capabilities::{CtaVicCounts, ModeSource, TimingCode, Vic};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -166,7 +164,7 @@ impl ExtensionHandler for Cea861Handler {
 /// block (tag `0x81`), which wraps the same structure.
 ///
 /// Modes extracted from VICs and timing data blocks are appended to
-/// `caps.supported_modes` (with dedup against existing entries). All CTA-specific
+/// `caps.supported_modes`, every declaration on its own. All CTA-specific
 /// state — audio descriptors, vendor-specific blocks, HDR metadata, etc. — is
 /// merged into `cea_caps`.
 ///
@@ -337,12 +335,6 @@ fn cta_displayid_source(
     displayid_source(block, container, timing, position, None)
 }
 
-/// Adds `mode` to `modes` by the "Merging" rule (`merge_mode`).
-#[cfg(any(feature = "alloc", feature = "std"))]
-fn push_mode_dedup(modes: &mut Vec<VideoMode>, mode: VideoMode) {
-    merge_mode(modes, mode);
-}
-
 /// Decodes a CTA-861 Video Data Block (`tag = 0x02`): a sequence of Short Video Descriptors.
 ///
 /// Standard SVD: 1 byte; bits 6:0 = VIC (1–127), bit 7 = native flag.
@@ -391,7 +383,7 @@ fn handle_video_data_block(
         vics.svds += 1;
 
         match vic_declaration(vic, source) {
-            Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
+            Ok(mode) => caps.supported_modes.push(mode),
             Err(warning) => caps.push_warning(warning),
         }
     }
@@ -456,7 +448,7 @@ fn handle_extended_tag_block(
                 parse_vtb_ext(&block_data[1..], block, env, &mut |w| caps.push_warning(w))
             {
                 for timing in &vtb.timings {
-                    push_mode_dedup(&mut caps.supported_modes, timing.clone());
+                    caps.supported_modes.push(timing.clone());
                 }
                 cea_caps.vtb_ext.push(vtb);
             }
@@ -488,7 +480,7 @@ fn handle_extended_tag_block(
                 place_vic(&mut cea_caps.y420_vics, index, vic);
                 vics.y420_vics += 1;
                 match vic_declaration(vic, source) {
-                    Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
+                    Ok(mode) => caps.supported_modes.push(mode),
                     Err(warning) => caps.push_warning(warning),
                 }
             }
@@ -514,7 +506,7 @@ fn handle_extended_tag_block(
                 cta_displayid_source(block, DisplayIdTiming::TypeVII, &mut positions.type_vii);
             let warn = &mut |w| caps.push_warning(w);
             if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
-                push_mode_dedup(&mut caps.supported_modes, t7.mode.clone());
+                caps.supported_modes.push(t7.mode.clone());
                 cea_caps.t7_vtdb.push(t7);
             }
         }
@@ -523,7 +515,7 @@ fn handle_extended_tag_block(
             let warn = &mut |w| caps.push_warning(w);
             if let Some(t8) = parse_t8vtdb(&block_data[1..], block, position, warn) {
                 for mode in &t8.timings {
-                    push_mode_dedup(&mut caps.supported_modes, mode.clone());
+                    caps.supported_modes.push(mode.clone());
                 }
                 cea_caps.t8_vtdb.push(t8);
             }
@@ -535,7 +527,7 @@ fn handle_extended_tag_block(
                         VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
                     mode.source =
                         cta_displayid_source(block, DisplayIdTiming::TypeX, &mut positions.type_x);
-                    push_mode_dedup(&mut caps.supported_modes, mode);
+                    caps.supported_modes.push(mode);
                 }
                 cea_caps.t10_vtdb.push(t10);
             }
@@ -903,8 +895,8 @@ mod tests {
     }
 
     #[test]
-    fn test_svd_dedup() {
-        // If a mode already appears in supported_modes it should not be added again.
+    fn test_repeated_svds_are_each_kept() {
+        // Two SVDs for one VIC are two declarations: each is recorded and each gives a mode.
         let mut ext = [0u8; 128];
         // dtd_offset = 7: collection = ext[4..7] = 3 bytes (1 header + 2 SVDs)
         ext[2] = 7;
@@ -919,7 +911,7 @@ mod tests {
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
         // Both SVD bytes are recorded in vics…
         assert_eq!(cea.vics.len(), 2);
-        // …but supported_modes has only one entry for 1920×1080p60
+        // …and supported_modes has an entry for each.
         assert_eq!(
             caps.supported_modes
                 .iter()
@@ -927,7 +919,7 @@ mod tests {
                     && m.height == 1080
                     && m.refresh_rate == Some(RefreshRate::integral(60)))
                 .count(),
-            1
+            2
         );
     }
 

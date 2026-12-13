@@ -62,22 +62,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decodes, each code a T8VTDB reads, each T10VTDB descriptor), and a T8VTDB's `code` its DMT
   code; inside a DisplayID CTA block (`0x81`), `block` is the DisplayID extension. These
   blocks are decoded in alloc builds only, as before.
-- **Merging follows the new sources:** of two timed declarations of one mode that both have
-  a source, the first is kept. So an established or standard timing's DMT entry is no
-  longer replaced by a later VIC (an SVD) or DisplayID-coded DMT ID of the same mode.
+- **Every declaration is kept; modes are no longer merged.** `supported_modes` (both
+  pipelines) holds one entry per declaration, each with its source and its own timing: a
+  mode declared as an established timing, a standard timing, a DTD and an SVD is four
+  entries. piaf used to keep one entry per mode, by width, height, scan, rate to the hertz
+  and frame total, the one a DTD, a timed or a sourced declaration took over. Which
+  declarations are one mode is the caller's choice now, with display-types'
+  `group_modes`. `StaticDisplayCapabilities::modes_dropped` counts every declaration that
+  did not fit, a repeated mode included. The upgrade: a consumer that wants one entry per
+  mode groups the list (`group_modes` with `ExactTiming`, or its own rule) and takes each
+  group's representative.
 - **The base block's modes come in byte order, in both pipelines:** the established
   timings, the standard timings, then the four 18-byte descriptors by slot, each a detailed
   timing or a display descriptor's modes (Established Timings III, CVT 3-byte codes,
   standard timings). Alloc builds listed the display descriptors' modes first and the
   detailed timings last; bare `no_std` the detailed timings before the display descriptors,
-  whatever their slots. As the first declaration of a mode is kept, a mode declared both in
-  bytes 23h–35h and by a display descriptor now keeps the earlier one's source.
+  whatever their slots.
 - **The extensions' modes come in block order, in every pipeline and build**, however the
   extension tags interleave: once every handler has run, the list is sorted, stably, by the
   block each mode's source names (`ModeSource::block`), modes without one last. Alloc
   builds listed them by handler, so a DisplayID extension's modes came after every CTA-861
-  extension's whatever the blocks' order. An entry a later block's DTD took over moves to
-  that block.
+  extension's whatever the blocks' order.
 
 ### Added
 

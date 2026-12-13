@@ -121,23 +121,23 @@ fn test_static_mode_cap_exceeded() {
         caps.num_modes
     );
 
-    // At least every distinct mode a roomy run keeps beyond 4 is counted. VICs 2/3, 4/5, …
-    // repeat each other: a repeat of a dropped mode cannot be recognised and counts again.
+    // Every declaration a roomy run keeps beyond 4 is counted.
     let roomy: StaticDisplayCapabilities<64> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
     assert_eq!(roomy.modes_dropped(), 0);
-    assert!(usize::from(caps.modes_dropped()) >= roomy.num_modes - 4);
+    assert_eq!(usize::from(caps.modes_dropped()), roomy.num_modes - 4);
 }
 
 #[test]
-fn static_modes_dropped_counts_overflow_not_duplicates() {
+fn static_modes_dropped_counts_every_declaration_that_does_not_fit() {
     let mut caps = StaticDisplayCapabilities::<1>::default();
     caps.push_mode(piaf::VideoMode::new(640, 480, 60u32, false));
-    caps.push_mode(piaf::VideoMode::new(640, 480, 60u32, false)); // duplicate: deduplicated
-    assert_eq!(caps.modes_dropped(), 0);
-    caps.push_mode(piaf::VideoMode::new(800, 600, 60u32, false)); // no room
+    // The same mode again is a declaration of its own: no room for it.
+    caps.push_mode(piaf::VideoMode::new(640, 480, 60u32, false));
+    assert_eq!(caps.modes_dropped(), 1);
+    caps.push_mode(piaf::VideoMode::new(800, 600, 60u32, false));
     caps.push_mode(piaf::VideoMode::new(1024, 768, 60u32, false));
-    assert_eq!((caps.num_modes, caps.modes_dropped()), (1, 2));
+    assert_eq!((caps.num_modes, caps.modes_dropped()), (1, 3));
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +386,7 @@ fn static_pipeline_keeps_parse_warnings() {
     assert_eq!(caps.warnings(), PARSE_THEN_BASE_WARNINGS);
 }
 
-// --- A DTD takes over a matching identity-only entry, as in the alloc pipeline ---
+// --- A DTD is kept beside other declarations of its mode, as in the alloc pipeline ---
 
 /// A 1920×1080 @ 60 Hz Detailed Timing Descriptor (148.5 MHz, CTA VIC 16 timing).
 const DTD_1080P60: [u8; 18] = [
@@ -413,11 +413,12 @@ fn static_1080p60_entries(bytes: &[u8]) -> Vec<piaf::VideoMode> {
         .collect()
 }
 
-/// The same mode list from both pipelines, compared in full (sorted by identity).
+/// The same mode list from both pipelines, compared in full and in order.
 #[test]
 fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
     // Its established and standard timings name the same modes (640×480, 800×600 and
-    // 1024×768 @ 60 Hz): each must be one mode, with its DMT timing, in both pipelines.
+    // 1024×768 @ 60 Hz): each is two declarations, each with its DMT timing, in both
+    // pipelines.
     let bytes = load("testdata/edge/lg_tv_sscr2_gsm.bin");
     let library = ExtensionLibrary::with_standard_handlers();
     let alloc_caps = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
@@ -425,11 +426,8 @@ fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
     let static_caps: StaticDisplayCapabilities<64> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
     assert_eq!(static_caps.modes_dropped(), 0);
-    let key = |m: &&piaf::VideoMode| (m.width, m.height, m.refresh_rate, m.is_interlaced());
-    let mut alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
-    let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
-    alloc_modes.sort_by_key(key);
-    static_modes.sort_by_key(key);
+    let alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let static_modes: Vec<_> = static_caps.iter_modes().collect();
     assert_eq!(alloc_modes, static_modes);
     for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
         let at_60: Vec<_> = alloc_modes
@@ -437,8 +435,8 @@ fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
             .filter(|m| (m.width, m.height) == (w, h))
             .filter(|m| m.refresh_rate.map(|r| r.rounded_hz()) == Some(60))
             .collect();
-        assert_eq!(at_60.len(), 1, "{w}x{h}");
-        assert!(at_60[0].pixel_clock_khz.is_some(), "{w}x{h}");
+        assert_eq!(at_60.len(), 2, "{w}x{h}");
+        assert!(at_60.iter().all(|m| m.pixel_clock_khz.is_some()), "{w}x{h}");
     }
 }
 
@@ -448,27 +446,29 @@ fn assert_same_modes_as_alloc(bytes: &[u8]) {
     let parsed = parse_edid(bytes, &ExtensionTagRegistry::new()).unwrap();
     let static_caps: StaticDisplayCapabilities<16> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
-    let key = |m: &&piaf::VideoMode| (m.width, m.height, m.refresh_rate, m.is_interlaced());
-    let mut alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
-    let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
-    alloc_modes.sort_by_key(key);
-    static_modes.sort_by_key(key);
+    assert_eq!(static_caps.modes_dropped(), 0);
+    let alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let static_modes: Vec<_> = static_caps.iter_modes().collect();
     assert_eq!(alloc_modes, static_modes);
 }
 
 #[test]
-fn static_base_dtd_takes_over_a_standard_timing() {
+fn static_keeps_a_base_dtd_beside_its_standard_timing() {
     let mut bytes = minimal_base_edid();
     bytes[0x26..0x28].copy_from_slice(&[209, 0xC0]); // standard timing 1920×1080 @ 60 Hz
     bytes[0x36..0x48].copy_from_slice(&DTD_1080P60);
     fix_checksums(&mut bytes);
 
     let entries = static_1080p60_entries(&bytes);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].pixel_clock_khz, Some(148_500));
-    assert_eq!(entries[0].h_front_porch, 88);
-    assert_eq!(
+    assert_eq!(entries.len(), 2);
+    assert!(matches!(
         entries[0].source,
+        Some(piaf::ModeSource::Standard { index: 0, .. })
+    ));
+    assert_eq!(entries[1].pixel_clock_khz, Some(148_500));
+    assert_eq!(entries[1].h_front_porch, 88);
+    assert_eq!(
+        entries[1].source,
         Some(piaf::ModeSource::Dtd {
             block: 0,
             area: piaf::DtdArea::Descriptors,
@@ -479,17 +479,21 @@ fn static_base_dtd_takes_over_a_standard_timing() {
 }
 
 #[test]
-fn static_cta_dtd_takes_over_its_svd() {
+fn static_keeps_a_cta_dtd_beside_its_svd() {
     let mut bytes = edid_with_cea_vdb(&[16]); // VIC 16: 1920×1080 @ 60 Hz
     let dtd_offset = usize::from(bytes[130]);
     bytes[128 + dtd_offset..128 + dtd_offset + 18].copy_from_slice(&DTD_1080P60);
     fix_checksums(&mut bytes);
 
     let entries = static_1080p60_entries(&bytes);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].pixel_clock_khz, Some(148_500));
+    assert_eq!(entries.len(), 2);
     assert_eq!(
-        entries[0].source,
+        entries[0].source.and_then(|s| s.vic()).map(piaf::Vic::get),
+        Some(16)
+    );
+    assert_eq!(entries[1].pixel_clock_khz, Some(148_500));
+    assert_eq!(
+        entries[1].source,
         Some(piaf::ModeSource::Dtd {
             block: 1,
             area: piaf::DtdArea::Descriptors,
@@ -500,22 +504,22 @@ fn static_cta_dtd_takes_over_its_svd() {
 }
 
 #[test]
-fn static_keeps_the_first_of_two_matching_dtds() {
+fn static_keeps_both_of_two_matching_dtds() {
     let mut bytes = minimal_base_edid();
     bytes[0x36..0x48].copy_from_slice(&DTD_1080P60);
     bytes[0x48..0x5A].copy_from_slice(&DTD_1080P60);
     fix_checksums(&mut bytes);
 
     let entries = static_1080p60_entries(&bytes);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(
-        entries[0].source,
+    let dtd = |index| {
         Some(piaf::ModeSource::Dtd {
             block: 0,
             area: piaf::DtdArea::Descriptors,
-            index: 0
+            index,
         })
-    );
+    };
+    let sources: Vec<_> = entries.iter().map(|m| m.source).collect();
+    assert_eq!(sources, [dtd(0), dtd(1)]);
 }
 
 #[test]

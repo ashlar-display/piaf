@@ -168,9 +168,9 @@ extension block on the same EDID — **regardless of which extension is processe
 first**. The behaviour:
 
 - VICs and timing-bearing extended-tag blocks contribute video modes to
-  `caps.supported_modes` with the same merge rule the CEA-861 path uses (the
-  architecture document's "Merging"); modes already present (from a base-block DTD,
-  DisplayID timing block, or CEA-861 SVD) are not duplicated.
+  `caps.supported_modes` as the CEA-861 path does (the architecture document's "Every
+  declaration"): each is appended as a declaration of its own, also when a base-block DTD,
+  a DisplayID timing block or a CEA-861 SVD declares the same mode.
 - All CTA-specific state — audio descriptors, vendor-specific blocks, HDR static and
   dynamic metadata, colorimetry, video capability, infoframe descriptors, room
   configuration, speaker locations, T7/T8/T10VTDB entries, Y420 VDB / capability map,

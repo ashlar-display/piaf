@@ -1,6 +1,6 @@
 use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::{ManufacturerId, MonitorString};
-use crate::model::options::{DecodeEnv, DecodeOptions, EdidFacts, FieldRule, Scan};
+use crate::model::options::{DecodeEnv, DecodeOptions, EdidFacts};
 use crate::model::warnings::InlineWarnings;
 
 pub use display_types::{
@@ -31,17 +31,11 @@ pub use display_types::capabilities::DisplayCapabilities;
 )]
 /// through this trait so the core parsing logic is shared across build configurations.
 pub trait ModeSink {
-    /// Push a decoded video mode. [`DisplayCapabilities`] and `StaticDisplayCapabilities`
-    /// merge it the same way: when an entry is the same mode (the same width, height and
-    /// scan, the rate to the hertz, and the same frame total where both are known), the
-    /// entry is kept and the new mode dropped, unless the new mode is a DTD and the entry
-    /// is not, the new mode has a timing (a pixel clock) and the entry has none, or both have
-    /// a timing and only the new mode has a source; then the new mode takes its place.
-    ///
-    /// A DTD is recognised by its source (`ModeSource::Dtd`): a DTD decoded without a block
-    /// number has no source and takes over only an entry without a timing, whereas
-    /// `DisplayCapabilities`' DTD decoder replaces a matching non-DTD entry either way. The
-    /// built-in pipelines always supply block numbers.
+    /// Push a decoded video mode: one declaration. [`DisplayCapabilities`] and
+    /// `StaticDisplayCapabilities` keep every declaration, a mode declared several times
+    /// (a DTD repeating a standard timing, an SVD and a DisplayID timing) once per
+    /// declaration, each with its own source and timing; nothing is merged or discarded.
+    /// Which declarations are one mode is the caller's to decide (`group_modes`).
     fn push_mode(&mut self, mode: VideoMode);
     /// Push a non-fatal warning encountered while processing a block.
     fn push_warning(&mut self, w: EdidWarning);
@@ -180,7 +174,7 @@ impl<'a> StaticContext<'a> {
         self.vic_counts = counts;
     }
 
-    /// Pushes a decoded video mode. Duplicate modes are silently ignored.
+    /// Pushes a decoded video mode, one declaration ([`ModeSink::push_mode`]).
     pub fn push_mode(&mut self, mode: VideoMode) {
         self.modes.push_mode(mode);
     }
@@ -203,15 +197,12 @@ impl ModeSink for StaticContext<'_> {
 
 /// `ModeSink` implementation for `DisplayCapabilities` (alloc/std builds only).
 ///
-/// `push_mode` merges modes as the static pipeline does (`merge_mode`): a mode that is the
-/// same mode as an entry (`same_mode`) takes over the entry when it is a DTD and the entry
-/// is not, has a timing (a pixel clock) and the entry has none, or has a source where both
-/// have a timing and the entry has none, and is dropped otherwise.
+/// `push_mode` appends the mode to `supported_modes`, as the static pipeline stores it.
 /// `push_warning` delegates to the inherent `push_warning` method from display-types.
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ModeSink for DisplayCapabilities {
     fn push_mode(&mut self, mode: VideoMode) {
-        merge_mode(&mut self.supported_modes, mode);
+        self.supported_modes.push(mode);
     }
 
     fn push_warning(&mut self, w: EdidWarning) {
@@ -482,13 +473,10 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
         self.warnings.dropped()
     }
 
-    /// The number of modes that did not fit in the `MAX_MODES` slots of
+    /// The number of declarations that did not fit in the `MAX_MODES` slots of
     /// [`supported_modes`][Self::supported_modes] (saturating at `u16::MAX`); non-zero
-    /// exactly when a mode was lost.
-    ///
-    /// A mode that repeats a stored one is deduplicated, not counted. One that repeats a
-    /// mode that was itself dropped cannot be recognised (nothing was stored to compare
-    /// with) and is counted again, so this is an upper bound on the distinct modes lost.
+    /// exactly when a declaration was lost. Every declaration is stored on its own, so a
+    /// mode declared twice counts twice when both declarations are dropped.
     pub fn modes_dropped(&self) -> u16 {
         self.modes_dropped
     }
@@ -513,12 +501,6 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
     }
 }
 
-/// Whether a mode carries a timing (a pixel clock), as a DTD, a VIC or a DMT entry does, and
-/// an established or standard timing known by its size and rate only does not.
-pub(crate) fn has_timing(mode: &VideoMode) -> bool {
-    mode.pixel_clock_khz.is_some()
-}
-
 /// Where a mode sits for address order: the EDID block holding its declaration
 /// ([`ModeSource::block`]); a mode without one (no source, or a table lookup) after every
 /// block. The pipelines sort their lists by it, stably, once every handler has run
@@ -538,88 +520,9 @@ pub(crate) fn sort_by_block(modes: &mut [VideoMode]) {
     modes.sort_by_key(block_key);
 }
 
-/// Adds `mode` to `modes` by the "Merging" rule, as `StaticDisplayCapabilities::push_mode`
-/// does: if an entry is the same mode (`same_mode`), `mode` takes its place when it takes
-/// over (`takes_over`) and is dropped otherwise; if none is, it is appended.
-#[cfg(any(feature = "alloc", feature = "std"))]
-pub(crate) fn merge_mode(modes: &mut crate::model::prelude::Vec<VideoMode>, mode: VideoMode) {
-    match modes.iter_mut().find(|m| same_mode(m, &mode)) {
-        Some(existing) => {
-            if takes_over(&mode, existing) {
-                *existing = mode;
-            }
-        }
-        None => modes.push(mode),
-    }
-}
-
-/// Whether `new` takes over `existing`, an entry that is the same mode: a DTD takes over an
-/// entry from any other source, a mode with a timing takes over one without, and of two
-/// with a timing, a mode with a source takes over one without (a declaration piaf gives no
-/// source, such as a DisplayID timing). Otherwise the first
-/// entry is kept.
-fn takes_over(new: &VideoMode, existing: &VideoMode) -> bool {
-    let is_dtd = |m: &VideoMode| matches!(m.source, Some(ModeSource::Dtd { .. }));
-    (is_dtd(new) && !is_dtd(existing))
-        || (has_timing(new) && !has_timing(existing))
-        || (has_timing(new) == has_timing(existing)
-            && new.source.is_some()
-            && existing.source.is_none())
-}
-
-/// Whether two modes are one mode for the purpose of merging.
-///
-/// They are when their width and height are equal, their scans agree, their refresh rates
-/// round to the same hertz (both `None` counts as equal), and their frame totals are equal
-/// whenever both are known.
-///
-/// - A DTD's exact rate (60.004 Hz) and the table rate of the same mode (60 Hz) are one
-///   mode.
-/// - The scans agree when both are progressive, or both interlaced with the same field rule;
-///   an interlaced mode whose rule is `Unknown` (a mode known only by its size and rate)
-///   agrees with any rule, as it is the same mode with less known about it.
-/// - The frame total keeps apart timings that differ in the line count only: VIC 20 (1125
-///   lines) and VIC 39 (1250), and a VIC 39 DTD the EDID does not list as VIC 39 (1251
-///   lines, 49.96 Hz) and VIC 20, whose scans and rounded rates are equal.
-pub(crate) fn same_mode(a: &VideoMode, b: &VideoMode) -> bool {
-    let scans_agree = match (a.scan, b.scan) {
-        (Scan::Progressive, Scan::Progressive) => true,
-        (Scan::Interlaced(x), Scan::Interlaced(y)) => {
-            x == y || x == FieldRule::Unknown || y == FieldRule::Unknown
-        }
-        _ => false,
-    };
-    let totals_agree = match (a.frame_total_lines(), b.frame_total_lines()) {
-        (Some(x), Some(y)) => x == y,
-        _ => true,
-    };
-    a.width == b.width
-        && a.height == b.height
-        && scans_agree
-        && totals_agree
-        && a.refresh_rate.map(RefreshRate::rounded_hz)
-            == b.refresh_rate.map(RefreshRate::rounded_hz)
-}
-
 impl<const MAX_MODES: usize> ModeSink for StaticDisplayCapabilities<MAX_MODES> {
     fn push_mode(&mut self, mode: VideoMode) {
-        // Dedup by `same_mode` (width, height, scan, rate to the hertz, frame total). The first entry for a
-        // resolution/rate is kept, except that a DTD takes over an entry from any other
-        // source (an established, standard or VIC mode), as the alloc pipeline's
-        // `decode_dtd_slot` does: the DTD carries the full timing, and DTDs often come
-        // after those entries (base block, CTA block). An earlier DTD's entry is kept.
-        // A mode with a timing also takes over an entry without one (an established or
-        // standard timing known by its size and rate only), whatever the order they come
-        // in, and a mode with a source one without where both have a timing; see
-        // `takes_over`.
-        for existing in self.supported_modes[..self.num_modes].iter_mut().flatten() {
-            if same_mode(existing, &mode) {
-                if takes_over(&mode, existing) {
-                    *existing = mode;
-                }
-                return;
-            }
-        }
+        // Every declaration is kept (`ModeSink::push_mode`), until the slots run out.
         if self.num_modes < MAX_MODES {
             self.supported_modes[self.num_modes] = Some(mode);
             self.num_modes += 1;

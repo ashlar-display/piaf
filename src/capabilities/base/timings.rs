@@ -1,5 +1,3 @@
-#[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::capabilities::same_mode;
 use crate::model::capabilities::{
     DescriptorPlace, DisplayCapabilities, DmtId, DtdArea, EstablishedTiming, EstablishedTimings,
     ModeSink, ModeSource, RefreshRate, StereoMode, SyncDefinition, VideoMode,
@@ -815,15 +813,12 @@ pub(crate) fn build_dtd_mode(
 /// Decodes a single 18-byte Detailed Timing Descriptor slice into [`DisplayCapabilities`].
 ///
 /// Returns without modifying `caps` if the slot is a monitor descriptor (zero pixel clock)
-/// or contains invalid geometry. If a mode with the same width, height, refresh rate and
-/// scan type came from another kind of source (which lacks the DTD's timing detail), it is
-/// upgraded in place; if it came from an earlier DTD, that declaration is kept; otherwise
-/// the mode is appended.
+/// or contains invalid geometry; otherwise appends the mode, whatever else declares it.
 ///
 /// The mode's source is `Dtd { block, index }`; without a `block` (the caller does not know
 /// where the descriptor sits) the mode has no source.
 ///
-/// Returns the decoded mode (as decoded, whether or not it was added), or `None` when the
+/// Returns the decoded mode, or `None` when the
 /// slot holds no decodable timing.
 ///
 /// This is `pub(crate)` so that the CEA-861 handler can reuse it for DTDs in extension blocks.
@@ -843,24 +838,9 @@ pub(crate) fn decode_dtd_slot(
         Ok(None) => return None,
         Ok(Some(m)) => with_dtd_source(m, block, dtd_index),
     };
-    let decoded = mode.clone();
-
-    // If a mode with matching identity (see `same_mode`) was already added from a
-    // non-DTD source (which has zero sync fields), upgrade it in place. An earlier DTD's
-    // declaration is kept, so an extension DTD repeating the preferred timing does not take
-    // over its entry. Otherwise append.
-    if let Some(existing) = caps
-        .supported_modes
-        .iter_mut()
-        .find(|m| same_mode(m, &mode))
-    {
-        if !matches!(existing.source, Some(ModeSource::Dtd { .. })) {
-            *existing = mode;
-        }
-    } else {
-        caps.supported_modes.push(mode);
-    }
-    Some(decoded)
+    // Every declaration is kept (`ModeSink::push_mode`).
+    caps.supported_modes.push(mode.clone());
+    Some(mode)
 }
 
 /// Decodes a single 18-byte Detailed Timing Descriptor slice into a [`ModeSink`].
@@ -1440,7 +1420,7 @@ mod tests {
     }
 
     #[test]
-    fn test_dtd_upgrades_standard_timing_entry() {
+    fn test_dtd_and_standard_timing_of_one_mode_are_both_kept() {
         let mut base = [0u8; 128];
 
         // Standard timing at 0x26: 1920x1080@60 (16:9)
@@ -1465,23 +1445,18 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        // Should be only one entry — the DTD upgraded the standard timing entry
-        assert_eq!(
-            caps.supported_modes
-                .iter()
-                .filter(|m| m.width == 1920
-                    && m.height == 1080
-                    && m.refresh_rate == Some(RefreshRate::integral(60)))
-                .count(),
-            1
-        );
-        let mode = caps
+        // Two declarations: the standard timing, then the DTD with its own sync detail.
+        let mut modes = caps
             .supported_modes
             .iter()
-            .find(|m| m.width == 1920 && m.height == 1080)
-            .unwrap();
-        assert_eq!(mode.h_front_porch, 88);
-        assert_eq!(mode.v_front_porch, 4);
+            .filter(|m| m.width == 1920 && m.height == 1080);
+        let standard = modes.next().unwrap();
+        assert!(matches!(standard.source, Some(ModeSource::Standard { .. })));
+        let dtd = modes.next().unwrap();
+        assert!(matches!(dtd.source, Some(ModeSource::Dtd { .. })));
+        assert_eq!(dtd.h_front_porch, 88);
+        assert_eq!(dtd.v_front_porch, 4);
+        assert!(modes.next().is_none());
     }
 
     #[test]
@@ -1738,16 +1713,21 @@ mod tests {
     }
 
     #[test]
-    fn test_preferred_timing_takes_over_a_standard_timing_entry() {
+    fn test_preferred_timing_is_its_dtd_beside_a_standard_timing_of_the_mode() {
         let mut base = base_with_bordered_1080p(0, 0);
         base[0x13] = 4;
         base[0x26] = 209; // standard timing 1920×1080 @ 60 Hz
         base[0x27] = 0xC0;
         let caps = decode_base(&base);
 
+        // The preferred timing is the DTD's declaration, the second in address order.
         assert_eq!(caps.preferred_timing.as_ref().unwrap().h_front_porch, 88);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.preferred_timing.as_ref(), caps.supported_modes.first());
+        assert_eq!(caps.supported_modes.len(), 2);
+        assert!(matches!(
+            caps.supported_modes[0].source,
+            Some(ModeSource::Standard { .. })
+        ));
+        assert_eq!(caps.preferred_timing.as_ref(), caps.supported_modes.get(1));
     }
 
     #[test]

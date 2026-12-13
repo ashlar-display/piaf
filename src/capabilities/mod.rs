@@ -105,9 +105,8 @@ impl ExtensionLibrary {
 /// by number, each in byte order, however the extension tags interleave, a neutral order to
 /// derive others from (`ModeOrder`). Once every handler has run, the list is sorted, stably,
 /// by the block each mode's source names, modes without one last; each built-in handler
-/// pushes its blocks' declarations in byte order. One exception: an entry that a later
-/// declaration of the same mode took over carries that declaration's source and sits at the
-/// start of its block's modes, not at its byte.
+/// pushes its blocks' declarations in byte order. Every declaration is kept, a mode
+/// declared several times once per declaration, each with its own source and timing.
 ///
 /// Decodes with the default [`DecodeOptions`]; see [`capabilities_from_edid_with_options`]
 /// to settle ambiguous readings.
@@ -379,8 +378,7 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     }
 
     // Address order, as `capabilities_from_edid` gives it: with `alloc` the handlers ran by
-    // tag; in bare `no_std` the blocks came in order, and the sort moves only an entry a
-    // later block's declaration took over.
+    // tag; in bare `no_std` the blocks came in order and the sort moves nothing.
     caps.sort_modes_by_block();
 
     caps
@@ -794,8 +792,8 @@ mod tests {
         let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
         let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
 
-        // The extension's repeat of the preferred timing leaves the base block's entry,
-        // with its borders and source, in place.
+        // The extension's repeat of the preferred timing is a declaration of its own, beside
+        // the base block's, each with its borders and source.
         assert_eq!(
             dtd_sources(&caps),
             [
@@ -804,6 +802,15 @@ mod tests {
                     2,
                     Some(ModeSource::Dtd {
                         block: 0,
+                        area: DtdArea::Descriptors,
+                        index: 0
+                    })
+                ),
+                (
+                    1920,
+                    0,
+                    Some(ModeSource::Dtd {
+                        block: 1,
                         area: DtdArea::Descriptors,
                         index: 0
                     })
@@ -973,7 +980,7 @@ mod static_tests {
 
     /// A base block and two CTA-861 extensions, each with a Video Data Block and a YCbCr
     /// 4:2:0 Video Data Block: block 1 declares SVDs 16, 4 and Y420 VICs 96, 97; block 2
-    /// SVDs 31, 5 and Y420 VIC 101. Every VIC names a different mode, so none merge.
+    /// SVDs 31, 5 and Y420 VIC 101. Every VIC names a different mode.
     pub(super) fn edid_with_two_cta_blocks() -> [u8; 384] {
         let mut bytes = [0u8; 384];
         bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
@@ -1150,6 +1157,15 @@ mod static_tests {
                 2,
                 Some(ModeSource::Dtd {
                     block: 0,
+                    area: DtdArea::Descriptors,
+                    index: 0
+                })
+            ),
+            (
+                1920,
+                0,
+                Some(ModeSource::Dtd {
+                    block: 1,
                     area: DtdArea::Descriptors,
                     index: 0
                 })
@@ -1660,7 +1676,7 @@ mod static_tests {
     /// Runs in every build: the base block's modes come in byte order, in both pipelines:
     /// the established timings, the standard timings, then the descriptors by slot
     /// (Established Timings III, a DTD, CVT and standard timing descriptors). Every mode
-    /// differs, so none is merged away.
+    /// differs, so the modes alone tell the order.
     #[test]
     fn base_block_modes_come_in_byte_order_in_every_pipeline() {
         let mut bytes = [0u8; 128];
@@ -1880,7 +1896,7 @@ mod static_tests {
     /// Runs in every build, bare `no_std` included, where the base block's modes go
     /// through `StaticDisplayCapabilities`' own sink rather than `BaseBlockHandler`.
     #[test]
-    fn test_static_pipeline_base_dtd_takes_over_a_standard_timing() {
+    fn test_static_pipeline_keeps_a_base_dtd_beside_its_standard_timing() {
         let mut bytes = [0u8; 128];
         bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
         bytes[0x12] = 1; // EDID 1.x
@@ -1896,6 +1912,8 @@ mod static_tests {
         let mut entries = caps
             .iter_modes()
             .filter(|m| m.width == 1920 && m.height == 1080);
+        let standard = entries.next().unwrap();
+        assert!(matches!(standard.source, Some(ModeSource::Standard { .. })));
         let entry = entries.next().unwrap();
         assert!(entries.next().is_none());
         assert_eq!(entry.pixel_clock_khz, Some(148_500));
@@ -2329,21 +2347,34 @@ mod merge_tests {
     }
 
     #[test]
-    fn a_dtd_and_its_established_timing_merge_into_one_mode() {
+    fn a_dtd_and_its_established_timing_are_two_declarations() {
         let mut bytes = base_block_with_dtd(&DTD_1024X768);
         bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz
         seal(&mut bytes);
         for_each_pipeline(&bytes, |modes| {
-            let (count, mode) = matching(modes, |m| m.width == 1024);
-            assert_eq!(count, 1, "the DTD and the established timing merge");
-            let mode = mode.unwrap();
-            // The DTD's mode, with its exact rate.
-            assert!(matches!(mode.source, Some(ModeSource::Dtd { .. })));
+            let kept: [Option<&VideoMode>; 3] = {
+                let mut it = modes.filter(|m| m.width == 1024);
+                [it.next(), it.next(), it.next()]
+            };
+            let [Some(established_mode), Some(dtd), None] = kept else {
+                panic!("both declarations are kept, and only they: {kept:?}");
+            };
+            // In address order, each with its source and its own rate: the table's 60 Hz,
+            // the DTD's exact 60.004 Hz.
             assert_eq!(
-                mode.refresh_rate.map(crate::RefreshRate::rounded_hz),
+                established_mode.source,
+                Some(established(EstablishedTiming::M1024x768At60))
+            );
+            assert_eq!(
+                established_mode.refresh_rate,
+                Some(crate::RefreshRate::integral(60))
+            );
+            assert!(matches!(dtd.source, Some(ModeSource::Dtd { .. })));
+            assert_eq!(
+                dtd.refresh_rate.map(crate::RefreshRate::rounded_hz),
                 Some(60)
             );
-            assert_ne!(mode.refresh_rate, Some(crate::RefreshRate::integral(60)));
+            assert_ne!(dtd.refresh_rate, Some(crate::RefreshRate::integral(60)));
         });
     }
 
@@ -2681,15 +2712,19 @@ mod merge_tests {
 
     #[test]
     fn a_vic_39_dtd_in_a_cta_block_follows_the_same_rule_in_every_pipeline() {
+        // The DTD only: with the SVD for VIC 39 the list also holds VIC 39's own entry.
+        let dtd = |m: &VideoMode| {
+            m.pixel_clock_khz == Some(72_000) && matches!(m.source, Some(ModeSource::Dtd { .. }))
+        };
         let with = edid_with_cta_dtd(&[0xA7], &DTD_VIC39);
         for_each_pipeline(&with, |modes| {
-            let (count, mode) = matching(modes, |m| m.pixel_clock_khz == Some(72_000));
+            let (count, mode) = matching(modes, dtd);
             assert_eq!(count, 1);
             assert_eq!(mode.unwrap().scan, Scan::Interlaced(FieldRule::FieldsEqual));
         });
         let without = edid_with_cta_dtd(&[0x10], &DTD_VIC39);
         for_each_pipeline(&without, |modes| {
-            let (count, mode) = matching(modes, |m| m.pixel_clock_khz == Some(72_000));
+            let (count, mode) = matching(modes, dtd);
             assert_eq!(count, 1);
             assert_eq!(
                 mode.unwrap().scan,
@@ -2699,19 +2734,28 @@ mod merge_tests {
     }
 
     #[test]
-    fn a_1080i_dtd_takes_over_its_vics_entry() {
+    fn a_1080i_dtd_and_its_vic_are_both_kept() {
         let bytes = edid_with_cta_dtd(&[5], &DTD_1080I60); // VIC 5: 1080i60
         for_each_pipeline(&bytes, |modes| {
-            let (count, mode) = matching(modes, |m| m.height == 1080);
-            assert_eq!(count, 1);
-            assert!(matches!(
-                mode.unwrap().source,
+            let sources: [Option<ModeSource>; 3] = {
+                let mut it = modes.filter(|m| m.height == 1080).map(|m| m.source);
+                [
+                    it.next().flatten(),
+                    it.next().flatten(),
+                    it.next().flatten(),
+                ]
+            };
+            // In address order: the SVD in the data block collection, then the DTD.
+            assert!(matches!(sources[0], Some(s) if s.vic() == Some(Vic::new(5))));
+            assert_eq!(
+                sources[1],
                 Some(ModeSource::Dtd {
                     block: 1,
                     area: DtdArea::Descriptors,
                     index: 0
                 })
-            ));
+            );
+            assert_eq!(sources[2], None);
         });
     }
 
@@ -2894,93 +2938,98 @@ mod merge_tests {
     }
 
     #[test]
-    fn of_two_timed_declarations_of_one_mode_the_one_with_a_source_is_kept_in_both_sinks() {
+    fn both_sinks_keep_every_declaration_in_the_order_pushed() {
         use crate::model::capabilities::{ModeSink, StaticDisplayCapabilities};
-        // DMT 0x10 without a source (a mode built by hand) and as a DisplayID-coded DMT ID:
-        // the same mode, both with a timing, differing in their source.
-        let established = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
+        // DMT 0x10 without a source (a mode built by hand) and as a coded DMT ID, VIC 16 and
+        // DMT 0x52 (one mode, two sources), and DMT 0x10 again, equal in every field: the
+        // sinks keep each push, nothing merged or discarded.
+        let unsourced = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
             m.source = None;
             m
         });
-        let coded = display_types::cea861::dmt_to_mode(0x10);
-        let (established, coded) = (established.unwrap(), coded.unwrap());
-        assert_ne!(established, coded);
-
-        for order in [[&established, &coded], [&coded, &established]] {
-            let mut static_caps = StaticDisplayCapabilities::<4>::default();
-            for mode in order {
-                static_caps.push_mode(mode.clone());
-            }
-            let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
-            assert_eq!((count, first), (1, Some(&coded)));
-            #[cfg(any(feature = "alloc", feature = "std"))]
-            {
-                let mut caps = DisplayCapabilities::default();
-                for mode in order {
-                    caps.push_mode(mode.clone());
-                }
-                assert_eq!(caps.supported_modes, core::slice::from_ref(&coded));
-            }
-        }
-        // Two timed declarations that both have a source: the first is kept.
+        let coded = display_types::cea861::dmt_to_mode(0x10).unwrap();
         let vic = display_types::cea861::vic_to_mode(16).unwrap();
         let dmt = display_types::cea861::dmt_to_mode(0x52).unwrap();
-        let mut static_caps = StaticDisplayCapabilities::<4>::default();
-        static_caps.push_mode(dmt.clone());
-        static_caps.push_mode(vic);
-        let (count, first) = matching(&mut static_caps.iter_modes(), |_| true);
-        assert_eq!((count, first), (1, Some(&dmt)));
+        let pushed = [unsourced.unwrap(), coded.clone(), vic, dmt, coded];
+
+        let mut static_caps = StaticDisplayCapabilities::<8>::default();
+        for mode in &pushed {
+            static_caps.push_mode(mode.clone());
+        }
+        assert!(static_caps.iter_modes().eq(pushed.iter()));
+        assert_eq!(static_caps.modes_dropped(), 0);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let mut caps = DisplayCapabilities::default();
+            for mode in &pushed {
+                caps.push_mode(mode.clone());
+            }
+            assert_eq!(caps.supported_modes, pushed);
+        }
+
+        // A full static list counts each declaration it cannot store.
+        let mut full = StaticDisplayCapabilities::<3>::default();
+        for mode in &pushed {
+            full.push_mode(mode.clone());
+        }
+        assert!(full.iter_modes().eq(pushed[..3].iter()));
+        assert_eq!(full.modes_dropped(), 2);
     }
 
     #[test]
-    fn of_a_standard_timing_and_a_vic_of_one_mode_the_first_is_kept_in_every_pipeline() {
+    fn a_standard_timing_and_a_vic_of_one_mode_are_both_kept_in_every_pipeline() {
         // Standard timings D1 C0 (1920 x 1080 @ 60, DMT 0x52) and 81 C0 (1280 x 720 @ 60,
         // DMT 0x55) in the base block, VICs 16 and 4 in the CTA block's Video Data Block.
-        // Both kinds have a source, so the merge keeps the first: the base block's.
         let mut bytes = edid_with_cta_dtd(&[0x10, 0x04], &[0u8; 18]);
         bytes[0x26..0x36].fill(0x01);
         bytes[0x26..0x2A].copy_from_slice(&[0xD1, 0xC0, 0x81, 0xC0]);
         seal(&mut bytes);
+        let standard = |index, id| ModeSource::Standard {
+            place: None,
+            index,
+            dmt_id: Some(DmtId::new(id)),
+        };
         for_each_pipeline(&bytes, |modes| {
-            let modes: [Option<&VideoMode>; 2] = {
-                let mut found = [None; 2];
-                for m in modes {
-                    match m.width {
-                        1920 => found[0] = Some(m),
-                        1280 => found[1] = Some(m),
-                        _ => {}
-                    }
-                }
-                found
+            let mut sources = modes
+                .filter(|m| m.width == 1920 || m.width == 1280)
+                .map(|m| (m.width, m.source));
+            // In address order: the base block's standard timings, then the SVDs.
+            assert_eq!(sources.next(), Some((1920, Some(standard(0, 0x52)))));
+            assert_eq!(sources.next(), Some((1280, Some(standard(1, 0x55)))));
+            let svd = |(width, source): (u16, Option<ModeSource>)| {
+                (width, source.and_then(|s| s.vic()).map(Vic::get))
             };
-            let standard = |index, id| ModeSource::Standard {
-                place: None,
-                index,
-                dmt_id: Some(DmtId::new(id)),
-            };
-            assert_eq!(modes[0].and_then(|m| m.source), Some(standard(0, 0x52)));
-            assert_eq!(modes[1].and_then(|m| m.source), Some(standard(1, 0x55)));
+            assert_eq!(sources.next().map(svd), Some((1920, Some(16))));
+            assert_eq!(sources.next().map(svd), Some((1280, Some(4))));
+            assert_eq!(sources.next(), None);
         });
     }
 
     #[test]
-    fn an_established_and_a_standard_timing_of_one_mode_merge_into_the_timed_one() {
+    fn an_established_and_a_standard_timing_of_one_mode_are_both_kept() {
         let mut bytes = base_block_with_dtd(&[0u8; 18]);
         bytes[0x24] = 0x08; // established: 1024 × 768 @ 60 Hz, DMT 0x10
         bytes[0x26..0x28].copy_from_slice(&[0x61, 0x40]); // standard: 1024 × 768 @ 60 Hz
         seal(&mut bytes);
         for_each_pipeline(&bytes, |modes| {
-            let (count, mode) = matching(modes, |m| m.width == 1024);
-            assert_eq!(count, 1);
-            assert_eq!(mode.unwrap().pixel_clock_khz, Some(65_000));
+            let mut sources = modes.filter(|m| m.width == 1024).map(|m| m.source);
+            assert_eq!(
+                sources.next(),
+                Some(Some(established(EstablishedTiming::M1024x768At60)))
+            );
+            assert!(matches!(
+                sources.next(),
+                Some(Some(ModeSource::Standard { index: 0, .. }))
+            ));
+            assert_eq!(sources.next(), None);
         });
     }
 
     #[test]
-    fn et3_reduced_blanking_pair_stays_two_timed_modes_beside_a_standard_timing() {
+    fn et3_reduced_blanking_pair_and_a_standard_timing_are_three_declarations() {
         // Established Timings III with 1920 × 1200 @ 60 Hz RB (DMT 0x44) and normal (0x45),
-        // and a standard timing 1920 × 1200 @ 60 Hz (D1 00) known by size and rate only. The
-        // bare static pipeline decodes the standard timing before the descriptor.
+        // and a standard timing 1920 × 1200 @ 60 Hz (D1 00), which comes first in address
+        // order.
         let mut et3 = [0u8; 18];
         et3[0..6].copy_from_slice(&[0x00, 0x00, 0x00, 0xF7, 0x00, 0x0A]);
         et3[10] = 0x02 | 0x01;
@@ -2988,13 +3037,14 @@ mod merge_tests {
         bytes[0x26..0x28].copy_from_slice(&[0xD1, 0x00]);
         seal(&mut bytes);
         for_each_pipeline(&bytes, |modes| {
-            let (mut count, mut rb, mut normal) = (0, false, false);
-            for mode in modes.filter(|m| m.width == 1920) {
-                count += 1;
-                rb |= mode.pixel_clock_khz == Some(154_000);
-                normal |= mode.pixel_clock_khz == Some(193_250);
-            }
-            assert_eq!((count, rb, normal), (2, true, true));
+            let mut modes = modes.filter(|m| m.width == 1920);
+            assert!(matches!(
+                modes.next().and_then(|m| m.source),
+                Some(ModeSource::Standard { index: 0, .. })
+            ));
+            let clocks =
+                [modes.next(), modes.next(), modes.next()].map(|m| m.map(|m| m.pixel_clock_khz));
+            assert_eq!(clocks, [Some(Some(154_000)), Some(Some(193_250)), None]);
         });
     }
 
@@ -3111,23 +3161,6 @@ mod merge_tests {
                 3
             );
         }
-    }
-
-    #[test]
-    fn modes_with_an_unknown_field_rule_merge_with_the_same_mode() {
-        use crate::model::capabilities::same_mode;
-        let vic_5 = display_types::cea861::vic_to_mode(5).unwrap();
-        let unknown = VideoMode::new(1920, 1080, 60u32, true);
-        assert!(same_mode(&vic_5, &unknown));
-        assert!(same_mode(&unknown, &vic_5));
-        // A progressive mode is another mode; so are VIC 20 and VIC 39.
-        assert!(!same_mode(
-            &unknown,
-            &VideoMode::new(1920, 1080, 60u32, false)
-        ));
-        let vic_20 = display_types::cea861::vic_to_mode(20).unwrap();
-        let vic_39 = display_types::cea861::vic_to_mode(39).unwrap();
-        assert!(!same_mode(&vic_20, &vic_39));
     }
 
     #[test]

@@ -4466,8 +4466,9 @@ mod tests {
     }
 
     #[test]
-    fn test_v2_cta_displayid_dedupes_modes_against_supported_modes() {
-        // Pre-populate supported_modes with VIC 1's resolution.
+    fn test_v2_cta_displayid_appends_modes_beside_supported_modes() {
+        // Pre-populate supported_modes with VIC 1's resolution: the VIC is another
+        // declaration of it, and is appended after it.
         let mut caps = DisplayCapabilities::default();
         caps.supported_modes
             .push(crate::model::capabilities::VideoMode::new(
@@ -4489,7 +4490,10 @@ mod tests {
             .iter()
             .filter(|m| m.width == 640 && m.height == 480)
             .count();
-        assert_eq!(count_640x480, 1, "duplicate VIC mode must not be appended");
+        assert_eq!(
+            count_640x480, 2,
+            "the VIC's mode is kept beside the earlier one"
+        );
     }
 
     #[test]

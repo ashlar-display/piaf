@@ -318,9 +318,9 @@ pub(super) fn decode_descriptor_modes(
                 ((h / 8) * 8) as u16
             };
 
-            // The third byte's supported rates (Table 3.35). `VideoMode` has no blanking
-            // flag, so 60 Hz and 60 Hz reduced blanking are the same mode and the merge
-            // keeps the first; their sources (`rate`) tell them apart.
+            // The third byte's supported rates (Table 3.35), one declaration each. `VideoMode`
+            // has no blanking flag, so 60 Hz and 60 Hz reduced blanking give the same mode;
+            // their sources (`rate`) tell them apart.
             for rate in CvtRates::from_byte(b2).rates() {
                 let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false);
                 sink.push_mode(mode.with_source(ModeSource::Cvt3Byte { place, index, rate }));
@@ -1043,12 +1043,13 @@ mod tests {
             index,
             rate,
         };
-        // Each rate is sourced by the code's position and its bit. 60 Hz and 60 Hz RB are
-        // one `VideoMode`, so the merge keeps the first, 60 Hz.
+        // Each rate is sourced by the code's position and its bit, bit 4 to 0: 60 Hz and
+        // 60 Hz RB are two declarations with one `VideoMode`, kept apart by the bit.
         assert_eq!(
             caps.supported_modes,
             [
                 VideoMode::new(1920, 1080, 60u32, false).with_source(cvt(0, CvtRate::At60)),
+                VideoMode::new(1920, 1080, 60u32, false).with_source(cvt(0, CvtRate::At60Rb)),
                 VideoMode::new(1280, 720, 50u32, false).with_source(cvt(1, CvtRate::At50)),
             ]
         );

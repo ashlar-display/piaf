@@ -150,7 +150,7 @@ impl ExtensionHandler for BaseBlockHandler {
         timings::preferred_timing_warnings(base, &mut |w| caps.push_warning(w));
         // The modes in byte order. The preferred timing is the first timing descriptor,
         // decoded once for both the field and the mode list (so its warnings are reported
-        // once). `decode_dtd_slot` keeps the DTD's upgrade in place.
+        // once).
         caps.preferred_timing = decode_modes(base, caps, env, |dtd, caps, index| {
             timings::decode_dtd_slot(dtd, caps, Some(0), index, env)
         });
