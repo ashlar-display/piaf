@@ -339,11 +339,10 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     // formats receive one call per fragment and are responsible for handling that gracefully.
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
-        use crate::model::capabilities::{CtaVicCounts, StaticContext};
-        // The VIC counts go from each handler's context to the next, so the VICs of
-        // DisplayID's CTA blocks are numbered on from the CTA-861 extensions', in handler
-        // order, as the alloc pipeline appends them to `vics`.
-        let mut cta_vic_counts = CtaVicCounts::default();
+        use crate::model::capabilities::{StaticContext, VicCounts};
+        // The VIC counts go from each handler's context to the next: a handler that runs
+        // twice (registered twice) numbers on, whatever the order (see `CtaVicCounts`).
+        let mut vic_counts = VicCounts::default();
         for handler in handlers {
             let (blocks, numbers) = blocks_with_tag(parsed, handler.tag());
             if !blocks.is_empty() {
@@ -351,19 +350,20 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
                     .with_options(options)
                     .with_facts(facts)
                     .with_block_numbers(&numbers)
-                    .with_cta_vic_counts(cta_vic_counts);
+                    .with_vic_counts(vic_counts);
                 handler.process(&blocks, &mut ctx);
-                cta_vic_counts = ctx.cta_vic_counts();
+                vic_counts = ctx.vic_counts();
             }
         }
     }
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     {
-        use crate::model::capabilities::{CtaVicCounts, StaticContext};
-        // One call per block: the VIC counts go from each context to the next, so an
-        // SVD's index counts the SVDs of the blocks before it, in block order.
-        let mut cta_vic_counts = CtaVicCounts::default();
+        use crate::model::capabilities::{StaticContext, VicCounts};
+        // One call per block: the VIC counts go from each context to the next, so a VIC's
+        // index counts the VICs of the blocks before it numbered from the same start (see
+        // `CtaVicCounts`).
+        let mut vic_counts = VicCounts::default();
         for (ext, number) in parsed.extension_blocks().zip(1..=u8::MAX) {
             if let Some(handler) = handlers.iter().find(|h| h.tag() == ext[0]) {
                 let numbers = [number];
@@ -371,9 +371,9 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
                     .with_options(options)
                     .with_facts(facts)
                     .with_block_numbers(&numbers)
-                    .with_cta_vic_counts(cta_vic_counts);
+                    .with_vic_counts(vic_counts);
                 handler.process(&[ext], &mut ctx);
-                cta_vic_counts = ctx.cta_vic_counts();
+                vic_counts = ctx.vic_counts();
             }
         }
     }
@@ -418,8 +418,8 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 ///
 /// `cta_extension_svds` and `cta_extension_y420_vics` count the VICs every CTA-861 extension
 /// block's collection declares, as piaf's CTA decoder counts them, in all blocks with tag
-/// `0x02`. Linux DRM numbers the VICs of the CTA blocks inside DisplayID extensions after
-/// them: its VIC list holds every CTA-861 extension's Video Data Blocks, then the DisplayID
+/// `0x02`. The VICs of the CTA blocks inside DisplayID extensions are numbered after them,
+/// as Linux DRM numbers them: its VIC list holds every CTA-861 extension's Video Data Blocks, then the DisplayID
 /// CTA blocks' (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:5183`–`:5223`, `parse_cta_vdb`
 /// `:6073`–`:6100`), the list a YCbCr 4:2:0 Capability Map's bits index (`:6108`–`:6120`).
 pub fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
@@ -1460,9 +1460,6 @@ mod static_tests {
         assert!(stat.warnings().contains(&unknown));
     }
 
-    /// A DisplayID CTA block's (`0x81`) declarations are sourced by the DisplayID extension's
-    /// block, and its VICs numbered on from the CTA-861 extension's in `vics`, the same in
-    /// both pipelines.
     /// An EDID with a CTA-861 extension in block 1, its Video Data Block declaring VICs 16
     /// and 4, and a DisplayID 2 extension in block 2 holding a CTA DisplayID block whose
     /// data block collection is `collection`.
@@ -1484,6 +1481,139 @@ mod static_tests {
             block[127] = 0u8.wrapping_sub(sum);
         }
         bytes
+    }
+
+    /// Runs in every build: the CTA-861 extensions' VICs are numbered first, then the
+    /// DisplayID CTA blocks', as Linux DRM lists them, though here the DisplayID extension
+    /// comes first and whichever order the handlers run in; the modes still come in block
+    /// order. Block 1 is DisplayID with a CTA block holding VICs 1 and 5 and a YCbCr 4:2:0
+    /// Video Data Block with VIC 96; block 2 is CTA-861 with VICs 16 and 4 and a 4:2:0 Video
+    /// Data Block with VIC 97 (the 4:2:0 blocks decoded with `alloc` only).
+    #[test]
+    fn cta_extension_vics_are_numbered_first_whatever_the_order() {
+        let mut bytes = [0u8; 384];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 2;
+        let collection = [(2 << 5) | 2, 1, 5, (7 << 5) | 2, 0x0E, 96];
+        let section = &mut bytes[128..256];
+        section[..5].copy_from_slice(&[0x70, 0x20, 3 + collection.len() as u8, 0, 0]);
+        section[5..8].copy_from_slice(&[0x81, 0x00, collection.len() as u8]);
+        section[8..14].copy_from_slice(&collection);
+        let sum = section[1..14].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        section[14] = 0u8.wrapping_sub(sum);
+        let cta = [
+            0x02,
+            0x03,
+            10,
+            0,
+            (2 << 5) | 2,
+            16,
+            4,
+            (7 << 5) | 2,
+            0x0E,
+            97,
+        ];
+        bytes[256..266].copy_from_slice(&cta);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        let y420 = |block, index, vic| {
+            Some(ModeSource::Y420Vdb {
+                block,
+                index,
+                vic: Vic::new(vic),
+            })
+        };
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        let expected = [
+            svd(1, 2, 1),
+            svd(1, 3, 5),
+            y420(1, 1, 96),
+            svd(2, 0, 16),
+            svd(2, 1, 4),
+            y420(2, 0, 97),
+        ];
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        let expected = [svd(1, 2, 1), svd(1, 3, 5), svd(2, 0, 16), svd(2, 1, 4)];
+
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let reversed: &[&dyn crate::model::extension::StaticExtensionHandler] =
+            &[crate::DISPLAYID_HANDLER, crate::CEA861_HANDLER];
+        for handlers in [STANDARD_HANDLERS, reversed] {
+            let caps = capabilities_from_edid_static::<16, _>(&parsed, handlers);
+            assert!(caps.iter_modes().map(|m| m.source).eq(expected));
+        }
+
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            use crate::model::extension::{ExtensionHandler, ExtensionMetadata};
+            use crate::model::prelude::{Box, String, Vec};
+            let mut reversed = ExtensionLibrary::new();
+            reversed.add_base_handler(base::BaseBlockHandler);
+            for (tag, handler) in [
+                (
+                    0x70,
+                    Box::new(DisplayIdHandler) as Box<dyn ExtensionHandler>,
+                ),
+                (0x02, Box::new(Cea861Handler)),
+            ] {
+                reversed.register(ExtensionMetadata {
+                    tag,
+                    display_name: String::new(),
+                    handler: Some(handler),
+                });
+            }
+            for library in [ExtensionLibrary::with_standard_handlers(), reversed] {
+                let caps = capabilities_from_edid(&parsed, &library);
+                let sources: Vec<_> = caps.supported_modes.iter().map(|m| m.source).collect();
+                assert_eq!(sources, expected);
+                let cea = caps
+                    .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
+                    .unwrap();
+                let vics: Vec<_> = cea.vics.iter().map(|&(vic, _)| vic).collect();
+                assert_eq!(vics, [16, 4, 1, 5]);
+                assert_eq!(cea.y420_vics, [97, 96]);
+            }
+        }
+    }
+
+    /// Runs in every build: the VICs of CTA blocks in two DisplayID extensions are numbered
+    /// on from one to the next: CTA-861 (VIC 16), then DisplayID with VIC 1, then DisplayID
+    /// with VIC 5.
+    #[test]
+    fn displayid_cta_vics_are_numbered_on_across_displayid_extensions() {
+        let mut bytes = [0u8; 512];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 3;
+        bytes[128..134].copy_from_slice(&[0x02, 0x03, 6, 0, (2 << 5) | 1, 16]);
+        for (start, vic) in [(256, 1), (384, 5)] {
+            let section = &mut bytes[start..start + 128];
+            section[..10].copy_from_slice(&[0x70, 0x20, 5, 0, 0, 0x81, 0x00, 2, (2 << 5) | 1, vic]);
+            let sum = section[1..10].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            section[10] = 0u8.wrapping_sub(sum);
+        }
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        let expected = [svd(1, 0, 16), svd(2, 1, 1), svd(3, 2, 5)];
+
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        assert!(caps.iter_modes().map(|m| m.source).eq(expected));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
+            assert!(caps.supported_modes.iter().map(|m| m.source).eq(expected));
+            let cea = caps
+                .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
+                .unwrap();
+            assert!(cea.vics.iter().map(|&(vic, _)| vic).eq([16, 1, 5]));
+        }
     }
 
     /// Runs in every build: extension modes come in block order in both pipelines when tags
@@ -1594,6 +1724,9 @@ mod static_tests {
         assert!(caps.iter_modes().map(|m| m.source).eq(expected));
     }
 
+    /// A DisplayID CTA block's (`0x81`) declarations are sourced by the DisplayID extension's
+    /// block, and its VICs numbered after the CTA-861 extension's in `vics`, the same in
+    /// both pipelines.
     #[cfg(any(feature = "alloc", feature = "std"))]
     #[test]
     fn displayid_cta_block_declarations_are_sourced_in_both_pipelines() {

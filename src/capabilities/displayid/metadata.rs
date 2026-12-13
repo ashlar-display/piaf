@@ -694,6 +694,7 @@ pub(super) fn decode_v2_cta_displayid_block(
     payload: &[u8],
     revision: u8,
     block: Option<u8>,
+    vics: &mut crate::model::capabilities::CtaVicCounts,
     caps: &mut DisplayCapabilities,
     env: DecodeEnv,
 ) {
@@ -713,6 +714,7 @@ pub(super) fn decode_v2_cta_displayid_block(
     parse_cea861_data_block_collection(
         payload,
         crate::capabilities::cea861::CollectionPlace::DisplayId(block),
+        vics,
         caps,
         &mut cea_caps,
         env,

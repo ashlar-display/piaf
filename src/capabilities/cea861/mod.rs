@@ -117,6 +117,8 @@ impl ExtensionHandler for Cea861Handler {
             .unwrap_or_else(|| Cea861Capabilities::new(flags));
         cea_caps.flags |= flags;
 
+        // The VICs of the blocks before, which the next block's are numbered on from.
+        let mut vics = CtaVicCounts::default();
         for (i, ext) in blocks.iter().enumerate() {
             let block = ctx.block_number(i);
             // The one place an HF-EEODB counts (the rule `parse_edid` sizes the EDID by).
@@ -128,6 +130,7 @@ impl ExtensionHandler for Cea861Handler {
                 parse_cea861_data_block_collection(
                     collection,
                     CollectionPlace::CtaBlock(block),
+                    &mut vics,
                     caps,
                     &mut cea_caps,
                     env,
@@ -166,14 +169,21 @@ impl ExtensionHandler for Cea861Handler {
 /// `caps.supported_modes` (with dedup against existing entries). All CTA-specific
 /// state — audio descriptors, vendor-specific blocks, HDR metadata, etc. — is
 /// merged into `cea_caps`.
+///
+/// Its VICs are numbered from where its place's VICs start (`CollectionPlace::vic_start`)
+/// on past `vics`, the VICs the collections before it in the same kind of place declared,
+/// and `vics` is advanced by them. Each goes into `vics`/`y420_vics` at its index, or at the
+/// end when the list is shorter (`place_vic`).
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub(crate) fn parse_cea861_data_block_collection(
     collection: &[u8],
     place: CollectionPlace,
+    vics: &mut CtaVicCounts,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
     env: DecodeEnv,
 ) {
+    let start = place.vic_start(env.facts);
     let mut positions = CtaDisplayIdPositions::default();
     let mut i = 0;
     while i < collection.len() {
@@ -203,7 +213,7 @@ pub(crate) fn parse_cea861_data_block_collection(
                     .audio_descriptors
                     .extend(parse_audio_data_block(block_data));
             }
-            0x02 => handle_video_data_block(block_data, place.block(), caps, cea_caps),
+            0x02 => handle_video_data_block(block_data, place.block(), start, vics, caps, cea_caps),
             0x03 => {
                 // Vendor-Specific Data Block: dispatch by OUI.
                 if cea_caps.hdmi_vsdb.is_none() {
@@ -229,7 +239,16 @@ pub(crate) fn parse_cea861_data_block_collection(
                     check_hf_eeodb_place(place, first, caps);
                 }
                 let block = place.block();
-                handle_extended_tag_block(block_data, block, &mut positions, caps, cea_caps, env);
+                let numbering = (start, &mut *vics);
+                handle_extended_tag_block(
+                    block_data,
+                    block,
+                    numbering,
+                    &mut positions,
+                    caps,
+                    cea_caps,
+                    env,
+                );
             }
             _ => {}
         }
@@ -259,6 +278,25 @@ impl CollectionPlace {
             Self::CtaBlock(block) | Self::DisplayId(block) => block,
         }
     }
+
+    /// Where the place's VICs are numbered from: a CTA-861 extension's from 0, a DisplayID
+    /// CTA block's after every CTA-861 extension's (see `CtaVicCounts`).
+    fn vic_start(self, facts: crate::model::options::EdidFacts) -> CtaVicCounts {
+        match self {
+            Self::CtaBlock(_) => CtaVicCounts::default(),
+            Self::DisplayId(_) => CtaVicCounts::displayid_start(facts),
+        }
+    }
+}
+
+/// Puts a VIC into `list` at `index`, or at the end when `list` is shorter. Whichever of the
+/// CTA-861 and DisplayID handlers runs first, every VIC ends at its index: a CTA-861
+/// extension's index is at most the CTA-861 VICs already in, so it goes in before any
+/// DisplayID CTA block's; a DisplayID CTA block's is past every CTA-861 VIC, so it goes at
+/// the end, and the CTA-861 VICs inserted later move it to its index.
+#[cfg(any(feature = "alloc", feature = "std"))]
+fn place_vic<T>(list: &mut Vec<T>, index: usize, vic: T) {
+    list.insert(index.min(list.len()), vic);
 }
 
 /// Warns about an HF-EEODB anywhere but the first data block of block 1, where it declares
@@ -317,6 +355,8 @@ fn push_mode_dedup(modes: &mut Vec<VideoMode>, mode: VideoMode) {
 fn handle_video_data_block(
     block_data: &[u8],
     block: Option<u8>,
+    start: CtaVicCounts,
+    vics: &mut CtaVicCounts,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
 ) {
@@ -341,10 +381,14 @@ fn handle_video_data_block(
         };
         j += 1;
 
-        let source = cta_vic_source(block, cea_caps.vics.len(), vic, |block, index, vic| {
-            ModeSource::Svd { block, index, vic }
+        let index = start.svds + vics.svds;
+        let source = cta_vic_source(block, index, vic, |block, index, vic| ModeSource::Svd {
+            block,
+            index,
+            vic,
         });
-        cea_caps.vics.push((vic, native));
+        place_vic(&mut cea_caps.vics, index, (vic, native));
+        vics.svds += 1;
 
         match vic_declaration(vic, source) {
             Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
@@ -387,6 +431,7 @@ fn cta_vic_source(
 fn handle_extended_tag_block(
     block_data: &[u8],
     block: Option<u8>,
+    (start, vics): (CtaVicCounts, &mut CtaVicCounts),
     positions: &mut CtaDisplayIdPositions,
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
@@ -434,19 +479,19 @@ fn handle_extended_tag_block(
             cea_caps.video_format_preferences = parse_video_format_preferences(block_data);
         }
         Some(EXT_TAG_Y420_VIDEO) => {
-            // Each VIC's source counts its position in `y420_vics`, as for an SVD in `vics`.
-            let vics = parse_y420_vdb(block_data);
-            let start = cea_caps.y420_vics.len();
-            for (i, &vic) in vics.iter().enumerate() {
-                let source = cta_vic_source(block, start + i, vic, |block, index, vic| {
+            // Each VIC's index is its position in `y420_vics`, as for an SVD in `vics`.
+            for vic in parse_y420_vdb(block_data) {
+                let index = start.y420_vics + vics.y420_vics;
+                let source = cta_vic_source(block, index, vic, |block, index, vic| {
                     ModeSource::Y420Vdb { block, index, vic }
                 });
+                place_vic(&mut cea_caps.y420_vics, index, vic);
+                vics.y420_vics += 1;
                 match vic_declaration(vic, source) {
                     Ok(mode) => push_mode_dedup(&mut caps.supported_modes, mode),
                     Err(warning) => caps.push_warning(warning),
                 }
             }
-            cea_caps.y420_vics.extend(vics);
         }
         Some(EXT_TAG_Y420_CAPABILITY_MAP) if cea_caps.y420_capability_map.is_empty() => {
             cea_caps.y420_capability_map = parse_y420_capability_map(block_data);
@@ -516,13 +561,14 @@ fn handle_extended_tag_block(
 /// from both the CEA-861 extension static path and the DisplayID 2.x CTA DisplayID
 /// block (tag `0x81`) static path.
 ///
-/// An SVD's or Y420 VDB VIC's source counts its position from `counts`, the VICs the
-/// collections before this one declared, as the alloc pipeline counts positions in
-/// `vics` and `y420_vics` (see `CtaVicCounts`); `counts` is advanced by this collection's
-/// VICs.
+/// An SVD's or Y420 VDB VIC's index is `start` plus `counts`, the VICs the collections
+/// before this one declared that are numbered from the same `start` (see `CtaVicCounts`):
+/// its position in `vics` or `y420_vics`, as the alloc pipeline places it; `counts` is
+/// advanced by this collection's VICs.
 pub(crate) fn cea861_collection_into_sink(
     collection: &[u8],
     block: Option<u8>,
+    start: CtaVicCounts,
     counts: &mut CtaVicCounts,
     sink: &mut dyn ModeSink,
     env: DecodeEnv,
@@ -571,7 +617,8 @@ pub(crate) fn cea861_collection_into_sink(
                 };
                 j += 1;
 
-                let source = cta_vic_source(block, counts.svds, vic, |block, index, vic| {
+                let index = start.svds + counts.svds;
+                let source = cta_vic_source(block, index, vic, |block, index, vic| {
                     ModeSource::Svd { block, index, vic }
                 });
                 counts.svds += 1;
@@ -598,10 +645,10 @@ pub(crate) fn cea861_collection_into_sink(
                 }
                 Some(EXT_TAG_Y420_VIDEO) => {
                     for &vic in &parse_y420_vdb(block_data) {
-                        let source =
-                            cta_vic_source(block, counts.y420_vics, vic, |block, index, vic| {
-                                ModeSource::Y420Vdb { block, index, vic }
-                            });
+                        let index = start.y420_vics + counts.y420_vics;
+                        let source = cta_vic_source(block, index, vic, |block, index, vic| {
+                            ModeSource::Y420Vdb { block, index, vic }
+                        });
                         counts.y420_vics += 1;
                         match vic_declaration(vic, source) {
                             Ok(mode) => sink.push_mode(mode),
@@ -667,7 +714,8 @@ pub(crate) fn count_vics(ext: &[u8; 128]) -> CtaVicCounts {
     let mut counts = CtaVicCounts::default();
     if let Some(collection) = data_block_collection(ext) {
         let env = DecodeEnv::new(Default::default(), Default::default());
-        cea861_collection_into_sink(collection, None, &mut counts, &mut Discard, env);
+        let start = CtaVicCounts::default();
+        cea861_collection_into_sink(collection, None, start, &mut counts, &mut Discard, env);
     }
     counts
 }
@@ -694,7 +742,8 @@ pub(crate) fn cea861_process_into_sink(
 ) {
     let dtd_offset = ext[2] as usize;
     if let Some(collection) = data_block_collection(ext) {
-        cea861_collection_into_sink(collection, block, counts, sink, env);
+        let start = CtaVicCounts::default();
+        cea861_collection_into_sink(collection, block, start, counts, sink, env);
     }
 
     // Parse Detailed Timing Descriptors.
@@ -719,12 +768,12 @@ impl StaticExtensionHandler for Cea861Handler {
 
     fn process(&self, blocks: &[&[u8; 128]], ctx: &mut StaticContext<'_>) {
         let env = ctx.env();
-        let mut counts = ctx.cta_vic_counts();
+        let mut counts = ctx.vic_counts();
         for (i, ext) in blocks.iter().enumerate() {
             let block = ctx.block_number(i);
-            cea861_process_into_sink(ext, ctx, block, &mut counts, env);
+            cea861_process_into_sink(ext, ctx, block, &mut counts.cta_extensions, env);
         }
-        ctx.set_cta_vic_counts(counts);
+        ctx.set_vic_counts(counts);
     }
 }
 

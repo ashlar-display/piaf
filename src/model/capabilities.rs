@@ -61,21 +61,18 @@ pub struct StaticContext<'a> {
     options: DecodeOptions,
     facts: EdidFacts,
     block_numbers: &'a [u8],
-    cta_vic_counts: CtaVicCounts,
+    vic_counts: VicCounts,
 }
 
-/// How many VICs the CTA-861 data block collections decoded so far declared (CTA-861
-/// extensions and the CTA blocks inside DisplayID, `0x81`), so the static pipeline numbers
-/// an SVD or a Y420 VDB VIC by its position in `Cea861Capabilities::vics` or `y420_vics`, as
-/// the alloc pipeline does.
+/// How many VICs CTA-861 data block collections declared: SVDs, and Y420 Video Data Block
+/// VICs, each decoded into a mode or not.
 ///
-/// The alloc pipeline appends to those lists in handler order: every CTA-861 extension's
-/// VICs, then every DisplayID extension's, with the standard handlers. With `alloc`, the
-/// static pipeline carries the counts from one handler's [`StaticContext`] to the next, so
-/// it numbers in the same order. Without `alloc` the dispatch calls a handler once per
-/// block, each with a new context, and carries the counts from block to block, in block
-/// order: the same numbers wherever the CTA-861 extensions come before the DisplayID
-/// extensions holding CTA blocks.
+/// An SVD's or a Y420 VDB VIC's index is its position in `Cea861Capabilities::vics` or
+/// `y420_vics`, the list a YCbCr 4:2:0 Capability Map's bits index. Every pipeline numbers
+/// as Linux DRM lists them (see [`edid_facts`][crate::edid_facts]): the CTA-861 extensions'
+/// VICs in block order, then those of the CTA blocks inside DisplayID extensions (`0x81`) in
+/// block order, from [`EdidFacts::cta_extension_svds`] and `cta_extension_y420_vics` on,
+/// whatever order the blocks sit in or the handlers run in.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct CtaVicCounts {
     /// SVDs, decoded into a mode or not.
@@ -83,6 +80,29 @@ pub(crate) struct CtaVicCounts {
     /// Y420 Video Data Block VICs, decoded into a mode or not.
     #[cfg(any(feature = "alloc", feature = "std"))]
     pub(crate) y420_vics: usize,
+}
+
+impl CtaVicCounts {
+    /// Where the VICs of the CTA blocks inside DisplayID extensions are numbered from: after
+    /// every CTA-861 extension's.
+    pub(crate) fn displayid_start(facts: EdidFacts) -> Self {
+        Self {
+            svds: usize::from(facts.cta_extension_svds),
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            y420_vics: usize::from(facts.cta_extension_y420_vics),
+        }
+    }
+}
+
+/// The VICs decoded so far, kept apart by where they are numbered from ([`CtaVicCounts`]):
+/// the CTA-861 extensions' and the DisplayID CTA blocks'. The static dispatch carries them
+/// from one [`StaticContext`] to the next.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct VicCounts {
+    /// In CTA-861 extension blocks.
+    pub(crate) cta_extensions: CtaVicCounts,
+    /// In the CTA blocks inside DisplayID extensions.
+    pub(crate) displayid: CtaVicCounts,
 }
 
 impl<'a> StaticContext<'a> {
@@ -94,7 +114,7 @@ impl<'a> StaticContext<'a> {
             options: DecodeOptions::new(),
             facts: EdidFacts::default(),
             block_numbers: &[],
-            cta_vic_counts: CtaVicCounts::default(),
+            vic_counts: VicCounts::default(),
         }
     }
 
@@ -145,19 +165,19 @@ impl<'a> StaticContext<'a> {
     }
 
     /// Sets the VICs counted so far, returning the updated context.
-    pub(crate) fn with_cta_vic_counts(mut self, counts: CtaVicCounts) -> Self {
-        self.cta_vic_counts = counts;
+    pub(crate) fn with_vic_counts(mut self, counts: VicCounts) -> Self {
+        self.vic_counts = counts;
         self
     }
 
     /// The VICs counted so far.
-    pub(crate) fn cta_vic_counts(&self) -> CtaVicCounts {
-        self.cta_vic_counts
+    pub(crate) fn vic_counts(&self) -> VicCounts {
+        self.vic_counts
     }
 
     /// Records the VICs counted after the handler's blocks.
-    pub(crate) fn set_cta_vic_counts(&mut self, counts: CtaVicCounts) {
-        self.cta_vic_counts = counts;
+    pub(crate) fn set_vic_counts(&mut self, counts: VicCounts) {
+        self.vic_counts = counts;
     }
 
     /// Pushes a decoded video mode. Duplicate modes are silently ignored.

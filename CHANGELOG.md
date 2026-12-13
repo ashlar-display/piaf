@@ -19,10 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   like an SVD). `block` is the EDID block holding the data block, a CTA-861 extension or a
   DisplayID extension's CTA block (`0x81`); `index` is the VIC's position in
   `Cea861Capabilities::vics` or `y420_vics`, one list across the EDID's CTA-861 data, so it
-  finds the SVD's native flag. In both pipelines, which number alike in alloc builds; in
-  bare `no_std`, which numbers in block order, wherever the CTA-861 extensions come before
-  the DisplayID extensions holding CTA blocks. As for a DTD, a VIC decoded without a block
-  number (`ExtensionHandler::process` called directly) has no source.
+  finds the SVD's native flag and the bit of a YCbCr 4:2:0 Capability Map that names it.
+  Every pipeline and build numbers as Linux DRM does: the CTA-861 extensions' VICs in block
+  order, then the DisplayID CTA blocks' in block order, whatever order the blocks sit in or
+  the handlers run in. As for a DTD, a VIC decoded without a block number
+  (`ExtensionHandler::process` called directly) has no source.
+- **A DisplayID CTA block's VICs follow every CTA-861 extension's in `vics` and
+  `y420_vics`**, also where the DisplayID extension comes first or its handler runs first;
+  each list held the VICs in the order the handlers decoded them.
 - **An Established Timings I or II mode's source is `Established { timing }`, and an
   Established Timings III mode's `EstablishedIii { slot, timing }`** (both had none): the
   bit, and for III the descriptor slot (0–3), the same under every `established_*` option,
@@ -92,7 +96,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of the reserved code type still gives neither mode nor warning.
 - **`EdidFacts::cta_extension_svds` and `cta_extension_y420_vics`**: how many SVDs and
   YCbCr 4:2:0 Video Data Block VICs the CTA-861 extension blocks declare, in all, counted by
-  `edid_facts` as the CTA decoder counts them (the 4:2:0 ones with `alloc` only).
+  `edid_facts` as the CTA decoder counts them (the 4:2:0 ones with `alloc` only); the
+  DisplayID CTA blocks' VICs are numbered on from them. A `StaticContext` built by hand
+  without them numbers those VICs from 0.
 
 ### Fixed
 

@@ -4,7 +4,9 @@ mod timing;
 use crate::capabilities::cea861::cea861_collection_into_sink;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::capabilities::DisplayCapabilities;
-use crate::model::capabilities::StaticContext;
+use crate::model::capabilities::{CtaVicCounts, StaticContext};
+#[cfg(any(feature = "alloc", feature = "std"))]
+use crate::model::capabilities::{ModeSink, VideoMode};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
@@ -211,12 +213,18 @@ impl ExtensionHandler for DisplayIdHandler {
         let mut did = DisplayIdCapabilities::new(version, product_type);
 
         // Process data blocks from all fragments.
+        let mut vics = CtaVicCounts::default();
         for (i, block) in blocks.iter().enumerate() {
             if let Some(w) = check_displayid_section(block) {
                 caps.push_warning(w);
             }
             let payload = fragment_payload(block);
-            process_data_blocks(payload, version, ctx.block_number(i), caps, env);
+            let mut sink = AllocSink {
+                caps: &mut *caps,
+                vics,
+            };
+            process_data_blocks(payload, version, ctx.block_number(i), &mut sink, env);
+            vics = sink.vics;
             scan_all_metadata_blocks(payload, version, caps, &mut did);
         }
 
@@ -224,9 +232,50 @@ impl ExtensionHandler for DisplayIdHandler {
     }
 }
 
+/// The alloc DisplayID handler's sink: `caps`, and the VICs the CTA DisplayID blocks
+/// decoded so far declared, which the next one numbers on from (see `CtaVicCounts`).
+#[cfg(any(feature = "alloc", feature = "std"))]
+struct AllocSink<'a> {
+    caps: &'a mut DisplayCapabilities,
+    vics: CtaVicCounts,
+}
+
+#[cfg(any(feature = "alloc", feature = "std"))]
+impl ModeSink for AllocSink<'_> {
+    fn push_mode(&mut self, mode: VideoMode) {
+        ModeSink::push_mode(self.caps, mode);
+    }
+
+    fn push_warning(&mut self, w: EdidWarning) {
+        ModeSink::push_warning(self.caps, w);
+    }
+}
+
 /// The alloc pipeline decodes a CTA DisplayID block as the CTA-861 handler decodes an
 /// extension: its VICs into `Cea861Capabilities`, its metadata, modes and warnings.
 #[cfg(any(feature = "alloc", feature = "std"))]
+impl DataBlockSink for AllocSink<'_> {
+    fn cta_collection(
+        &mut self,
+        collection: &[u8],
+        revision: u8,
+        block: Option<u8>,
+        env: DecodeEnv,
+    ) {
+        metadata::decode_v2_cta_displayid_block(
+            collection,
+            revision,
+            block,
+            &mut self.vics,
+            self.caps,
+            env,
+        );
+    }
+}
+
+/// For tests that drive `process_data_blocks` with a `DisplayCapabilities`: each CTA
+/// DisplayID block numbers its VICs as if it were the first.
+#[cfg(all(test, any(feature = "alloc", feature = "std")))]
 impl DataBlockSink for DisplayCapabilities {
     fn cta_collection(
         &mut self,
@@ -235,13 +284,17 @@ impl DataBlockSink for DisplayCapabilities {
         block: Option<u8>,
         env: DecodeEnv,
     ) {
-        metadata::decode_v2_cta_displayid_block(collection, revision, block, self, env);
+        let mut sink = AllocSink {
+            caps: self,
+            vics: CtaVicCounts::default(),
+        };
+        sink.cta_collection(collection, revision, block, env);
     }
 }
 
 /// The static pipeline decodes a CTA DisplayID block's modes and warnings only. Its VICs
-/// are numbered on from the context's counts, as the alloc pipeline appends them to
-/// `Cea861Capabilities::vics` (see `CtaVicCounts`).
+/// are numbered after every CTA-861 extension's and the CTA DisplayID blocks' before it
+/// (see `CtaVicCounts`).
 impl DataBlockSink for StaticContext<'_> {
     fn cta_collection(
         &mut self,
@@ -250,9 +303,10 @@ impl DataBlockSink for StaticContext<'_> {
         block: Option<u8>,
         env: DecodeEnv,
     ) {
-        let mut counts = self.cta_vic_counts();
-        cea861_collection_into_sink(collection, block, &mut counts, self, env);
-        self.set_cta_vic_counts(counts);
+        let mut counts = self.vic_counts();
+        let start = CtaVicCounts::displayid_start(env.facts);
+        cea861_collection_into_sink(collection, block, start, &mut counts.displayid, self, env);
+        self.set_vic_counts(counts);
     }
 }
 
