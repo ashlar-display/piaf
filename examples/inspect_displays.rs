@@ -747,11 +747,10 @@ fn main() {
                                     println!("  T7VTDB ({}):", cea.t7_vtdb.len());
                                     for t7 in &cea.t7_vtdb {
                                         println!(
-                                            "    {}x{}@{}Hz{}",
+                                            "    {}x{}@{}Hz",
                                             t7.mode.width,
                                             t7.mode.height,
                                             rate(t7.mode.refresh_rate),
-                                            if t7.y420 { " (Y420)" } else { "" }
                                         );
                                     }
                                 }

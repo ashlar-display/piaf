@@ -432,20 +432,26 @@ pub(super) fn parse_vendor_specific_block(block_data: &[u8]) -> Option<VendorSpe
 // DisplayID Type VII Video Timing Data Block (extended tag 0x22)
 // ---------------------------------------------------------------------------
 
-/// Parse a T7VTDB payload (`block_data` starts after the extended tag byte, at the descriptor
-/// header). Returns `None` for payloads shorter than 22 bytes, null/degenerate descriptors,
-/// or geometry whose reduced refresh rate doesn't fit in `RefreshRate`.
+/// The Type VII descriptor's length before any extra bytes (DisplayID 2.1a §4.3.1).
+const T7_DESCRIPTOR_LEN: usize = 20;
+
+/// Parse a T7VTDB payload (`block_data` starts after the extended tag byte, at the revision
+/// byte).
 ///
-/// The CTA wrapper occupies the first two bytes; the 20-byte body that follows is decoded
-/// by the shared DisplayID 2.x Type VII descriptor decoder.
+/// The block is DisplayID 2.1a §4.3.1's Type VII Detailed Timing Data Block packed in a CTA
+/// data block, which leaves out the block's payload-length byte: a revision byte, then one
+/// descriptor of 20 + M bytes, M being bits 6:4 of the revision byte. The first 20 bytes are
+/// decoded by the shared DisplayID 2.x Type VII descriptor decoder; the M bytes after them,
+/// which DisplayID leaves for future extensions and tells sources to accommodate, are skipped,
+/// as edid-decode does (v4l-utils `d2e8924`, `utils/edid-decode/parse-cta-block.cpp:2656`–`:2662`).
+/// libdisplay-info (`548330b`, `cta.c:1943`–`:1953`) and NVIDIA's open-gpu-kernel-modules
+/// (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_861.c:2068`) take M = 0 only.
 ///
-/// CTA wrapper layout:
-/// - `[0]`: `T7_M[7:5] | DSC_PT[4] | reserved[3] | Block_Rev[2:0]`
-/// - `[1]`: `F37[7]=0 | T7Y420[6] | T7HSP[5] | T7VSP[4] | reserved[3:0]`
+/// Revision byte: `reserved[7] | M[6:4] | DSC_PT[3] | Block_Rev[2:0]`; DSC pass-through is
+/// cleared in a CTA data block (§4.3.1) and not read.
 ///
-/// `T7HSP` / `T7VSP` mirror the polarity bits already encoded in the descriptor body
-/// (bit 15 of the H/V Front Porch fields) and are not read here — the descriptor is the
-/// authoritative source.
+/// Returns `None` for a payload that is not 21 + M bytes long, a null or degenerate
+/// descriptor, or geometry whose reduced refresh rate doesn't fit in `RefreshRate`.
 ///
 /// The mode is given `source`, the data block's.
 pub(super) fn parse_t7vtdb(
@@ -454,20 +460,19 @@ pub(super) fn parse_t7vtdb(
     env: DecodeEnv,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<T7VtdbBlock> {
-    if block_data.len() < 22 {
+    let revision = *block_data.first()?;
+    let extra = usize::from((revision >> 4) & 0x07);
+    if block_data.len() != 1 + T7_DESCRIPTOR_LEN + extra {
         return None;
     }
 
-    let version = block_data[0] & 0x07;
-    let y420 = (block_data[1] >> 6) & 1 != 0;
-
-    let descriptor: &[u8; 20] = block_data[2..22]
+    let descriptor: &[u8; T7_DESCRIPTOR_LEN] = block_data[1..=T7_DESCRIPTOR_LEN]
         .try_into()
         .expect("slice length checked above");
     let mut mode = decode_type_vii_descriptor_to_mode(descriptor, 0, env, warn)?;
     mode.source = source;
 
-    Some(T7VtdbBlock::new(version, mode, y420))
+    Some(T7VtdbBlock::new(revision & 0x07, mode))
 }
 
 // ---------------------------------------------------------------------------
@@ -1669,7 +1674,8 @@ mod tests {
 
     // --- DisplayID Type VII Video Timing Data Block (T7VTDB) tests ---
 
-    /// Build a minimal valid 22-byte T7VTDB descriptor payload (after ext tag).
+    /// Build a minimal valid 21-byte T7VTDB payload (after the extended tag): the revision
+    /// byte and one 20-byte descriptor.
     ///
     /// Encodes 1920x1080@60Hz:
     ///   pixel_clock = 148500 kHz = 0x024414 → LE bytes [0x14, 0x44, 0x02]
@@ -1678,29 +1684,28 @@ mod tests {
     ///   V active = 1080 = 0x0438 → [0x38, 0x04]
     ///   V blank  =   45 = 0x002D → [0x2D, 0x00]
     ///   refresh  = 148500000 / (2200 × 1125) = 60 Hz
-    fn t7_1080p60() -> [u8; 22] {
-        let mut d = [0u8; 22];
+    fn t7_1080p60() -> [u8; 21] {
+        let mut d = [0u8; 21];
         d[0] = 0x02; // Block_Rev = 010b
-        d[1] = 0x00; // T7Y420=0, T7HSP=0, T7VSP=0
         // All multi-byte timing fields use the wire encoding `value − 1`.
         // Pixel clock 148500 kHz → raw 148499 = 0x024413 → LE [0x13, 0x44, 0x02].
-        d[2] = 0x13;
-        d[3] = 0x44;
-        d[4] = 0x02;
-        d[5] = 0x00; // 3D_Support=00, T7IL=0, T7_Aspect_Ratio=0
+        d[1] = 0x13;
+        d[2] = 0x44;
+        d[3] = 0x02;
+        d[4] = 0x00; // 3D_Support=00, T7IL=0, T7_Aspect_Ratio=0
         // H Active 1920 → raw 1919 = 0x077F → LE [0x7F, 0x07].
-        d[6] = 0x7F;
-        d[7] = 0x07;
+        d[5] = 0x7F;
+        d[6] = 0x07;
         // H Blank 280 → raw 279 = 0x0117 → LE [0x17, 0x01].
-        d[8] = 0x17;
-        d[9] = 0x01;
+        d[7] = 0x17;
+        d[8] = 0x01;
         // H Offset + H Sync: leave as raw 0 (decoded = 1; doesn't affect refresh).
         // V Active 1080 → raw 1079 = 0x0437 → LE [0x37, 0x04].
-        d[14] = 0x37;
-        d[15] = 0x04;
+        d[13] = 0x37;
+        d[14] = 0x04;
         // V Blank 45 → raw 44 = 0x002C → LE [0x2C, 0x00].
-        d[16] = 0x2C;
-        d[17] = 0x00;
+        d[15] = 0x2C;
+        d[16] = 0x00;
         d
     }
 
@@ -1713,15 +1718,6 @@ mod tests {
         assert_eq!(t7.mode.height, 1080);
         assert_eq!(t7.mode.refresh_rate, Some(RefreshRate::integral(60)));
         assert!(!t7.mode.is_interlaced());
-        assert!(!t7.y420);
-    }
-
-    #[test]
-    fn test_t7vtdb_y420_flag() {
-        let mut d = t7_1080p60();
-        d[1] = 0x40; // T7Y420 = bit 6
-        let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).unwrap();
-        assert!(t7.y420);
     }
 
     #[test]
@@ -1729,10 +1725,10 @@ mod tests {
         // 74.25 MHz → raw 74249 = 0x012209; the timing is 2200 × 1125 in frame lines, with
         // front porch 2 and sync 5.
         let mut d = t7_1080p60();
-        d[2..5].copy_from_slice(&[0x09, 0x22, 0x01]);
-        d[5] = 0x10; // T7IL = bit 4
-        d[18] = 0x01; // V front porch 2
-        d[20] = 0x04; // V sync width 5
+        d[1..4].copy_from_slice(&[0x09, 0x22, 0x01]);
+        d[4] = 0x10; // T7IL = bit 4
+        d[17] = 0x01; // V front porch 2
+        d[19] = 0x04; // V sync width 5
         let mut warnings = Vec::new();
         let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |w| warnings.push(w)).unwrap();
         let mode = &t7.mode;
@@ -1748,18 +1744,45 @@ mod tests {
         );
     }
 
+    /// A descriptor longer than 20 bytes (M > 0) is read for its first 20, as DisplayID 2.1a
+    /// §4.3.1 tells sources to accommodate; the extra bytes are skipped.
+    #[test]
+    fn test_t7vtdb_longer_descriptor_is_read_for_its_first_20_bytes() {
+        let mut d = [0u8; 23];
+        d[..21].copy_from_slice(&t7_1080p60());
+        d[0] |= 2 << 4; // M = 2
+        d[21..].copy_from_slice(&[0xAA, 0x55]);
+        let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).unwrap();
+        assert_eq!(t7.version, 2);
+        assert_eq!((t7.mode.width, t7.mode.height), (1920, 1080));
+    }
+
+    /// A payload that is not 21 + M bytes gives no mode: a 22-byte block with M = 0 (the
+    /// layout piaf read before, a second header byte ahead of the descriptor) and a 21-byte
+    /// block that declares M = 1.
+    #[test]
+    fn test_t7vtdb_length_must_match_m() {
+        let mut extra_byte = [0u8; 22];
+        extra_byte[0] = 0x02;
+        extra_byte[2..].copy_from_slice(&t7_1080p60()[1..]);
+        assert!(parse_t7vtdb(&extra_byte, None, DecodeEnv::default(), &mut |_| {}).is_none());
+        let mut declares_more = t7_1080p60();
+        declares_more[0] |= 1 << 4;
+        assert!(parse_t7vtdb(&declares_more, None, DecodeEnv::default(), &mut |_| {}).is_none());
+    }
+
     #[test]
     fn test_t7vtdb_too_short_returns_none() {
-        let d = [0u8; 21];
+        let d = [0u8; 20];
         assert!(parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
     #[test]
     fn test_t7vtdb_zero_pixel_clock_returns_none() {
         let mut d = t7_1080p60();
+        d[1] = 0;
         d[2] = 0;
         d[3] = 0;
-        d[4] = 0;
         assert!(parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
@@ -1769,8 +1792,8 @@ mod tests {
         // (The wire encoding cannot represent value 0; the previous "zero hactive"
         // semantics no longer apply.)
         let mut d = t7_1080p60();
+        d[5] = 0xFF;
         d[6] = 0xFF;
-        d[7] = 0xFF;
         assert!(parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).is_none());
     }
 
@@ -1784,18 +1807,18 @@ mod tests {
         // h_blank  370  → raw 369  = 0x0171 → LE [0x71, 0x01].
         // v_active 720  → raw 719  = 0x02CF → LE [0xCF, 0x02].
         // v_blank  30   → raw 29   = 0x001D → LE [0x1D, 0x00].
-        let mut d = [0u8; 22];
+        let mut d = [0u8; 21];
         d[0] = 0x02;
-        d[2] = 0x09;
-        d[3] = 0x22;
-        d[4] = 0x01;
-        d[6] = 0xFF;
-        d[7] = 0x04;
-        d[8] = 0x71;
-        d[9] = 0x01;
-        d[14] = 0xCF;
-        d[15] = 0x02;
-        d[16] = 0x1D;
+        d[1] = 0x09;
+        d[2] = 0x22;
+        d[3] = 0x01;
+        d[5] = 0xFF;
+        d[6] = 0x04;
+        d[7] = 0x71;
+        d[8] = 0x01;
+        d[13] = 0xCF;
+        d[14] = 0x02;
+        d[15] = 0x1D;
         let t7 = parse_t7vtdb(&d, None, DecodeEnv::default(), &mut |_| {}).unwrap();
         assert_eq!(t7.mode.width, 1280);
         assert_eq!(t7.mode.height, 720);

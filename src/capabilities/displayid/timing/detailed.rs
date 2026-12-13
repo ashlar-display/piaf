@@ -447,9 +447,9 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink, e
 
 /// Decodes one 20-byte Type VII Detailed Timing descriptor body and returns the mode.
 ///
-/// `d` is the bare descriptor — the 2-byte CTA wrapper that prefixes a T7VTDB
-/// (`Block_Rev` / `T7Y420` / `T7HSP` / `T7VSP`) is **not** included; callers operating on
-/// a CTA T7VTDB must pass `&block_data[2..22]`.
+/// `d` is the bare descriptor: a T7VTDB's revision byte is **not** included; callers
+/// operating on a CTA T7VTDB pass the 20 bytes after it (`&block_data[1..=20]`, the
+/// extended tag stripped).
 ///
 /// Type VII shares its byte layout with Type I (DisplayID 1.x `0x03`); the only
 /// difference is the pixel-clock unit (Type VII = 1 kHz, Type I = 10 kHz). Decoding

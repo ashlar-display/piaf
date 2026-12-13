@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **`T7VtdbBlock` has no `y420` flag** (display-types, re-exported): a T7VTDB's revision
+  byte is followed by the descriptor, and the second header byte the flag was read from is
+  not in the block (see Fixed). `cea.t7_vtdb[i].mode` is unchanged.
 - **`ModeSource` is display-types 0.8's**, which piaf re-exports: one variant per kind of
   declaration, each saying where in the EDID the declaration sits. A DTD's source is
   `Dtd { block, area: DtdArea::Descriptors, index }`; `Vic` and `DmtId` are gone, and a
@@ -143,6 +146,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A T7VTDB is read as DisplayID 2.1a §4.3.1 packs it**: the revision byte, then the
+  descriptor, 21 + M bytes after the extended tag. piaf read a second header byte ahead of
+  the descriptor and needed 22 bytes, so a block in the standard layout gave no mode and no
+  warning. A descriptor longer than 20 bytes (M > 0) is read for its first 20.
 - **`capabilities_from_edid` reports warnings in the order they occurred**, as
   `capabilities_from_edid_static` does: the parser's first, then each handler's in the
   order it found them. It used to list the warnings handlers pushed into `caps` first,

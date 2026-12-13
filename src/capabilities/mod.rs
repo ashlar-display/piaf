@@ -1470,10 +1470,11 @@ mod static_tests {
         }
         let ext_tag = |tag: u8, length: u8| [(7 << 5) | length, tag];
         let mut collection = Vec::new();
-        collection.extend_from_slice(&ext_tag(0x22, 23)); // T7VTDB, null descriptor
-        collection.extend_from_slice(&[0; 22]);
-        collection.extend_from_slice(&ext_tag(0x22, 23)); // T7VTDB, 1080p60
-        collection.extend_from_slice(&[0, 0]);
+        // T7VTDB: the extended tag, the revision byte, one 20-byte descriptor.
+        collection.extend_from_slice(&ext_tag(0x22, 22)); // T7VTDB, null descriptor
+        collection.extend_from_slice(&[0; 21]);
+        collection.extend_from_slice(&ext_tag(0x22, 22)); // T7VTDB, 1080p60
+        collection.extend_from_slice(&[0]);
         collection.extend_from_slice(&t7);
         collection.extend_from_slice(&ext_tag(0x23, 4)); // T8VTDB: DMT 23h, then FFh
         collection.extend_from_slice(&[0x00, 0x23, 0xFF]);

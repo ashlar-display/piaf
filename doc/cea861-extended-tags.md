@@ -88,8 +88,11 @@ Identical structure to VSVDB; semantics are audio-capability-related rather than
 DisplayID 2.1a §4.3.1's Type VII Detailed Timing Data Block inside a CTA data block, without
 its payload-length byte (§4.3.1): a revision byte, then one 20-byte descriptor, as edid-decode
 (`parse-cta-block.cpp:2652`–`:2662`), libdisplay-info (`cta.c:1937`, `:1943`) and NVIDIA
-(`nvt_edidext_861.c:2066`–`:2068`) read it. Pixel clock in kHz (24-bit LE); 16-bit H/V
-fields; T7Y420 flag. Implemented as `T7VtdbBlock`.
+(`nvt_edidext_861.c:2066`–`:2068`) read it. A descriptor of 20 + M bytes (M in bits 6:4 of
+the revision byte), which DisplayID tells sources to accommodate, is read for its first 20
+as edid-decode reads it (`:2656`); libdisplay-info (`cta.c:1949`) and NVIDIA (`:2068`) take
+M = 0 only. Pixel clock in kHz (24-bit LE); 16-bit H/V fields; no 4:2:0 flag (the block has
+none). Implemented as `T7VtdbBlock`.
 
 ### DisplayID Type VIII (`0x23`)
 
