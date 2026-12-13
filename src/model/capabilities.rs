@@ -466,8 +466,33 @@ impl<const MAX_MODES: usize> Default for StaticDisplayCapabilities<MAX_MODES> {
 
 impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
     /// Returns an iterator over decoded video modes.
-    pub fn iter_modes(&self) -> impl Iterator<Item = &VideoMode> {
+    pub fn iter_modes(&self) -> impl Iterator<Item = &VideoMode> + Clone {
         self.supported_modes[..self.num_modes].iter().flatten()
+    }
+
+    /// Groups the stored modes into modes by `rule`, with display-types'
+    /// [`group_modes`][crate::group_modes], as `DisplayCapabilities::mode_groups` does with
+    /// `alloc`: which declarations are one mode is the caller's rule
+    /// ([`ExactTiming`][crate::ExactTiming] or its own), and each group's representative is
+    /// chosen by an order when it is read ([`ModeGroup::representative`]).
+    ///
+    /// The groups follow the list's order ([`modes_order`][Self::modes_order]). The storage
+    /// is an array of `MAX_MODES` [`GroupSlot`][crate::GroupSlot]s inside the returned value
+    /// (2 bytes a slot), so every stored mode is grouped up to
+    /// [`GroupSlot::MAX_CAPACITY`][crate::GroupSlot::MAX_CAPACITY]; declarations the list
+    /// dropped ([`modes_dropped`][Self::modes_dropped]) are in no group.
+    ///
+    /// [`ModeGroup::representative`]: crate::ModeGroup::representative
+    pub fn mode_groups<M: crate::ModeMatch + ?Sized>(
+        &self,
+        rule: &M,
+    ) -> crate::ModeGroups<impl Iterator<Item = &VideoMode> + Clone, [crate::GroupSlot; MAX_MODES]>
+    {
+        crate::group_modes(
+            self.iter_modes(),
+            rule,
+            [crate::GroupSlot::EMPTY; MAX_MODES],
+        )
     }
 
     /// The collected warnings, in the order they occurred.

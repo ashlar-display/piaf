@@ -95,13 +95,22 @@ pub num_modes: usize,
 Accessors:
 
 ```rust
-pub fn iter_modes(&self) -> impl Iterator<Item = &VideoMode>
+pub fn iter_modes(&self) -> impl Iterator<Item = &VideoMode> + Clone
 pub fn warnings(&self) -> &[EdidWarning]
 pub fn iter_warnings(&self) -> impl Iterator<Item = &EdidWarning>
 pub fn warnings_dropped(&self) -> u16
 pub fn modes_dropped(&self) -> u16
 pub fn modes_order(&self) -> OrderKind
+pub fn mode_groups<M: ModeMatch + ?Sized>(&self, rule: &M)
+    -> ModeGroups<impl Iterator<Item = &VideoMode> + Clone, [GroupSlot; MAX_MODES]>
 ```
+
+`mode_groups` groups the stored declarations into modes by the caller's rule
+(`ExactTiming`, or a closure), with display-types' `group_modes`, as
+`DisplayCapabilities::mode_groups` does with `alloc`; each group's representative is read
+with an order (`group.representative(&DetailOrder)`). Its storage is `MAX_MODES` slots of 2
+bytes inside the returned value, so every stored mode is grouped; the declarations
+`modes_dropped()` counts are in no group.
 
 Declarations beyond capacity are not stored but counted in `modes_dropped()` (saturating at
 `u16::MAX`), each on its own, a repeat of a mode included. 64 is a reasonable default for

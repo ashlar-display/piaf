@@ -544,12 +544,12 @@ fn qemu_virtio_7680x4320_displayid_timing() {
 }
 
 /// The DisplayID Type I timing is sourced by its EDID block (2: block 1 is a CTA
-/// extension), in both pipelines.
+/// extension), in both pipelines, and grouped as a mode of its own, which it represents.
 #[test]
 fn qemu_virtio_displayid_timing_is_sourced_in_both_pipelines() {
     use piaf::{
-        DisplayIdContainer, DisplayIdTiming, ModeSource, STANDARD_HANDLERS,
-        capabilities_from_edid_static,
+        DetailOrder, DisplayIdContainer, DisplayIdTiming, ExactTiming, ModeSource,
+        STANDARD_HANDLERS, capabilities_from_edid_static,
     };
     let expected = Some(ModeSource::DisplayId {
         block: 2,
@@ -568,6 +568,20 @@ fn qemu_virtio_displayid_timing_is_sourced_in_both_pipelines() {
     let static_native = stat.iter_modes().find(is_native).unwrap();
     assert_eq!(alloc_native.source, expected);
     assert_eq!(static_native.source, expected);
+
+    let alloc_groups = alloc.mode_groups(&ExactTiming);
+    let static_groups = stat.mode_groups(&ExactTiming);
+    let alloc_group = alloc_groups
+        .iter()
+        .find(|g| is_native(&g.leader()))
+        .unwrap();
+    let static_group = static_groups
+        .iter()
+        .find(|g| is_native(&g.leader()))
+        .unwrap();
+    assert_eq!((alloc_group.len(), static_group.len()), (1, 1));
+    assert_eq!(alloc_group.representative(&DetailOrder).source, expected);
+    assert_eq!(static_group.representative(&DetailOrder).source, expected);
 }
 
 #[test]

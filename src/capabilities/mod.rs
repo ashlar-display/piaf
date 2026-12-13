@@ -2121,6 +2121,59 @@ mod static_tests {
         );
     }
 
+    /// Runs in every build: the static output groups its modes by the caller's rule. QEMU's
+    /// native mode is one DisplayID Type I declaration, so it is a group of one, represented
+    /// by that declaration. On the LG TV the groups keep the leader rule (each member
+    /// matches its leader, no two leaders match, every stored mode in one group), and a
+    /// list too short for every declaration groups those it holds.
+    #[test]
+    fn the_static_output_groups_its_modes_in_every_build() {
+        use crate::{DetailOrder, DisplayIdContainer, DisplayIdTiming, ExactTiming, ModeMatchExt};
+        let qemu = include_bytes!("../../testdata/valid/qemu_monitor_rht_7680x4320.bin");
+        let parsed = parse_edid(qemu, &ExtensionTagRegistry::new()).unwrap();
+        let caps = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
+        let groups = caps.mode_groups(&ExactTiming);
+        assert_eq!((groups.grouped(), groups.ungrouped()), (caps.num_modes, 0));
+        let mut native = groups
+            .iter()
+            .filter(|g| (g.leader().width, g.leader().height) == (7680, 4320));
+        let group = native.next().unwrap();
+        assert!(native.next().is_none());
+        assert_eq!(group.len(), 1);
+        assert_eq!(
+            group.representative(&DetailOrder).source,
+            Some(ModeSource::DisplayId {
+                block: 2,
+                container: DisplayIdContainer::Section,
+                timing: DisplayIdTiming::TypeI,
+                index: 0,
+                code: None,
+            })
+        );
+
+        let lg = include_bytes!("../../testdata/edge/lg_tv_sscr2_gsm.bin");
+        let parsed = parse_edid(lg, &ExtensionTagRegistry::new()).unwrap();
+        let caps = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
+        assert_eq!(caps.modes_dropped(), 0);
+        let groups = caps.mode_groups(&ExactTiming);
+        assert!(groups.len() < caps.num_modes, "some mode declared twice");
+        let mut members = 0;
+        for group in &groups {
+            assert!(group.members().all(|m| ExactTiming.same(group.leader(), m)));
+            members += group.len();
+        }
+        assert_eq!(members, caps.num_modes);
+        for (i, a) in groups.iter().enumerate() {
+            for b in groups.iter().skip(i + 1) {
+                assert!(!ExactTiming.same(a.leader(), b.leader()));
+            }
+        }
+        let short = capabilities_from_edid_static::<8, _>(&parsed, STANDARD_HANDLERS);
+        let groups = short.mode_groups(&ExactTiming);
+        assert_eq!((groups.grouped(), groups.ungrouped()), (8, 0));
+        assert!(short.modes_dropped() > 0);
+    }
+
     /// Runs in every build: the base block's timing bit sets are recorded as read, the bits
     /// that declare no mode included, by both pipelines, whatever the options decode into
     /// modes.

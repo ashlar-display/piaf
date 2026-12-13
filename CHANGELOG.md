@@ -70,8 +70,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   declarations are one mode is the caller's choice now, with display-types'
   `group_modes`. `StaticDisplayCapabilities::modes_dropped` counts every declaration that
   did not fit, a repeated mode included. The upgrade: a consumer that wants one entry per
-  mode groups the list (`group_modes` with `ExactTiming`, or its own rule) and takes each
-  group's representative.
+  mode groups the list with `mode_groups` (both outputs; `ExactTiming` or its own rule) and
+  takes each group's representative: `representative(&DetailOrder)` (a DTD, then a
+  declaration with a timing, then one with a source) is the entry 0.9.0's merge kept, so a
+  driver listing one mode per group comes closest to 0.9.0's list with it. `ExactTiming`
+  keeps apart what 0.9.0 merged by rate to the hertz (a 59.94 Hz DTD and a 60 Hz VIC); a
+  rule of the caller's own can join them.
 - **`capabilities_from_edid_static_with_options` takes the `ModeOrder` its modes are kept
   in**, a fourth argument (`&ListOrder` keeps address order, as before) and a third generic
   parameter. Each mode is stored where the order ranks it as it arrives, address order inside
@@ -99,6 +103,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`mode_groups(&rule)` on both outputs**, the declarations grouped into modes by a
+  `ModeMatch` (display-types' `group_modes`), every stored mode in one group:
+  `DisplayCapabilities::mode_groups` (display-types, `alloc`) and
+  `StaticDisplayCapabilities::mode_groups`, whose storage is `MAX_MODES` slots of 2 bytes
+  inside the returned value. piaf re-exports the grouping types: `ModeMatch`,
+  `ModeMatchExt`, `MatchKind`, `ExactTiming`, `TimingFields`, `group_modes`, `ModeGroups`,
+  `ModeGroup`, `Groups` and `GroupSlot`. `StaticDisplayCapabilities::iter_modes` is
+  `Clone`, so a list can be walked twice.
 - **The orders a mode list is kept in, re-exported from display-types**: `ModeOrder`, its
   presets `ListOrder`, `EEdidOrder` and `DetailOrder`, `OrderKind`, `PolicyName` and
   `sort_modes`; and **`StaticDisplayCapabilities::modes_order()`**, the `OrderKind` its

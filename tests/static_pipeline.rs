@@ -579,14 +579,7 @@ fn both_pipelines_keep_the_same_list_in_every_order() {
     };
     let widest_first = |a: &piaf::VideoMode, b: &piaf::VideoMode| b.width.cmp(&a.width);
     let orders: [&dyn ModeOrder; 4] = [&ListOrder, &EEdidOrder, &DetailOrder, &widest_first];
-    let mut paths: Vec<_> = ["testdata/valid", "testdata/edge"]
-        .iter()
-        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|e| e == "bin"))
-        .collect();
-    paths.sort();
-    assert!(paths.len() >= 8, "{paths:?}");
+    let paths = test_edids();
 
     let library = ExtensionLibrary::with_standard_handlers();
     let registry = ExtensionTagRegistry::new();
@@ -621,4 +614,60 @@ fn both_pipelines_keep_the_same_list_in_every_order() {
     }
     assert_eq!(reordered[0], 0, "ListOrder keeps address order");
     assert!(reordered[1..].iter().all(|&n| n > 0), "{reordered:?}");
+}
+
+/// Every EDID in `testdata/`, sorted by path.
+fn test_edids() -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = ["testdata/valid", "testdata/edge"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "bin"))
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 8, "{paths:?}");
+    paths
+}
+
+/// Both outputs group the same declarations into the same modes, on every test EDID: the
+/// same leaders, each with the same members, by `ExactTiming` and by a caller's closure. At
+/// least one EDID declares a mode twice, so the groups are not all of one.
+#[test]
+fn both_outputs_group_their_modes_alike() {
+    use piaf::{ExactTiming, ModeGroups, VideoMode};
+    // Each group as its leader and its members' sources, the declarations it holds.
+    fn summary<'a, I, S>(
+        groups: &ModeGroups<I, S>,
+    ) -> Vec<(VideoMode, Vec<Option<piaf::ModeSource>>)>
+    where
+        I: Iterator<Item = &'a VideoMode> + Clone,
+        S: AsRef<[piaf::GroupSlot]>,
+    {
+        groups
+            .iter()
+            .map(|g| (g.leader().clone(), g.members().map(|m| m.source).collect()))
+            .collect()
+    }
+    let same_size =
+        |a: &VideoMode, b: &VideoMode| ((a.width, a.height) != (b.width, b.height)).then_some(());
+    let library = ExtensionLibrary::with_standard_handlers();
+    let registry = ExtensionTagRegistry::new();
+    let mut shared = 0;
+    for path in test_edids() {
+        let bytes = std::fs::read(&path).unwrap();
+        let alloc = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
+        let parsed = parse_edid(&bytes, &registry).unwrap();
+        let fixed: StaticDisplayCapabilities<64> =
+            capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
+        let (a, f) = (
+            alloc.mode_groups(&ExactTiming),
+            fixed.mode_groups(&ExactTiming),
+        );
+        assert_eq!(summary(&a), summary(&f), "{path:?}");
+        assert_eq!((a.ungrouped(), f.ungrouped()), (0, 0));
+        shared += usize::from(a.len() < alloc.supported_modes.len());
+        let (a, f) = (alloc.mode_groups(&same_size), fixed.mode_groups(&same_size));
+        assert_eq!(summary(&a), summary(&f), "{path:?}");
+    }
+    assert!(shared > 0, "no test EDID declares a mode twice");
 }
