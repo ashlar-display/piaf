@@ -159,7 +159,7 @@ are silently dropped.
 
 | `DisplayCapabilities` field | Source                                                                                                                     |
 |-----------------------------|----------------------------------------------------------------------------------------------------------------------------|
-| `power_sequencing`          | All 6 timing fields (T1–T6) decoded into a `PowerSequencing` struct; raw counts in 2 ms units; `None` if payload < 6 bytes |
+| `power_sequencing`          | T1 range, T2–T3 maximums and T4–T6 minimums decoded into a `PowerSequencing` (DisplayID 1.3 §4.10); `None` unless the payload is 6 bytes |
 
 **Transfer Characteristics Block** (tag `0x0E`) is decoded into the following
 `DisplayCapabilities` field (dynamic pipeline only):

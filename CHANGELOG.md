@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **`PowerSequencing`'s fields are DisplayID 1.3's** (display-types, re-exported):
+  `t1_min`, `t1_max`, `t2_max`, `t3_max`, `t4_min`, `t5_min`, `t6_min`, with `_us` methods;
+  `PowerSequencing::new` is replaced by `from_bytes` (see Fixed).
 - **`T7VtdbBlock` has no `y420` flag** (display-types, re-exported): a T7VTDB's revision
   byte is followed by the descriptor, and the second header byte the flag was read from is
   not in the block (see Fixed). `cea.t7_vtdb[i].mode` is unchanged.
@@ -146,6 +149,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Interface Power Sequencing Block is read as DisplayID 1.3 §4.10 defines it**: a
+  6-byte payload with T1's minimum and maximum, T2's and T3's maximums and T4's to T6's
+  minimums, in 0.1, 2 and 10 ms units (display-types' `PowerSequencing::from_bytes`). piaf read
+  each byte as a "minimum in 2 ms units" from any payload of 6 bytes or more; a payload of any
+  other length than 6 is now skipped, as edid-decode and NVIDIA skip it.
 - **A T7VTDB is read as DisplayID 2.1a §4.3.1 packs it**: the revision byte, then the
   descriptor, 21 + M bytes after the extended tag. piaf read a second header byte ahead of
   the descriptor and needed 22 bytes, so a block in the standard layout gave no mode and no

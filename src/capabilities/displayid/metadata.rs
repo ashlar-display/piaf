@@ -1074,22 +1074,15 @@ pub(super) fn scan_display_device_data_block(payload: &[u8], caps: &mut DisplayC
 
 /// Decodes an Interface Power Sequencing Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.3 §4.10, 8 bytes):
-/// - Byte 0:  T1 minimum — power supply enable to interface signal valid (2 ms units)
-/// - Byte 1:  T2 minimum — interface signal enable to backlight enable (2 ms units)
-/// - Byte 2:  T3 minimum — backlight disable to interface signal disable (2 ms units)
-/// - Byte 3:  T4 minimum — interface signal disable to power supply disable (2 ms units)
-/// - Byte 4:  T5 minimum — power supply off time (2 ms units)
-/// - Byte 5:  T6 minimum — backlight off time (2 ms units)
-/// - Bytes 6–7: Reserved (ignored)
-///
-/// Payloads shorter than 6 bytes are silently skipped.
+/// The payload is DisplayID 1.3 §4.10's: fixed at 6 bytes, the delays T1–T6 decoded by
+/// [`PowerSequencing::from_bytes`]. A payload of any other length is skipped, as edid-decode
+/// (v4l-utils `d2e8924`, `utils/edid-decode/parse-displayid-block.cpp:728`) and NVIDIA's
+/// open-gpu-kernel-modules (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_displayid.c:1074`)
+/// skip it.
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub(super) fn decode_power_sequencing_block(payload: &[u8], caps: &mut DisplayCapabilities) {
-    if payload.len() >= 6 {
-        caps.power_sequencing = Some(PowerSequencing::new(
-            payload[0], payload[1], payload[2], payload[3], payload[4], payload[5],
-        ));
+    if let Ok(payload) = payload.try_into() {
+        caps.power_sequencing = Some(PowerSequencing::from_bytes(payload));
     }
 }
 
@@ -3160,73 +3153,32 @@ mod tests {
     // Interface Power Sequencing Block (tag 0x0D)
     // -----------------------------------------------------------------------
 
-    fn make_power_sequencing_payload(t1: u8, t2: u8, t3: u8, t4: u8, t5: u8, t6: u8) -> [u8; 8] {
-        [t1, t2, t3, t4, t5, t6, 0x00, 0x00]
-    }
-
+    /// A 6-byte payload decodes: T1 0.5–10 ms, T2 20 ms, T3 6 ms, T4 40 ms, T5 50 ms, T6 600 ms.
     #[test]
-    fn test_power_sequencing_all_fields_decoded() {
-        let payload = make_power_sequencing_payload(10, 5, 3, 2, 50, 20);
+    fn test_power_sequencing_six_bytes_decoded() {
+        let payload = [0x55, 10, 3, 4, 5, 60];
         let mut caps = DisplayCapabilities::default();
         decode_power_sequencing_block(&payload, &mut caps);
         let ps = caps
             .power_sequencing
             .expect("power_sequencing should be Some");
-        assert_eq!(ps.t1_power_to_signal, 10);
-        assert_eq!(ps.t2_signal_to_backlight, 5);
-        assert_eq!(ps.t3_backlight_to_signal_off, 3);
-        assert_eq!(ps.t4_signal_to_power_off, 2);
-        assert_eq!(ps.t5_power_off_min, 50);
-        assert_eq!(ps.t6_backlight_off_min, 20);
+        assert_eq!((ps.t1_min_us(), ps.t1_max_us()), (500, 10_000));
+        assert_eq!((ps.t2_max_us(), ps.t3_max_us()), (20_000, 6_000));
+        assert_eq!(
+            (ps.t4_min_us(), ps.t5_min_us(), ps.t6_min_us()),
+            (40_000, 50_000, 600_000)
+        );
     }
 
+    /// Only a 6-byte payload is the block (DisplayID 1.3 §4.10): 0, 5, 7 and 8 bytes are skipped.
     #[test]
-    fn test_power_sequencing_zero_delays_stored() {
-        // Zero is a valid value (0 ms minimum delay).
-        let payload = make_power_sequencing_payload(0, 0, 0, 0, 0, 0);
-        let mut caps = DisplayCapabilities::default();
-        decode_power_sequencing_block(&payload, &mut caps);
-        assert!(caps.power_sequencing.is_some());
-        let ps = caps.power_sequencing.unwrap();
-        assert_eq!(ps.t1_power_to_signal, 0);
-        assert_eq!(ps.t5_power_off_min, 0);
-    }
-
-    #[test]
-    fn test_power_sequencing_reserved_bytes_ignored() {
-        // Reserved bytes 6–7 must not affect the decoded struct.
-        let mut payload = make_power_sequencing_payload(1, 2, 3, 4, 5, 6);
-        payload[6] = 0xFF;
-        payload[7] = 0xFF;
-        let mut caps = DisplayCapabilities::default();
-        decode_power_sequencing_block(&payload, &mut caps);
-        let ps = caps.power_sequencing.unwrap();
-        assert_eq!(ps.t6_backlight_off_min, 6);
-    }
-
-    #[test]
-    fn test_power_sequencing_exact_6_bytes_accepted() {
-        // A 6-byte payload (without reserved bytes) should still decode successfully.
-        let payload = [10u8, 5, 3, 2, 50, 20];
-        let mut caps = DisplayCapabilities::default();
-        decode_power_sequencing_block(&payload, &mut caps);
-        assert!(caps.power_sequencing.is_some());
-    }
-
-    #[test]
-    fn test_power_sequencing_short_payload_skipped() {
-        // Payloads shorter than 6 bytes must be silently ignored.
-        let payload = [10u8, 5, 3, 2, 50]; // only 5 bytes
-        let mut caps = DisplayCapabilities::default();
-        decode_power_sequencing_block(&payload, &mut caps);
-        assert_eq!(caps.power_sequencing, None);
-    }
-
-    #[test]
-    fn test_power_sequencing_empty_payload_skipped() {
-        let mut caps = DisplayCapabilities::default();
-        decode_power_sequencing_block(&[], &mut caps);
-        assert_eq!(caps.power_sequencing, None);
+    fn test_power_sequencing_other_lengths_skipped() {
+        for len in [0, 5, 7, 8] {
+            let payload = vec![0x11; len];
+            let mut caps = DisplayCapabilities::default();
+            decode_power_sequencing_block(&payload, &mut caps);
+            assert_eq!(caps.power_sequencing, None, "{len} bytes");
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -4281,8 +4233,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         scan_power_sequencing_block(&payload, &mut caps);
         let ps = caps.power_sequencing.unwrap();
-        assert_eq!(ps.t1_power_to_signal, 10);
-        assert_eq!(ps.t2_signal_to_backlight, 20);
+        assert_eq!((ps.t1_min, ps.t1_max), (0, 10));
+        assert_eq!(ps.t2_max, 20);
     }
 
     #[test]

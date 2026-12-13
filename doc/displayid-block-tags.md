@@ -377,31 +377,27 @@ from the dynamic pipeline.
 
 ### Interface Power Sequencing Block (`0x0D`)
 
-Specifies the minimum timing delays required when powering the panel interface on and off.
-Follows the standard T1–T6 power sequencing model used by LVDS and eDP panels.
+DisplayID 1.3 §4.10: the power sequence delays T1–T6 (as its Figure 4-11 draws them), each a
+range, a maximum or a minimum.
 
 ```
 Byte  0:     Block tag (0x0D)
 Byte  1:     Revision (0x00)
-Byte  2:     Payload length (8 bytes)
+Byte  2:     Payload length (6 bytes, fixed)
 
-Per payload:
-  Byte 0:  T1 minimum — power supply enable → interface signal valid (2 ms per count)
-  Byte 1:  T2 minimum — interface signal enable → backlight enable (2 ms per count)
-  Byte 2:  T3 minimum — backlight disable → interface signal disable (2 ms per count)
-  Byte 3:  T4 minimum — interface signal disable → power supply disable (2 ms per count)
-  Byte 4:  T5 minimum — power supply off time before re-applying (2 ms per count)
-  Byte 5:  T6 minimum — backlight off time (2 ms per count)
-  Bytes 6–7: Reserved (ignored)
+Payload:
+  Byte 0:  T1 minimum [7:4] (0.1 ms per count), T1 maximum [3:0] (2 ms per count)
+  Byte 1:  T2 maximum [5:0] (2 ms per count; minimum 0); [7:6] reserved
+  Byte 2:  T3 maximum [5:0] (2 ms per count; minimum 0); [7:6] reserved
+  Byte 3:  T4 minimum [6:0] (10 ms per count); [7] reserved
+  Byte 4:  T5 minimum [5:0] (10 ms per count); [7:6] reserved
+  Byte 5:  T6 minimum [5:0] (10 ms per count); [7:6] reserved
 ```
 
-Power-on sequence: [VCC on] →T1→ [Signal on] →T2→ [Backlight on]
-Power-off sequence: [Backlight off] →T3→ [Signal off] →T4→ [VCC off]
-Minimum off times: T5 (VCC), T6 (backlight)
-
-Decoded into `caps.power_sequencing` as a `PowerSequencing` struct. Raw counts are stored
-as-is; multiply by 2 to obtain milliseconds. Payloads shorter than 6 bytes are silently
-skipped. Only available from the dynamic pipeline.
+Decoded into `caps.power_sequencing` by `PowerSequencing::from_bytes`, which clears the
+reserved bits; its fields hold the counts and its `_us` methods give each delay in
+microseconds. A payload of any other length is skipped, as edid-decode and NVIDIA skip it.
+Only available from the dynamic pipeline.
 
 ### Transfer Characteristics Block (`0x0E`)
 

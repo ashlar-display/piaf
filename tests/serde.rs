@@ -297,17 +297,7 @@ fn stereo_sync_interface_variants() {
 
 #[test]
 fn power_sequencing_round_trip() {
-    // #[non_exhaustive]: construct via serde_json to avoid struct literal restriction.
-    let json = r#"{
-        "t1_power_to_signal": 10,
-        "t2_signal_to_backlight": 20,
-        "t3_backlight_to_signal_off": 30,
-        "t4_signal_to_power_off": 40,
-        "t5_power_off_min": 50,
-        "t6_backlight_off_min": 60
-    }"#;
-    let v: PowerSequencing = serde_json::from_str(json).expect("deserialize");
-    assert_round_trips(v);
+    assert_round_trips(PowerSequencing::from_bytes(&[0x55, 10, 30, 40, 50, 60]));
 }
 
 #[test]

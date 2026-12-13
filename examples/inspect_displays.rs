@@ -265,14 +265,17 @@ fn main() {
                                 );
                             }
                             if let Some(ps) = caps.power_sequencing {
+                                let ms = |us: u32| f64::from(us) / 1000.0;
                                 println!(
-                                    "  Power seq:    T1={}ms T2={}ms T3={}ms T4={}ms T5={}ms T6={}ms",
-                                    ps.t1_power_to_signal as u16 * 2,
-                                    ps.t2_signal_to_backlight as u16 * 2,
-                                    ps.t3_backlight_to_signal_off as u16 * 2,
-                                    ps.t4_signal_to_power_off as u16 * 2,
-                                    ps.t5_power_off_min as u16 * 2,
-                                    ps.t6_backlight_off_min as u16 * 2,
+                                    "  Power seq:    T1={:.1}-{:.1}ms T2<={:.1}ms T3<={:.1}ms \
+                                     T4>={:.1}ms T5>={:.1}ms T6>={:.1}ms",
+                                    ms(ps.t1_min_us()),
+                                    ms(ps.t1_max_us()),
+                                    ms(ps.t2_max_us()),
+                                    ms(ps.t3_max_us()),
+                                    ms(ps.t4_min_us()),
+                                    ms(ps.t5_min_us()),
+                                    ms(ps.t6_min_us()),
                                 );
                             }
                             if let Some(tc) = &caps.transfer_characteristic {
