@@ -155,8 +155,8 @@ ctx.push_warning(EdidWarning::MalformedDataBlock);
 ## Decode options
 
 `capabilities_from_edid_with_options` and `capabilities_from_edid_static_with_options` take
-the caller's `DecodeOptions` (the static one also the `ModeOrder` its modes are kept in); the
-functions without the suffix use the defaults. The options
+the caller's `DecodeOptions` and the `ModeOrder` their modes are kept in; the functions
+without the suffix use the defaults and `ListOrder`. The options
 reach every handler, so one setting covers the whole EDID. A handler that decodes data the
 options apply to (such as Detailed Timing Descriptors, for `dtd_border_policy`) should apply
 them too:

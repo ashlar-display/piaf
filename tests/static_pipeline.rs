@@ -566,3 +566,59 @@ fn edid_warning_struct_variants_are_constructible_outside_piaf() {
     });
     assert_eq!(caps.warnings().len(), 3);
 }
+
+/// Both pipelines keep the same list in every order and record its kind, on every test EDID:
+/// the presets and a caller's closure. Each order's list is also the address-ordered list
+/// sorted by it, so any order can be derived from `ListOrder`'s.
+#[test]
+fn both_pipelines_keep_the_same_list_in_every_order() {
+    use piaf::{
+        DecodeOptions, DetailOrder, EEdidOrder, ListOrder, ModeOrder,
+        capabilities_from_edid_static_with_options, capabilities_from_edid_with_options,
+        sort_modes,
+    };
+    let widest_first = |a: &piaf::VideoMode, b: &piaf::VideoMode| b.width.cmp(&a.width);
+    let orders: [&dyn ModeOrder; 4] = [&ListOrder, &EEdidOrder, &DetailOrder, &widest_first];
+    let mut paths: Vec<_> = ["testdata/valid", "testdata/edge"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "bin"))
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 8, "{paths:?}");
+
+    let library = ExtensionLibrary::with_standard_handlers();
+    let registry = ExtensionTagRegistry::new();
+    // How many EDIDs each order reorders: a check that the comparisons are not vacuous.
+    let mut reordered = [0usize; 4];
+    for path in &paths {
+        let bytes = std::fs::read(path).unwrap();
+        let parsed = parse_edid(&bytes, &library).unwrap();
+        let parsed_static = parse_edid(&bytes, &registry).unwrap();
+        let address = capabilities_from_edid(&parsed, &library).supported_modes;
+        for (i, &order) in orders.iter().enumerate() {
+            let options = DecodeOptions::new();
+            let alloc = capabilities_from_edid_with_options(&parsed, &library, options, order);
+            let fixed: StaticDisplayCapabilities<64> = capabilities_from_edid_static_with_options(
+                &parsed_static,
+                STANDARD_HANDLERS,
+                options,
+                order,
+            );
+            let kind = order.kind();
+            assert_eq!(fixed.modes_dropped(), 0, "{path:?}");
+            assert!(
+                fixed.iter_modes().eq(alloc.supported_modes.iter()),
+                "{path:?} {kind:?}"
+            );
+            assert_eq!((alloc.modes_order, fixed.modes_order()), (kind, kind));
+            let mut derived = address.clone();
+            sort_modes(&mut derived, order);
+            assert_eq!(derived, alloc.supported_modes, "{path:?} {kind:?}");
+            reordered[i] += usize::from(alloc.supported_modes != address);
+        }
+    }
+    assert_eq!(reordered[0], 0, "ListOrder keeps address order");
+    assert!(reordered[1..].iter().all(|&n| n > 0), "{reordered:?}");
+}

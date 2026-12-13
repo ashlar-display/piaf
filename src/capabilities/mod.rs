@@ -112,24 +112,32 @@ impl ExtensionLibrary {
 /// pushes its blocks' declarations in byte order. Every declaration is kept, a mode
 /// declared several times once per declaration, each with its own source and timing.
 ///
-/// Decodes with the default [`DecodeOptions`]; see [`capabilities_from_edid_with_options`]
-/// to settle ambiguous readings.
+/// Decodes with the default [`DecodeOptions`] and keeps the modes in address order
+/// ([`ListOrder`]); see [`capabilities_from_edid_with_options`] to settle ambiguous readings
+/// or keep another order.
 pub fn capabilities_from_edid<T: EdidSource>(
     edid: &T,
     library: &ExtensionLibrary,
 ) -> DisplayCapabilities {
-    capabilities_from_edid_with_options(edid, library, DecodeOptions::new())
+    capabilities_from_edid_with_options(edid, library, DecodeOptions::new(), &ListOrder)
 }
 
-/// [`capabilities_from_edid`] with the caller's [`DecodeOptions`].
+/// [`capabilities_from_edid`] with the caller's [`DecodeOptions`] and [`ModeOrder`].
 ///
 /// Every handler receives the options through `ExtensionHandler::process_in_context`
 /// (`alloc`/`std`), so one setting covers the whole EDID. A handler that does not override
 /// it ignores them.
-pub fn capabilities_from_edid_with_options<T: EdidSource>(
+///
+/// The modes are kept in `order`, and in address order where it ranks them the same: once
+/// the list is in address order it is sorted by `order` with display-types' stable
+/// [`sort_modes`][crate::sort_modes], as [`capabilities_from_edid_static_with_options`] keeps
+/// its list. `modes_order` records the order's kind. Without `alloc` the output holds no mode
+/// list and the order is not used.
+pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>(
     edid: &T,
     library: &ExtensionLibrary,
     options: DecodeOptions,
+    order: &O,
 ) -> DisplayCapabilities {
     let mut caps = DisplayCapabilities::default();
 
@@ -167,15 +175,19 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
         }
 
         // 3. Address order: each handler pushed its blocks' declarations in order, but the
-        // handlers ran by tag, so their modes are put in block order.
+        // handlers ran by tag, so their modes are put in block order. Then the caller's
+        // order, stable, so address order stays inside its ties.
         crate::model::capabilities::sort_by_block(&mut caps.supported_modes);
+        display_types::sort_modes(&mut caps.supported_modes, order);
+        caps.modes_order = order.kind();
     }
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     {
         // No handlers without `alloc`: the base block is decoded directly. The options
-        // reach the preferred timing, the one decoded mode this output holds.
-        let _ = library;
+        // reach the preferred timing, the one decoded mode this output holds; there is no
+        // mode list to keep in `order`.
+        let _ = (library, order);
         base::decode_base_block(edid.base_block(), &mut caps, &mut NullSink);
         let env = DecodeEnv::new(options, edid_facts(edid));
         caps.preferred_timing =
@@ -760,6 +772,7 @@ mod tests {
             &parsed,
             &ExtensionLibrary::with_standard_handlers(),
             options,
+            &crate::ListOrder,
         );
 
         // The base block, the extension's DTD and its VTB-EXT DTB all read 1.4.
@@ -1990,7 +2003,8 @@ mod static_tests {
 
         let options = DecodeOptions::new()
             .with_dtd_border_policy(DtdBorderPolicy::Fixed(DtdBorderReading::Edid14));
-        let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+        let caps =
+            capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
         let reading = caps.preferred_timing.and_then(|m| m.dtd_border_reading);
         assert_eq!(reading, Some(DtdBorderReading::Edid14));
     }
@@ -2162,7 +2176,8 @@ mod static_tests {
         {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(&bytes, &library).unwrap();
-            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            let caps =
+                capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
             assert_eq!(caps.timing_bits, Some(expected));
         }
     }
@@ -3049,7 +3064,12 @@ mod merge_tests {
             {
                 let library = ExtensionLibrary::with_standard_handlers();
                 let parsed = parse_edid(&bytes, &library).unwrap();
-                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                let caps = capabilities_from_edid_with_options(
+                    &parsed,
+                    &library,
+                    options,
+                    &crate::ListOrder,
+                );
                 let alloc = caps.supported_modes.iter().find(|m| pick(m));
                 assert_eq!(
                     alloc.and_then(|m| m.h_blank),
@@ -3096,7 +3116,12 @@ mod merge_tests {
             {
                 let library = ExtensionLibrary::with_standard_handlers();
                 let parsed = parse_edid(&bytes, &library).unwrap();
-                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                let caps = capabilities_from_edid_with_options(
+                    &parsed,
+                    &library,
+                    options,
+                    &crate::ListOrder,
+                );
                 let alloc: [(u16, u16); 3] = core::array::from_fn(|i| {
                     caps.supported_modes
                         .get(i)
@@ -3147,7 +3172,8 @@ mod merge_tests {
         {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(&bytes, &library).unwrap();
-            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            let caps =
+                capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
             assert_eq!(caps.supported_modes, [expected]);
         }
     }
@@ -3174,7 +3200,8 @@ mod merge_tests {
         {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(&bytes, &library).unwrap();
-            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            let caps =
+                capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
             assert_eq!(caps.supported_modes.len(), 1);
             assert_eq!(caps.supported_modes[0].pixel_clock_khz, Some(28_320));
         }
@@ -3350,7 +3377,12 @@ mod merge_tests {
             {
                 let library = ExtensionLibrary::with_standard_handlers();
                 let parsed = parse_edid(&bytes, &library).unwrap();
-                let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+                let caps = capabilities_from_edid_with_options(
+                    &parsed,
+                    &library,
+                    options,
+                    &crate::ListOrder,
+                );
                 assert_eq!(
                     caps.supported_modes.len(),
                     expected,
@@ -3405,7 +3437,8 @@ mod merge_tests {
         {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(&bytes, &library).unwrap();
-            let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+            let caps =
+                capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
             assert_eq!(
                 caps.supported_modes
                     .iter()

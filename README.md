@@ -200,14 +200,14 @@ DTD with borders. By default piaf reads 1.3 and emits `DtdBordersAmbiguous`;
 # fn example(bytes: &[u8]) -> Result<(), piaf::EdidError> {
 use piaf::{
     capabilities_from_edid_with_options, parse_edid, DecodeOptions, DtdBorderPolicy,
-    DtdBorderReading, ExtensionLibrary,
+    DtdBorderReading, ExtensionLibrary, ListOrder,
 };
 
 let library = ExtensionLibrary::with_standard_handlers();
 let parsed = parse_edid(&bytes, &library)?;
 let options = DecodeOptions::new()
     .with_dtd_border_policy(DtdBorderPolicy::Fixed(DtdBorderReading::Edid14));
-let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+let caps = capabilities_from_edid_with_options(&parsed, &library, options, &ListOrder);
 # Ok(())
 # }
 ```

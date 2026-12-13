@@ -80,6 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the handlers' order; a full list used to drop the last pushed, and with `alloc` the
   handlers run by tag, so where extension tags interleave it could drop an earlier block's
   modes and keep a later one's.
+- **`capabilities_from_edid_with_options` takes the `ModeOrder` its modes are kept in**
+  too, a fourth argument and a second generic parameter: the address-ordered list is sorted
+  by it, stably (`sort_modes`), so both pipelines give the same list in every order, and
+  `DisplayCapabilities::modes_order` records its kind. Pass `&ListOrder` for the list as
+  before. Without `alloc` the output has no mode list and the order is not used.
 - **The base block's modes come in byte order, in both pipelines:** the established
   timings, the standard timings, then the four 18-byte descriptors by slot, each a detailed
   timing or a display descriptor's modes (Established Timings III, CVT 3-byte codes,
