@@ -49,7 +49,7 @@ use display_types::displayid::{
 
 /// Decodes a Product Identification Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.2):
+/// Payload layout (DisplayID 1.3 §4.1):
 /// - Bytes 0–1: Manufacturer ID (2-byte PNP-encoded, same as EDID base block)
 /// - Bytes 2–3: Product code (little-endian uint16)
 /// - Bytes 4–7: Serial number (little-endian uint32; `0` = not specified)
@@ -126,7 +126,7 @@ pub(super) fn scan_product_id_block(payload: &[u8], caps: &mut DisplayCapabiliti
 
 /// Decodes a DisplayID 2.x Product Identification Block payload (tag `0x20`).
 ///
-/// Payload layout (DisplayID 2.x §4.1):
+/// Payload layout (DisplayID 2.1a §4.1):
 /// - Bytes 0–2:   IEEE OUI (manufacturer identifier; 3 raw bytes — not PNP encoded)
 /// - Bytes 3–4:   Product code (little-endian uint16)
 /// - Bytes 5–8:   Serial number (little-endian uint32; `0` = not specified)
@@ -254,7 +254,7 @@ const fn decode_v2_color_bit_depth(field: u8) -> Option<(u8, ColorBitDepth)> {
 
 /// Decodes a DisplayID 2.x Display Parameters Block payload (tag `0x21`).
 ///
-/// Payload layout (DisplayID 2.x §4.2, fixed 29 bytes):
+/// Payload layout (DisplayID 2.1a §4.2, fixed 29 bytes):
 /// - Bytes  0–1: Horizontal image size (LE uint16; precision per revision bit 7)
 /// - Bytes  2–3: Vertical image size (LE uint16)
 /// - Bytes  4–5: Horizontal native pixel count (LE uint16; `0` = undefined)
@@ -370,7 +370,7 @@ pub(super) fn decode_v2_display_params_block(
 
 /// Decodes a DisplayID 2.x Dynamic Video Timing Range Limits Block payload (tag `0x25`).
 ///
-/// Payload layout (DisplayID 2.x §4.3, fixed 9 bytes):
+/// Payload layout (DisplayID 2.1a §4.4, fixed 9 bytes):
 /// - Bytes 0–2:  Minimum pixel clock in kHz (24-bit LE)
 /// - Bytes 3–5:  Maximum pixel clock in kHz (24-bit LE)
 /// - Byte  6:    Minimum vertical refresh rate in Hz
@@ -438,7 +438,7 @@ pub(super) fn decode_v2_dynamic_timing_range_block(
 
 /// Decodes a DisplayID 2.x Display Interface Features Block payload (tag `0x26`).
 ///
-/// Payload layout (DisplayID 2.x §4.6, mandatory 9 bytes):
+/// Payload layout (DisplayID 2.1a §4.5, mandatory 9 bytes):
 /// - Byte 0: RGB color depth bitmask
 ///   (bit 0 = 6 bpc, bit 1 = 8, bit 2 = 10, bit 3 = 12, bit 4 = 14, bit 5 = 16)
 /// - Byte 1: YCbCr 4:4:4 color depth bitmask (same bit layout as RGB)
@@ -483,7 +483,7 @@ pub(super) fn decode_v2_interface_features_block(payload: &[u8], did: &mut Displ
 
 /// Decodes a DisplayID 2.x Stereo Display Interface Block payload (tag `0x27`).
 ///
-/// Payload layout (DisplayID 2.x §4.7, variable length):
+/// Payload layout (DisplayID 2.1a §4.6, variable length):
 /// - Byte 0: Length of the stereo descriptor that follows (in bytes; ≥ 1, includes the
 ///   method byte). The full descriptor occupies `payload[1..1 + payload[0]]`.
 /// - Byte 1: Stereo viewing method
@@ -631,7 +631,7 @@ pub(super) fn decode_v2_stereo_interface_block(
 
 /// Decodes a DisplayID 2.x ContainerID Block payload (tag `0x29`).
 ///
-/// Payload layout (DisplayID 2.x §4.9, fixed 16 bytes):
+/// Payload layout (DisplayID 2.1a §4.8, fixed 16 bytes):
 /// - Bytes 0–15: 128-bit UUID identifying the physical display container
 ///   (typically a Microsoft-style ContainerID GUID, used by the OS to group
 ///   related interfaces such as a tiled monitor's individual tile EDIDs).
@@ -652,7 +652,7 @@ pub(super) fn decode_v2_container_id_block(payload: &[u8], did: &mut DisplayIdCa
 
 /// Decodes a DisplayID 2.x Vendor-Specific Block payload (tag `0x7E`).
 ///
-/// Payload layout (DisplayID 2.x §4.10, minimum 3 bytes):
+/// Payload layout (DisplayID 2.1a §4.12, minimum 3 bytes):
 /// - Bytes 0–2: 3-byte IEEE OUI identifying the vendor (high-order byte first).
 /// - Bytes 3+:  Opaque vendor-defined data; semantics are not interpreted here.
 ///
@@ -725,7 +725,7 @@ pub(super) fn decode_v2_cta_displayid_block(
 /// Decodes a Display Parameters Block payload into `caps`, and its image size into
 /// `did.image_size`.
 ///
-/// Payload layout (DisplayID 1.x §4.3, fixed 12 bytes):
+/// Payload layout (DisplayID 1.3 §4.2, fixed 12 bytes):
 /// - Bytes  0–1: Horizontal image size in tenths of mm (little-endian uint16; `0` = not defined)
 /// - Bytes  2–3: Vertical image size in tenths of mm (little-endian uint16; `0` = not defined)
 /// - Bytes  4–5: Horizontal native pixel count (little-endian uint16; `0` = not defined)
@@ -807,7 +807,7 @@ pub(super) fn scan_display_params_block(
 
 /// Decodes a Color Characteristics Block payload into `caps.chromaticity`.
 ///
-/// Payload layout (DisplayID 1.x §4.4):
+/// Payload layout (DisplayID 1.3 §4.3):
 /// - Bytes  0–1:  Red primary x   (little-endian uint16; value × 1/1024 = CIE x)
 /// - Bytes  2–3:  Red primary y
 /// - Bytes  4–5:  Green primary x
@@ -855,7 +855,7 @@ pub(super) fn scan_color_characteristics_block(payload: &[u8], caps: &mut Displa
 
 /// Decodes a Video Timing Range Limits Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.5, 15 bytes):
+/// Payload layout (DisplayID 1.3 §4.6, 15 bytes):
 /// - Bytes 0–2:  Minimum pixel clock in 10 kHz steps (24-bit LE; not stored)
 /// - Bytes 3–5:  Maximum pixel clock in 10 kHz steps (24-bit LE; stored ÷ 100 → MHz)
 /// - Byte  6:    Minimum horizontal frequency in kHz
@@ -904,7 +904,7 @@ pub(super) fn scan_video_timing_range_block(payload: &[u8], caps: &mut DisplayCa
 
 /// Decodes a Product Serial Number Block payload into `caps.serial_number_string`.
 ///
-/// Payload layout (DisplayID 1.x §4.8):
+/// Payload layout (DisplayID 1.3 §4.7):
 /// - Bytes 0+: ASCII serial number string (`0x0A`-terminated, space-padded).
 ///
 /// The string is stored in the same `MonitorString` format used by EDID base-block
@@ -941,7 +941,7 @@ pub(super) fn scan_serial_number_block(payload: &[u8], caps: &mut DisplayCapabil
 /// Decodes a General Purpose ASCII String Block payload into the next free slot in
 /// `caps.unspecified_text`.
 ///
-/// Payload layout (DisplayID 1.x §4.9):
+/// Payload layout (DisplayID 1.3 §4.8):
 /// - Bytes 0+: ASCII string (`0x0A`-terminated, space-padded).
 ///
 /// Uses the same `MonitorString` format (up to 13 bytes, `0x0A`-terminated) as the
@@ -967,7 +967,7 @@ pub(super) fn decode_ascii_string_block(payload: &[u8], caps: &mut DisplayCapabi
 
 /// Decodes a Display Device Data Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.10, 13 bytes):
+/// Payload layout (DisplayID 1.3 §4.9, 13 bytes):
 /// - Byte  0:    Bits 7:4 = display technology; bits 3:0 = sub-type code
 /// - Byte  1:    Bits 3:0 = operating mode; bits 5:4 = backlight type;
 ///   bit 6 = DE signal used; bit 7 = DE polarity (1 = positive)
@@ -1074,7 +1074,7 @@ pub(super) fn scan_display_device_data_block(payload: &[u8], caps: &mut DisplayC
 
 /// Decodes an Interface Power Sequencing Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.11, 8 bytes):
+/// Payload layout (DisplayID 1.3 §4.10, 8 bytes):
 /// - Byte 0:  T1 minimum — power supply enable to interface signal valid (2 ms units)
 /// - Byte 1:  T2 minimum — interface signal enable to backlight enable (2 ms units)
 /// - Byte 2:  T3 minimum — backlight disable to interface signal disable (2 ms units)
@@ -1109,7 +1109,7 @@ pub(super) fn scan_power_sequencing_block(payload: &[u8], caps: &mut DisplayCapa
 
 /// Decodes a Transfer Characteristics Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.12):
+/// Payload layout (DisplayID 1.3 §4.11):
 /// - Byte 0 bits 7:6: Point encoding — `00` = 8-bit, `01` = 10-bit, `10` = 12-bit
 /// - Byte 0 bit 5: Multi-channel flag — when set, sample data encodes three equal-length
 ///   sequential regions: red, green, blue (in that order)
@@ -1243,7 +1243,7 @@ pub(super) fn scan_transfer_characteristics_block(payload: &[u8], caps: &mut Dis
 
 /// Decodes a Display Interface Data Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.13, minimum 7 bytes):
+/// Payload layout (DisplayID 1.3 §4.12, minimum 7 bytes):
 /// - Byte 0 bits 3:0: Interface type — 0=undefined, 1=analog, 2=LVDS single, 3=LVDS dual,
 ///   4=TMDS single, 5=TMDS dual, 6=eDP, 7=DisplayPort, 8=proprietary, 9–F=reserved
 /// - Byte 0 bit 4:   Spread spectrum clocking supported
@@ -1294,7 +1294,7 @@ pub(super) fn scan_display_interface_block(payload: &[u8], caps: &mut DisplayCap
 
 /// Decodes a Stereo Display Interface Data Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.14, minimum 2 bytes):
+/// Payload layout (DisplayID 1.3 §4.13, minimum 2 bytes):
 /// - Byte 0 bits 3:0: Stereo viewing mode
 ///   0=field sequential, 1=side-by-side, 2=top-and-bottom,
 ///   3=row interleaved, 4=column interleaved, 5=pixel interleaved, 6–15=reserved
@@ -1340,7 +1340,7 @@ pub(super) fn scan_stereo_display_interface_block(payload: &[u8], caps: &mut Dis
 
 /// Decodes a Tiled Display Topology Data Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.x §4.15, minimum 7 bytes):
+/// Payload layout (DisplayID 1.3 §4.14, minimum 7 bytes):
 /// - Byte 0 bit 7:   Single enclosure (1 = all tiles in the same physical case)
 /// - Byte 0 bit 6:   Has bezel information (if 1, bytes 7–10 contain bezel sizes)
 /// - Byte 0 bits 5:4: Topology behavior when tiles are missing

@@ -244,9 +244,9 @@ fn decode_vertical(
 
 /// Decodes one 20-byte Type I Video Timing descriptor and pushes a mode to `sink`.
 ///
-/// Type I is "superseded by Type VII" (DisplayID 1.x §4.4.2 / 2.x §4.5.7) and shares
-/// Type VII's wire layout exactly except for the pixel-clock unit: Type I uses 10 kHz
-/// steps, Type VII uses 1 kHz. Every multi-byte field stores `value − 1` (the wire
+/// Type I (DisplayID 1.3 §4.4.1) shares Type VII's wire layout except for the pixel
+/// clock bytes, as DisplayID 2.1a §4.3.1 says of Type VII: Type I uses 10 kHz steps,
+/// Type VII 1 kHz. Every multi-byte field stores `value − 1` (the wire
 /// encoding can't represent the all-zero descriptor as a valid mode, so DisplayID
 /// reserves the all-zero state and shifts everything else down by one).
 ///
@@ -359,7 +359,7 @@ fn decode_type_1_7_descriptor_body(
 
 /// Decodes one 11-byte Type II Video Timing descriptor and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 1.x §4.4.2):
+/// Descriptor layout (DisplayID 1.3 §4.4.2):
 /// - Bytes 0–2: Pixel clock in 10 kHz units (little-endian 24-bit; `actual = (raw + 1) × 10 000 Hz`)
 /// - Byte 3:    Flags: [7]=preferred, [6:5]=stereo, [4]=interlaced, [3]=HS polarity (+), [2]=VS polarity (+)
 /// - Byte 4:    H-active bits 7:0  (9-bit mantissa, 8-pixel granule; `h = 8 + 8 × mantissa`)
@@ -497,7 +497,7 @@ pub(super) fn decode_type_vii_descriptor(
 
 /// Decodes one Type VI Video Timing descriptor from `d` and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 1.x §4.7):
+/// Descriptor layout (DisplayID 1.3 §4.4.6):
 /// - Bytes 0–2:  Pixel clock in 1 kHz steps (22-bit LE, bits 21:0); bit 22 = aspect/size
 ///   present (bytes 14–16 included); bit 23 = preferred timing
 /// - Bytes 3–4:  H-active pixels: bits 14:0 (15-bit); bit 15 = H-sync polarity (1=positive)

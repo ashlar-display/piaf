@@ -36,8 +36,10 @@ pub trait ModeSink {
     /// Push a decoded video mode: one declaration. [`DisplayCapabilities`] and
     /// `StaticDisplayCapabilities` keep every declaration, a mode declared several times
     /// (a DTD repeating a standard timing, an SVD and a DisplayID timing) once per
-    /// declaration, each with its own source and timing; nothing is merged or discarded.
-    /// Which declarations are one mode is the caller's to decide (`group_modes`).
+    /// declaration, each with its own source and timing; nothing is merged. A full
+    /// `StaticDisplayCapabilities` drops the declaration that ranks last in its order and
+    /// counts it (`modes_dropped`). Which declarations are one mode is the caller's to
+    /// decide (`mode_groups`).
     fn push_mode(&mut self, mode: VideoMode);
     /// Push a non-fatal warning encountered while processing a block.
     fn push_warning(&mut self, w: EdidWarning);
