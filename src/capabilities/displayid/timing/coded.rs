@@ -116,9 +116,11 @@ pub(super) fn decode_type_viii_block(
 
 /// Returns the `VideoMode` for an HDMI VIC code (1–4), or `None`.
 ///
-/// HDMI 1.4 defines four extended resolution codes for 4K/UHD modes, each the same timing
-/// as a CTA-861 VIC, from which the full timing (pixel clock, porches, sync, `h_blank`) is
-/// taken:
+/// HDMI VICs 1–4 are four 4K/UHD timings, each the same timing as a CTA VIC: edid-decode maps
+/// them to VICs 95, 94, 93 and 98 (`parse-cta-block.cpp:269`), Linux's table repeats those
+/// VICs' timings (`drm_edid.c:1624`), and NVIDIA's has the same totals
+/// (`nvt_edidext_861.c:426`). The full timing (pixel clock, porches, sync, `h_blank`) is taken
+/// from the VIC:
 /// - 1: 3840×2160@30 Hz (CTA VIC 95)
 /// - 2: 3840×2160@25 Hz (CTA VIC 94)
 /// - 3: 3840×2160@24 Hz (CTA VIC 93)

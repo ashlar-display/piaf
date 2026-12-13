@@ -16,7 +16,7 @@ Extended tag data blocks use outer CTA tag `0x07`, with the first payload byte a
 | `0x00` | Video Capability Data Block (VCDB) | ✓ implemented |
 | `0x01` | Vendor-Specific Video Data Block (VSVDB) | ✓ implemented (`VendorSpecificBlock`) |
 | `0x02` | VESA Display Device Data Block (DDDB) | ✓ implemented |
-| `0x03` | Reserved for VESA Video Data Block (VTB-EXT) | ✓ implemented |
+| `0x03` | VESA Video Timing Block Extension (named by edid-decode only; see below) | ✓ implemented |
 | `0x04` | Reserved for HDMI Video Data Block (HDMI Forum) | — reserved, no public structure |
 | `0x05` | Colorimetry Data Block (CDB) | ✓ implemented |
 | `0x06` | HDR Static Metadata Data Block | ✓ implemented |
@@ -66,6 +66,16 @@ Byte 6…L+1: Vendor-specific payload (L-4 bytes)
 - A sink may include multiple VSVDBs (different OUIs).
 - Payload interpretation is vendor-defined. Well-known OUIs include Dolby Vision (`0x00D046`).
 
+### VESA Video Timing Block Extension (`0x03`)
+
+edid-decode names the tag "VESA Video Timing Block Extension" (`parse-cta-block.cpp:2853`) but
+has no parser for it; libdisplay-info treats it as reserved (its `default` case), NVIDIA as
+"Reserved for VESA Video Data BLock" (`nvtiming.h:487`), and Linux does not name it. VESA's
+VTB-EXT Standard (Release A, §2.2) defines a 128-byte EDID extension block with tag `10h`,
+not a CTA data block. piaf reads a `0x03` payload with the VTB-EXT layout (a version byte,
+the counts of Detailed Timing Blocks, CVT codes and Standard Timings, then those timings);
+no public source describes this block, and the implementations above decode none of it.
+
 ### VSADB — Vendor-Specific Audio Data Block (`0x11`)
 
 One implementation reads this block's OUI, edid-decode, as the VSVDB's
@@ -98,10 +108,20 @@ none). Implemented as `T7VtdbBlock`.
 
 DisplayID 2.1a §4.3.2's Type VIII Enumerated Timing Code Data Block inside a CTA data
 block, without its payload-length byte: a list of timing codes, 1 byte each when TCS=0 and
-2 bytes LE when TCS=1 (edid-decode `parse-cta-block.cpp:2673`). DisplayID defines DMT, CTA
-VIC and HDMI VIC code types; inside a CTA block edid-decode (`:2683`) and NVIDIA
-(`nvt_edidext_861.c:4052`–`:4055`) read DMT codes (`Code_Type = 0x00`) only, and so does
-piaf. Implemented as `T8VtdbBlock` with a built-in lookup table for DMT IDs 0x01–0x58.
+2 bytes when TCS=1 (edid-decode `parse-cta-block.cpp:2673`, `:2693`–`:2696`). DisplayID
+defines DMT, CTA VIC and HDMI VIC code types; inside a CTA block edid-decode (`:2682`–`:2685`)
+and NVIDIA (`nvt_edidext_861.c:4052`–`:4055`) read DMT codes (`Code_Type = 0x00`) only, and so
+does piaf. A 1-byte code is a DMT ID in both. What a 2-byte code is differs:
+
+- edid-decode looks it up as a DMT ID through `find_dmt_id(unsigned char)`, so by its first
+  (low) byte only (`parse-displayid-block.cpp:549`, `parse-base-block.cpp:335`).
+- NVIDIA reads it as a Standard Timing 2-byte code (DMT 1.13 Table 2-1; the E-EDID encoding:
+  width in the low byte, aspect ratio and refresh in the high), and looks the timing up in DMT
+  (`nvt_displayid20.c:1739`–`:1745`, `nvt_dmt.c:192`–`:225`).
+- piaf reads it as a 16-bit DMT ID, least significant byte first.
+
+DisplayID 2.1a §4.3.2 says only that a DMT timing code may be 2 bytes. Implemented as
+`T8VtdbBlock` with a built-in lookup table for DMT IDs 0x01–0x58.
 
 ### DisplayID Type X (`0x2A`)
 

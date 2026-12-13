@@ -346,8 +346,12 @@ pub(super) fn parse_y420_vdb(block_data: &[u8]) -> Vec<u8> {
 /// the `(n+1)`-th Short Video Descriptor in the standard Video Data Block.
 /// A set bit means that mode **also** supports YCbCr 4:2:0.
 ///
-/// An empty `Vec` means all modes in the Video Data Block support 4:2:0
-/// (per CTA-861 when this block is absent).
+/// An empty `Vec` (the block with no bitmap bytes) means every Short Video Descriptor of the
+/// Video Data Block also supports 4:2:0, as edid-decode (v4l-utils `d2e8924`,
+/// `utils/edid-decode/parse-cta-block.cpp:808`), libdisplay-info (`548330b`, `cta.c:1541`), Linux
+/// (`4dce97c`, `drivers/gpu/drm/drm_edid.c:5352`) and NVIDIA's open-gpu-kernel-modules
+/// (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_861.c:681`) read it. Without the block,
+/// no SVD is declared 4:2:0 by it.
 pub(super) fn parse_y420_capability_map(block_data: &[u8]) -> Vec<u8> {
     // block_data[0] = extended tag; bitmap bytes start at [1].
     block_data[1..].to_vec()
@@ -483,8 +487,9 @@ use display_types::cea861::dmt_to_mode;
 
 /// Parse a T8VTDB payload (`block_data` starts after the extended tag byte).
 ///
-/// Returns `None` for an empty payload or a non-DMT `Code_Type` (CTA-861 only
-/// defines `Code_Type = 0x00` for DMT).
+/// Returns `None` for an empty payload or a non-DMT `Code_Type`: DisplayID 2.1a §4.3.2 also
+/// defines CTA VIC and HDMI VIC codes, but inside a CTA block edid-decode
+/// (`parse-cta-block.cpp:2682`) and NVIDIA (`nvt_edidext_861.c:4052`) read DMT codes only.
 ///
 /// Each code read takes `*position` among the CTA block's Type VIII codes; a code's timing
 /// is sourced `DisplayId { container: CtaDataBlock, .. }` in EDID block `block`, and a code
@@ -499,7 +504,7 @@ pub(super) fn parse_t8vtdb(
     let header = *block_data.first()?;
     let code_type = (header >> 6) & 0x03;
     if code_type != 0x00 {
-        return None; // only DMT is defined for CTA-861
+        return None; // DMT codes only, as edid-decode and NVIDIA read a CTA block
     }
     let y420 = (header >> 5) & 1 != 0;
     let tcs = (header >> 3) & 1 != 0; // false = 1-byte codes, true = 2-byte codes
@@ -569,7 +574,7 @@ pub(super) fn parse_t10vtdb(block_data: &[u8]) -> Option<T10VtdbBlock> {
     let rev = *block_data.first()?;
     let m = (rev >> 4) & 0x07;
     if m > 2 {
-        return None; // invalid per CTA-861
+        return None; // DisplayID 2.1a §4.3.4 defines M = 0, 1 and 2 only
     }
     let sz = 6 + m as usize;
 

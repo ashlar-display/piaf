@@ -16,7 +16,12 @@ Any VSDB whose OUI is not in the table above is silently ignored.
 
 ## HDMI 1.x VSDB (OUI `0x000C03`)
 
-Source: HDMI 1.4b's vendor-specific data block, as Linux kernel `drm_edid.c` and edid-decode decode it.
+Source: the readers of the block (by commit and line): edid-decode `cta_hdmi_block`
+(v4l-utils `d2e8924`, `utils/edid-decode/parse-cta-block.cpp:1012`), libdisplay-info
+`parse_vendor_hdmi_block` (`548330b`, `cta.c:145`), Linux `drm_parse_hdmi_vsdb_audio`,
+`drm_parse_hdmi_deep_color_info` and `drm_parse_hdmi_vsdb_video` (`4dce97c`,
+`drivers/gpu/drm/drm_edid.c:5544`, `:6405`, `:6467`), NVIDIA's open-gpu-kernel-modules
+`parseEdidHdmiLlcBasicInfo` (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_861.c:3392`).
 
 ```
 Byte 1:   Tag (0x03) | Length N
@@ -46,8 +51,10 @@ Decoded into `HdmiVsdb` stored in `Cea861Capabilities::hdmi_vsdb`.
 
 ## HDMI Forum VSDB / HF-VSDB (OUI `0xC45DD8`)
 
-Source: structure reconstructed from Linux kernel `drm_edid.c`, edid-decode, and
-libdisplay-info.
+Source: the readers of the block: edid-decode `cta_hf_scdb` (`parse-cta-block.cpp:1300`),
+libdisplay-info `parse_vendor_hdmi_forum_block` and `parse_hdmi_scds` (`cta.c:458`, `:293`),
+Linux `drm_parse_hdmi_forum_scds` and `drm_parse_dsc_info` (`drm_edid.c:6325`, `:6253`),
+NVIDIA `parseEdidHdmiForumVSDB` (`nvt_edidext_861.c:3817`), at the commits above.
 
 The HF-VSDB carries the **HDMI Forum Sink Capability Data Structure (SCDS)**,
 which is identical to the payload of the HF-SCDB (extended tag `0x79`) except

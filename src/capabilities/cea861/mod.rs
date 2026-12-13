@@ -136,7 +136,10 @@ impl ExtensionHandler for Cea861Handler {
             }
 
             // Parse Detailed Timing Descriptors from byte dtd_offset through byte 126.
-            // When dtd_offset == 0 there are no DTDs (CTA-861 says no timing data present).
+            // An offset below 4 (0 in a block with neither data blocks nor DTDs) means no
+            // DTDs, as edid-decode (`parse-cta-block.cpp:3266`), libdisplay-info
+            // (`cta.c:2636`), Linux (`drm_edid.c:3152`) and NVIDIA (`nvt_edidext_861.c:559`)
+            // read it.
             if (4..=110).contains(&dtd_offset) {
                 let mut offset = dtd_offset;
                 let mut dtd_index: u8 = 0;
