@@ -243,24 +243,18 @@ fn subpixel_layout_variants() {
 
 #[test]
 fn display_interface_type_variants() {
-    assert_round_trips(DisplayInterfaceType::Undefined);
-    assert_round_trips(DisplayInterfaceType::Analog);
-    assert_round_trips(DisplayInterfaceType::LvdsSingle);
-    assert_round_trips(DisplayInterfaceType::LvdsDual);
-    assert_round_trips(DisplayInterfaceType::TmdsSingle);
-    assert_round_trips(DisplayInterfaceType::TmdsDual);
-    assert_round_trips(DisplayInterfaceType::EmbeddedDisplayPort);
-    assert_round_trips(DisplayInterfaceType::DisplayPort);
-    assert_round_trips(DisplayInterfaceType::Proprietary);
-    assert_round_trips(DisplayInterfaceType::Reserved(0xB));
+    for code in 0..=0xF {
+        assert_round_trips(DisplayInterfaceType::from_code(code));
+    }
 }
 
 #[test]
 fn interface_content_protection_variants() {
     assert_round_trips(InterfaceContentProtection::None);
     assert_round_trips(InterfaceContentProtection::Hdcp);
+    assert_round_trips(InterfaceContentProtection::Dtcp);
     assert_round_trips(InterfaceContentProtection::Dpcp);
-    assert_round_trips(InterfaceContentProtection::Reserved(3));
+    assert_round_trips(InterfaceContentProtection::Reserved(5));
 }
 
 #[test]
@@ -302,17 +296,9 @@ fn power_sequencing_round_trip() {
 
 #[test]
 fn display_id_interface_round_trip() {
-    // #[non_exhaustive]: construct via serde_json to avoid struct literal restriction.
-    let json = r#"{
-        "interface_type": "EmbeddedDisplayPort",
-        "spread_spectrum": true,
-        "num_lanes": 4,
-        "min_pixel_clock_10khz": 1000,
-        "max_pixel_clock_10khz": 60000,
-        "content_protection": "Hdcp"
-    }"#;
-    let v: DisplayIdInterface = serde_json::from_str(json).expect("deserialize");
-    assert_round_trips(v);
+    assert_round_trips(DisplayIdInterface::from_bytes(&[
+        0x12, 0x12, 0x06, 0x04, 0x01, 0x09, 0x14, 0x45, 0x11, 0x07,
+    ]));
 }
 
 #[test]

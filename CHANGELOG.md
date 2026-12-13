@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **`DisplayIdInterface` and its types are DisplayID 1.3's** (display-types, re-exported, with
+  the new `AnalogInterfaceSubtype`, `InterfaceColorDepths`, `SpreadSpectrumType`,
+  `LvdsAttributes` and `DataEnableSettings`): see display-types' changelog and Fixed below.
 - **`PowerSequencing`'s fields are DisplayID 1.3's** (display-types, re-exported):
   `t1_min`, `t1_max`, `t2_max`, `t3_max`, `t4_min`, `t5_min`, `t6_min`, with `_us` methods;
   `PowerSequencing::new` is replaced by `from_bytes` (see Fixed).
@@ -149,6 +152,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The Display Interface Data Block is read as DisplayID 1.3 §4.12 defines it**: a 10-byte
+  payload with the interface type and links, version, colour depths, content protection,
+  spread spectrum and attributes (display-types' `DisplayIdInterface::from_bytes`). piaf read a
+  7-byte layout DisplayID does not define (an interface type in the low nibble, a lane count,
+  a pixel clock range) from any payload of 7 bytes or more; a payload of any other length
+  than 10 is now skipped, as edid-decode and NVIDIA skip it.
 - **The Interface Power Sequencing Block is read as DisplayID 1.3 §4.10 defines it**: a
   6-byte payload with T1's minimum and maximum, T2's and T3's maximums and T4's to T6's
   minimums, in 0.1, 2 and 10 ms units (display-types' `PowerSequencing::from_bytes`). piaf read

@@ -25,9 +25,9 @@ use crate::model::options::DecodeEnv;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::panel::{
     BacklightType, DisplayIdInterface, DisplayIdStereoInterface, DisplayIdTiledTopology,
-    DisplayInterfaceType, DisplayTechnology, InterfaceContentProtection, OperatingMode,
-    PhysicalOrientation, PowerSequencing, RotationCapability, ScanDirection, StereoSyncInterface,
-    StereoViewingMode, SubpixelLayout, TileBezelInfo, TileTopologyBehavior, ZeroPixelLocation,
+    DisplayTechnology, OperatingMode, PhysicalOrientation, PowerSequencing, RotationCapability,
+    ScanDirection, StereoSyncInterface, StereoViewingMode, SubpixelLayout, TileBezelInfo,
+    TileTopologyBehavior, ZeroPixelLocation,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::{Arc, Vec};
@@ -1236,39 +1236,16 @@ pub(super) fn scan_transfer_characteristics_block(payload: &[u8], caps: &mut Dis
 
 /// Decodes a Display Interface Data Block payload into `caps`.
 ///
-/// Payload layout (DisplayID 1.3 §4.12, minimum 7 bytes):
-/// - Byte 0 bits 3:0: Interface type — 0=undefined, 1=analog, 2=LVDS single, 3=LVDS dual,
-///   4=TMDS single, 5=TMDS dual, 6=eDP, 7=DisplayPort, 8=proprietary, 9–F=reserved
-/// - Byte 0 bit 4:   Spread spectrum clocking supported
-/// - Byte 0 bits 7:5: Reserved
-/// - Byte 1 bits 3:0: Number of data lanes / LVDS pairs (raw count)
-/// - Byte 1 bits 7:4: Reserved
-/// - Bytes 2–3:       Minimum pixel clock, LE uint16, in units of 10 kHz
-/// - Bytes 4–5:       Maximum pixel clock, LE uint16, in units of 10 kHz
-/// - Byte 6 bits 1:0: Content protection type (0=none, 1=HDCP, 2=DPCP)
-/// - Byte 6 bits 7:2: Reserved
-///
-/// Payloads shorter than 7 bytes are silently skipped.
+/// The payload is DisplayID 1.3 §4.12's: fixed at 10 bytes, decoded by
+/// [`DisplayIdInterface::from_bytes`]. A payload of any other length is skipped, as edid-decode
+/// (v4l-utils `d2e8924`, `utils/edid-decode/parse-displayid-block.cpp:821`) and NVIDIA's
+/// open-gpu-kernel-modules (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_displayid.c:1110`)
+/// skip it.
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub(super) fn decode_display_interface_block(payload: &[u8], caps: &mut DisplayCapabilities) {
-    if payload.len() < 7 {
-        return;
+    if let Ok(payload) = payload.try_into() {
+        caps.display_id_interface = Some(DisplayIdInterface::from_bytes(payload));
     }
-    let interface_type = DisplayInterfaceType::from_nibble(payload[0]);
-    let spread_spectrum = (payload[0] & 0x10) != 0;
-    let num_lanes = payload[1] & 0x0F;
-    let min_pixel_clock_10khz = u32::from(u16::from_le_bytes([payload[2], payload[3]]));
-    let max_pixel_clock_10khz = u32::from(u16::from_le_bytes([payload[4], payload[5]]));
-    let content_protection = InterfaceContentProtection::from_bits(payload[6]);
-
-    caps.display_id_interface = Some(DisplayIdInterface::new(
-        interface_type,
-        spread_spectrum,
-        num_lanes,
-        min_pixel_clock_10khz,
-        max_pixel_clock_10khz,
-        content_protection,
-    ));
 }
 
 /// Scans all data blocks in `payload` for a Display Interface Data Block (tag `0x0F`)
@@ -1543,6 +1520,7 @@ mod tests {
     use super::*;
     use crate::model::color::{Chromaticity, ColorBitDepth};
     use crate::model::manufacture::{ManufactureDate, ManufacturerId, MonitorString};
+    use crate::model::panel::{DisplayInterfaceType, InterfaceContentProtection};
     // Without `std`, `vec!` and `ToString` are not in the prelude.
     #[cfg(feature = "alloc")]
     use alloc::{string::ToString, vec};
@@ -3300,96 +3278,28 @@ mod tests {
     // Display Interface Data Block (tag 0x0F)
     // -----------------------------------------------------------------------
 
-    fn make_display_interface_payload(
-        interface_type: u8, // bits 3:0
-        spread_spectrum: bool,
-        num_lanes: u8, // bits 3:0
-        min_clock_10khz: u16,
-        max_clock_10khz: u16,
-        content_protection: u8, // bits 1:0
-    ) -> [u8; 7] {
-        let mut p = [0u8; 7];
-        p[0] = (interface_type & 0x0F) | if spread_spectrum { 0x10 } else { 0x00 };
-        p[1] = num_lanes & 0x0F;
-        p[2..4].copy_from_slice(&min_clock_10khz.to_le_bytes());
-        p[4..6].copy_from_slice(&max_clock_10khz.to_le_bytes());
-        p[6] = content_protection & 0x03;
-        p
-    }
-
+    /// A 10-byte payload decodes: DisplayPort, 4 links, version 1.2, RGB 8 and 10 bits, HDCP.
     #[test]
-    fn test_display_interface_displayport_no_cp() {
-        // DP interface, 4 lanes, 10 kHz min, 33750 (337.5 MHz) max, no content protection
-        let payload = make_display_interface_payload(0x07, false, 4, 10, 33750, 0);
+    fn test_display_interface_ten_bytes_decoded() {
+        let payload = [0xA4, 0x12, 0x06, 0, 0, 0x01, 0x14, 0, 0, 0];
         let mut caps = DisplayCapabilities::default();
         decode_display_interface_block(&payload, &mut caps);
         let iface = caps.display_id_interface.expect("should be Some");
         assert_eq!(iface.interface_type, DisplayInterfaceType::DisplayPort);
-        assert!(!iface.spread_spectrum);
-        assert_eq!(iface.num_lanes, 4);
-        assert_eq!(iface.min_pixel_clock_10khz, 10);
-        assert_eq!(iface.max_pixel_clock_10khz, 33750);
-        assert_eq!(iface.content_protection, InterfaceContentProtection::None);
+        assert_eq!((iface.links, iface.interface_version), (4, 1));
+        assert!(iface.rgb_depths.iter().eq([8, 10]));
+        assert_eq!(iface.content_protection(), InterfaceContentProtection::Hdcp);
     }
 
+    /// Only a 10-byte payload is the block (DisplayID 1.3 §4.12): 0, 7, 9 and 11 bytes are skipped.
     #[test]
-    fn test_display_interface_edp_with_spread_spectrum() {
-        let payload = make_display_interface_payload(0x06, true, 2, 500, 14850, 0);
-        let mut caps = DisplayCapabilities::default();
-        decode_display_interface_block(&payload, &mut caps);
-        let iface = caps.display_id_interface.expect("should be Some");
-        assert_eq!(
-            iface.interface_type,
-            DisplayInterfaceType::EmbeddedDisplayPort
-        );
-        assert!(iface.spread_spectrum);
-        assert_eq!(iface.num_lanes, 2);
-    }
-
-    #[test]
-    fn test_display_interface_lvds_dual_hdcp() {
-        let payload = make_display_interface_payload(0x03, false, 1, 200, 8000, 1);
-        let mut caps = DisplayCapabilities::default();
-        decode_display_interface_block(&payload, &mut caps);
-        let iface = caps.display_id_interface.expect("should be Some");
-        assert_eq!(iface.interface_type, DisplayInterfaceType::LvdsDual);
-        assert_eq!(iface.content_protection, InterfaceContentProtection::Hdcp);
-    }
-
-    #[test]
-    fn test_display_interface_tmds_single_dpcp() {
-        let payload = make_display_interface_payload(0x04, false, 0, 1000, 14850, 2);
-        let mut caps = DisplayCapabilities::default();
-        decode_display_interface_block(&payload, &mut caps);
-        let iface = caps.display_id_interface.expect("should be Some");
-        assert_eq!(iface.interface_type, DisplayInterfaceType::TmdsSingle);
-        assert_eq!(iface.content_protection, InterfaceContentProtection::Dpcp);
-    }
-
-    #[test]
-    fn test_display_interface_reserved_type_stored() {
-        // Reserved type 0x0A should be stored as Reserved(0x0A), not discarded.
-        let payload = make_display_interface_payload(0x0A, false, 0, 0, 0, 0);
-        let mut caps = DisplayCapabilities::default();
-        decode_display_interface_block(&payload, &mut caps);
-        let iface = caps.display_id_interface.expect("should be Some");
-        assert_eq!(iface.interface_type, DisplayInterfaceType::Reserved(0x0A));
-    }
-
-    #[test]
-    fn test_display_interface_short_payload_skipped() {
-        // 6 bytes — one short of the minimum 7.
-        let payload = [0x07u8, 0x04, 0x0A, 0x00, 0x00, 0x82];
-        let mut caps = DisplayCapabilities::default();
-        decode_display_interface_block(&payload, &mut caps);
-        assert_eq!(caps.display_id_interface, None);
-    }
-
-    #[test]
-    fn test_display_interface_empty_payload_skipped() {
-        let mut caps = DisplayCapabilities::default();
-        decode_display_interface_block(&[], &mut caps);
-        assert_eq!(caps.display_id_interface, None);
+    fn test_display_interface_other_lengths_skipped() {
+        for len in [0, 7, 9, 11] {
+            let payload = vec![0xA4; len];
+            let mut caps = DisplayCapabilities::default();
+            decode_display_interface_block(&payload, &mut caps);
+            assert_eq!(caps.display_id_interface, None, "{len} bytes");
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -4256,9 +4166,9 @@ mod tests {
 
     #[test]
     fn test_scan_display_interface_first_wins() {
-        // byte 0 bits 3:0: 0x7 = DisplayPort, 0x2 = LvdsSingle. Payload must be >= 7 bytes.
-        let first = make_block(0x0F, &[0x07, 0, 0, 0, 0, 0, 0]);
-        let second = make_block(0x0F, &[0x02, 0, 0, 0, 0, 0, 0]);
+        // byte 0 bits 7:4: Ah = DisplayPort, 1h = LVDS. The payload is 10 bytes.
+        let first = make_block(0x0F, &[0xA1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let second = make_block(0x0F, &[0x11, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let payload = [first, second].concat();
         let mut caps = DisplayCapabilities::default();
         scan_display_interface_block(&payload, &mut caps);

@@ -178,7 +178,7 @@ be split evenly are silently skipped.
 
 | `DisplayCapabilities` field | Source                                                                                                                                                                                       |
 |-----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `display_id_interface`      | Interface type, spread-spectrum flag, lane count, min/max pixel clock (in 10 kHz units), and content protection type decoded into a `DisplayIdInterface` struct; `None` if payload < 7 bytes |
+| `display_id_interface`      | DisplayID 1.3 §4.12: interface type and links, version, colour depths per encoding, content protection, spread spectrum and the type dependent attributes, decoded into a `DisplayIdInterface`; `None` unless the payload is 10 bytes |
 
 **Stereo Display Interface Data Block** (tag `0x10`) is decoded into the following
 `DisplayCapabilities` field:

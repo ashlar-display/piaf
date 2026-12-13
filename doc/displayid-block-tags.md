@@ -446,40 +446,37 @@ silently skipped. Only available from the dynamic (`alloc`/`std`) pipeline.
 
 ### Display Interface Data Block (`0x0F`)
 
-Describes the physical display interface: type, link count, pixel clock range, and content
-protection support. Typically present in eDP and LVDS panels.
+DisplayID 1.3 §4.12: the physical interface between source and display.
 
 ```
 Byte  0:     Block tag (0x0F)
 Byte  1:     Revision (0x00)
-Byte  2:     Payload length (minimum 7 bytes)
+Byte  2:     Payload length (10 bytes, fixed)
 
-Per payload:
-  Byte 0 bits 3:0: Interface type
-                   0x0 = undefined
-                   0x1 = analog (VGA)
-                   0x2 = LVDS single link
-                   0x3 = LVDS dual link
-                   0x4 = TMDS single link (DVI-D / HDMI)
-                   0x5 = TMDS dual link (DVI-DL / HDMI dual)
-                   0x6 = eDP (Embedded DisplayPort)
-                   0x7 = DisplayPort (external)
-                   0x8 = Proprietary
-                   0x9–0xF = Reserved
-  Byte 0 bit 4:   Spread spectrum clocking (1 = supported)
-  Byte 0 bits 7:5: Reserved
-  Byte 1 bits 3:0: Number of data lanes or LVDS pairs (raw count)
-  Byte 1 bits 7:4: Reserved
-  Bytes 2–3:       Minimum pixel clock (LE uint16, 10 kHz units)
-  Bytes 4–5:       Maximum pixel clock (LE uint16, 10 kHz units)
-  Byte 6 bits 1:0: Content protection type
-                   0 = none, 1 = HDCP, 2 = DPCP, 3 = reserved
-  Byte 6 bits 7:2: Reserved
+Payload:
+  Byte 0: Interface type [7:4] (Table 4-53)
+            0h analog, 1h LVDS, 2h TMDS, 3h RSDS, 4h DVI-D, 5h DVI-I analog,
+            6h DVI-I digital, 7h HDMI-A, 8h HDMI-B, 9h MDDI, Ah DisplayPort,
+            Bh proprietary digital, Ch–Fh reserved
+          Number of links or channels [3:0]; for analog, the subtype
+            (0h 15HD/VGA, 1h NAVI-V, 2h NAVI-D)
+  Byte 1: Interface standard version [7:4], revision [3:0]
+  Byte 2: RGB colour depths [5:0]: 16, 14, 12, 10, 8, 6 bits per primary
+  Byte 3: YCbCr 4:4:4 colour depths [5:0], as byte 2
+  Byte 4: YCbCr 4:2:2 colour depths [4:0]: 16, 14, 12, 10, 8 bits
+  Byte 5: Content protection [2:0]: 0 none, 1 HDCP, 2 DTCP, 3 DPCP, 4–7 reserved
+  Byte 6: Content protection standard version [7:4], revision [3:0]
+  Byte 7: Spread type [7:6] (none, down, center, reserved), spread [3:0] in 0.1 %
+  Byte 8: Interface type dependent attribute 1 (LVDS: colour mapping, voltages;
+          proprietary digital: DE mode, DE polarity or level, shift clock edge)
+  Byte 9: Interface type dependent attribute 2 (LVDS: DE mode, polarity, edge)
 ```
 
-Decoded into `caps.display_id_interface` as a `DisplayIdInterface` struct. All interface
-type values are decoded, including reserved ones (stored as `Reserved(n)`). Payloads
-shorter than 7 bytes are silently skipped.
+Decoded into `caps.display_id_interface` by `DisplayIdInterface::from_bytes`. Reserved codes
+are kept (`Reserved(n)`); the content protection byte is kept as read, with
+`content_protection()` decoding bits 2:0 (edid-decode reads bits 3:0); the attribute bytes are
+kept as read, with `lvds_attributes()` and `proprietary_data_enable()` for those interface
+types. A payload of any other length is skipped, as edid-decode and NVIDIA skip it.
 
 ### Stereo Display Interface Data Block (`0x10`)
 

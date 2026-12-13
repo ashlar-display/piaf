@@ -297,14 +297,25 @@ fn main() {
                                 println!("  DisplayID TC: {} encoding, {}", enc_str, point_info);
                             }
                             if let Some(iface) = &caps.display_id_interface {
+                                let depths = |d: piaf::InterfaceColorDepths| {
+                                    d.iter()
+                                        .map(|b| b.to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(",")
+                                };
                                 println!(
-                                    "  DisplayID IF: {:?} lanes={} SS={} clk={}-{} kHz prot={:?}",
+                                    "  DisplayID IF: {:?} links={} v{}.{} RGB=[{}] 444=[{}] \
+                                     422=[{}] prot={:?} spread={:?} {:.1}%",
                                     iface.interface_type,
-                                    iface.num_lanes,
+                                    iface.links,
+                                    iface.interface_version,
+                                    iface.interface_revision,
+                                    depths(iface.rgb_depths),
+                                    depths(iface.ycbcr444_depths),
+                                    depths(iface.ycbcr422_depths),
+                                    iface.content_protection(),
                                     iface.spread_spectrum,
-                                    iface.min_pixel_clock_10khz * 10,
-                                    iface.max_pixel_clock_10khz * 10,
-                                    iface.content_protection,
+                                    f64::from(iface.spread_tenths_percent) / 10.0,
                                 );
                             }
                             if let Some(stereo) = &caps.stereo_interface {
