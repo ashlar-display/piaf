@@ -1,4 +1,4 @@
-use crate::model::capabilities::DisplayCapabilities;
+use crate::model::capabilities::{BaseTimingBits, DisplayCapabilities};
 use crate::model::capabilities::{ModeSink, VideoMode};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -17,6 +17,17 @@ pub(crate) mod timings;
 // DisplayID reuses the EDID encoding for manufacture date (product ID block)
 // and color bit depth (display params and display device data blocks).
 pub(crate) use header::{decode_color_bit_depth, decode_manufacture_date};
+
+/// The base block's timing bit sets as read: the established timings and each display
+/// descriptor's Established Timings III and CVT 3-byte codes, by slot. Read whatever the
+/// decode options, which decide only the modes the bits are decoded into.
+fn timing_bits(base: &[u8; 128]) -> BaseTimingBits {
+    let mut bits = BaseTimingBits::new(timings::established_timing_bits(base));
+    for slot in 0..4 {
+        descriptors::record_descriptor_timing_bits(base, slot, &mut bits);
+    }
+    bits
+}
 
 /// Decodes the base block's modes into `sink` in byte order: the established timings
 /// (bytes 23h–25h), the standard timings (26h–35h), then the four 18-byte descriptors
@@ -105,6 +116,7 @@ pub(super) fn decode_base_block(
     }
     descriptors::decode_descriptors_meta(base, caps);
     caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
+    caps.timing_bits = Some(timing_bits(base));
     timings::preferred_timing_warnings(base, &mut |w| warn.push_warning(w));
 }
 
@@ -147,6 +159,7 @@ impl ExtensionHandler for BaseBlockHandler {
         }
         descriptors::decode_descriptors_meta(base, caps);
         caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
+        caps.timing_bits = Some(timing_bits(base));
         timings::preferred_timing_warnings(base, &mut |w| caps.push_warning(w));
         // The modes in byte order. The preferred timing is the first timing descriptor,
         // decoded once for both the field and the mode list (so its warnings are reported

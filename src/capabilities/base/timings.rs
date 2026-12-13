@@ -19,6 +19,16 @@ const ESTABLISHED_TIMINGS: usize = 0x23;
 /// [`Established1152x870::Dmt1152x864`] reads the 1152 × 870 @ 75 Hz bit as.
 const DMT_1152X864_AT75: u16 = 0x15;
 
+/// The established timings bytes, 23h–25h, as read: every bit, the manufacturer bits
+/// included.
+pub(super) fn established_timing_bits(base: &[u8; 128]) -> EstablishedTimings {
+    EstablishedTimings::from_bytes([
+        base[ESTABLISHED_TIMINGS],
+        base[ESTABLISHED_TIMINGS + 1],
+        base[ESTABLISHED_TIMINGS + 2],
+    ])
+}
+
 /// Decodes the established timings bitmap (bytes 23h–25h, 17 predefined modes), each set
 /// bit a mode with the source [`ModeSource::Established`].
 ///
@@ -31,12 +41,7 @@ pub(super) fn decode_established_timings(
     sink: &mut dyn ModeSink,
     env: DecodeEnv,
 ) {
-    let bytes = [
-        base[ESTABLISHED_TIMINGS],
-        base[ESTABLISHED_TIMINGS + 1],
-        base[ESTABLISHED_TIMINGS + 2],
-    ];
-    for timing in EstablishedTimings::from_bytes(bytes).timings() {
+    for timing in established_timing_bits(base).timings() {
         if let Some(mode) = established_mode(timing, env) {
             sink.push_mode(mode.with_source(ModeSource::Established { timing }));
         }

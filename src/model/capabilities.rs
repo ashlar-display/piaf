@@ -8,9 +8,9 @@ pub use display_types::{
 };
 // `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
 pub use display_types::{
-    CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea,
-    EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings, HdmiVic,
-    TimingCode, Vic,
+    BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
+    DtdArea, EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings,
+    HdmiVic, TimingCode, Vic,
 };
 // From its module: display-types re-exports it at the root only with `alloc`.
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -227,9 +227,10 @@ impl ModeSink for DisplayCapabilities {
 ///
 /// # Stack size
 ///
-/// Each mode slot takes 56 bytes, and the other fields about 480 bytes on a 32-bit target
-/// (560 on a 64-bit one): at `MAX_MODES = 64` this struct is about 4 KB (4,064 bytes on
-/// `thumbv7em-none-eabi`, 4,144 on x86-64). On targets with very limited stack
+/// Each mode slot takes 64 bytes, and the other fields about 590 bytes on a 32-bit target
+/// (670 on a 64-bit one), [`timing_bits`][Self::timing_bits] 104 of them: at
+/// `MAX_MODES = 64` this struct is about 4.6 KB (4,688 bytes on `thumbv7em-none-eabi`,
+/// 4,768 on x86-64). On targets with very limited stack
 /// space, consider placing the value in a `static mut` or a statically-allocated buffer
 /// rather than on the stack.
 #[non_exhaustive]
@@ -370,6 +371,10 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     ///
     /// Set even when [`supported_modes`][Self::supported_modes] is full.
     pub preferred_timing: Option<VideoMode>,
+    /// The base block's timing bit sets as read, every bit included. As
+    /// [`DisplayCapabilities::timing_bits`]; kept whatever is dropped from
+    /// [`supported_modes`][Self::supported_modes].
+    pub timing_bits: Option<BaseTimingBits>,
     /// Video timing formula reported in the display range limits descriptor (`0xFD`), byte 10.
     pub timing_formula: Option<crate::model::timing::TimingFormula>,
     /// DCM polynomial coefficients decoded from a Color Management Data descriptor (`0xF9`).
@@ -439,6 +444,7 @@ impl<const MAX_MODES: usize> Default for StaticDisplayCapabilities<MAX_MODES> {
             max_pixel_clock_mhz: None,
             preferred_image_size_mm: None,
             preferred_timing: None,
+            timing_bits: None,
             timing_formula: None,
             color_management: None,
             // `Option<VideoMode>` is not `Copy` so array repeat syntax is unavailable;

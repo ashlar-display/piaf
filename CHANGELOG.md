@@ -86,6 +86,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The base block's timing bit sets, as read** (`timing_bits` on `DisplayCapabilities` and
+  `StaticDisplayCapabilities`, in every build; `BaseTimingBits` re-exported): the
+  established timings, each Established Timings III descriptor's bytes by slot, and each
+  used CVT 3-byte code's third byte by slot and code. It keeps the bits no mode declares
+  (byte 25h's manufacturer bits, Established Timings III's reserved bits, a CVT code's
+  preferred rate), and is read whatever the decode options turn into modes. A static
+  output grows by 104 bytes, to 4,688 bytes at `MAX_MODES = 64` on `thumbv7em-none-eabi`.
 - **`ModeSource`'s parts are re-exported at the crate root** (`DtdArea`, `DescriptorPlace`,
   `DisplayIdContainer`, `DisplayIdTiming`, `TimingCode`, the codes `Vic`, `HdmiVic` and
   `DmtId`, and the established-timing and CVT-rate types), so a caller builds and matches a

@@ -1,7 +1,9 @@
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::VideoMode;
-use crate::model::capabilities::{CvtRates, DescriptorPlace, EstablishedIiiTimings, ModeSource};
+use crate::model::capabilities::{
+    BaseTimingBits, CvtRates, DescriptorPlace, EstablishedIiiTimings, ModeSource,
+};
 use crate::model::color::ChromaticityPoint;
 use crate::model::color::{ColorManagementData, DcmChannel, DisplayGamma, WhitePoint};
 use crate::model::manufacture::MonitorString;
@@ -247,6 +249,34 @@ const TAG_STANDARD_TIMINGS: u8 = 0xFA;
 /// A Standard Timing Identifier descriptor's six codes, bytes 5–16, two bytes each (VESA
 /// E-EDID A.2 §3.10.3.6).
 const STANDARD_TIMING_CODES: core::ops::Range<usize> = 5..17;
+
+/// Records the timing bit sets of the display descriptor in `slot` (0–3) of the base block
+/// into `bits`, as read: an Established Timings III descriptor's bytes 6–11, and the third
+/// byte of each used code (first byte not 0) of a CVT 3 Byte Code descriptor. A descriptor is
+/// one by its tag and revision, as [`decode_descriptor_modes`] recognises it; whether its
+/// bits are decoded into modes (`established_iii_version`) does not change the record.
+pub(super) fn record_descriptor_timing_bits(
+    base: &[u8; 128],
+    slot: usize,
+    bits: &mut BaseTimingBits,
+) {
+    let offset = 0x36 + (slot * 18);
+    let descriptor = &base[offset..offset + 18];
+    if is_versioned_descriptor(descriptor, TAG_ESTABLISHED_III, ESTABLISHED_III_REVISION) {
+        let bytes: [u8; 6] = descriptor[ESTABLISHED_III_TIMINGS]
+            .try_into()
+            .expect("an 18-byte descriptor holds bytes 6–11");
+        bits.established_iii[slot] = Some(EstablishedIiiTimings::from_bytes(bytes));
+    }
+    if is_versioned_descriptor(descriptor, TAG_CVT_3_BYTE, CVT_3_BYTE_VERSION) {
+        let codes = descriptor[CVT_3_BYTE_CODES].chunks_exact(3);
+        for (record, code) in bits.cvt[slot].iter_mut().zip(codes) {
+            if code[0] != 0 {
+                *record = Some(CvtRates::from_byte(code[2]));
+            }
+        }
+    }
+}
 
 /// Decodes the modes of the display descriptor in `slot` (0–3) of the base block:
 /// Established Timings III (`0xF7`), CVT 3-Byte Code (`0xF8`), and Additional Standard
