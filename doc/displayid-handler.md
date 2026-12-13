@@ -335,6 +335,7 @@ size (14 or 17) is determined by byte 2 bit 22.
 | `DisplayIdExtensionCountMismatch { declared, found }` | The extension count in the first fragment's header does not match the number of continuation blocks actually present. Processing continues with whatever fragments are available.          |
 | `DisplayIdChecksumMismatch`                           | The DisplayID section checksum byte does not make `block[1..=5+N]` sum to zero mod 256. Processing continues with whatever data is present in the fragment.                                |
 | `DisplayIdSectionBytesOutOfRange(u8)`                 | The `section_byte_count` field (byte 2) is larger than 121, placing the checksum byte outside the 128-byte extension block. The section is still parsed using the clamped available bytes. |
+| `DisplayIdBlockLength { tag, length, expected }` | A data block's payload is not the length its tag's layout defines (Interface Power Sequencing `0x0D`: 6 bytes; Display Interface `0x0F`: 10 bytes). The block is skipped. |
 
 ## Fragment layout reference
 

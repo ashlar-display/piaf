@@ -1078,12 +1078,34 @@ pub(super) fn scan_display_device_data_block(payload: &[u8], caps: &mut DisplayC
 /// [`PowerSequencing::from_bytes`]. A payload of any other length is skipped, as edid-decode
 /// (v4l-utils `d2e8924`, `utils/edid-decode/parse-displayid-block.cpp:728`) and NVIDIA's
 /// open-gpu-kernel-modules (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_displayid.c:1074`)
-/// skip it.
+/// skip it, with [`EdidWarning::DisplayIdBlockLength`].
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub(super) fn decode_power_sequencing_block(payload: &[u8], caps: &mut DisplayCapabilities) {
-    if let Ok(payload) = payload.try_into() {
-        caps.power_sequencing = Some(PowerSequencing::from_bytes(payload));
+    match payload.try_into() {
+        Ok(payload) => caps.power_sequencing = Some(PowerSequencing::from_bytes(payload)),
+        Err(_) => push_block_length_warning(
+            caps,
+            TAG_POWER_SEQUENCING,
+            payload,
+            PowerSequencing::PAYLOAD_LEN,
+        ),
     }
+}
+
+/// Records [`EdidWarning::DisplayIdBlockLength`] for a block skipped because its payload is
+/// not `expected` bytes. A payload is at most 255 bytes, its length a header byte.
+#[cfg(any(feature = "alloc", feature = "std"))]
+fn push_block_length_warning(
+    caps: &mut DisplayCapabilities,
+    tag: u8,
+    payload: &[u8],
+    expected: usize,
+) {
+    caps.push_warning(EdidWarning::DisplayIdBlockLength {
+        tag,
+        length: u8::try_from(payload.len()).unwrap_or(u8::MAX),
+        expected: u8::try_from(expected).unwrap_or(u8::MAX),
+    });
 }
 
 /// Scans all data blocks in `payload` for an Interface Power Sequencing Block (tag `0x0D`)
@@ -1234,18 +1256,18 @@ pub(super) fn scan_transfer_characteristics_block(payload: &[u8], caps: &mut Dis
     });
 }
 
-/// Decodes a Display Interface Data Block payload into `caps`.
-///
 /// The Display Interface payload byte holding content protection (DisplayID 1.3 §4.12.4:
 /// block offset `08h`).
 #[cfg(any(feature = "alloc", feature = "std"))]
 const CONTENT_PROTECTION_BYTE: usize = 5;
 
+/// Decodes a Display Interface Data Block payload into `caps`.
+///
 /// The payload is DisplayID 1.3 §4.12's: fixed at 10 bytes, decoded by
 /// [`DisplayIdInterface::from_bytes`]. A payload of any other length is skipped, as edid-decode
 /// (v4l-utils `d2e8924`, `utils/edid-decode/parse-displayid-block.cpp:821`) and NVIDIA's
 /// open-gpu-kernel-modules (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_displayid.c:1110`)
-/// skip it. Content protection is read as `options.interface_content_protection` says.
+/// skip it, with [`EdidWarning::DisplayIdBlockLength`]. Content protection is read as `options.interface_content_protection` says.
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub(super) fn decode_display_interface_block(
     payload: &[u8],
@@ -1253,6 +1275,12 @@ pub(super) fn decode_display_interface_block(
     options: &DecodeOptions,
 ) {
     let Ok(payload) = <&[u8; DisplayIdInterface::PAYLOAD_LEN]>::try_from(payload) else {
+        push_block_length_warning(
+            caps,
+            TAG_DISPLAY_INTERFACE,
+            payload,
+            DisplayIdInterface::PAYLOAD_LEN,
+        );
         return;
     };
     let mut interface = DisplayIdInterface::from_bytes(payload);
@@ -3227,6 +3255,17 @@ mod tests {
             let mut caps = DisplayCapabilities::default();
             decode_power_sequencing_block(&payload, &mut caps);
             assert_eq!(caps.power_sequencing, None, "{len} bytes");
+            let warnings: Vec<_> = caps
+                .warnings
+                .iter()
+                .map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+                .collect();
+            let expected = EdidWarning::DisplayIdBlockLength {
+                tag: 0x0D,
+                length: len as u8,
+                expected: 6,
+            };
+            assert_eq!(warnings, [Some(expected)], "{len} bytes");
         }
     }
 
@@ -3391,6 +3430,17 @@ mod tests {
             let mut caps = DisplayCapabilities::default();
             decode_display_interface_block(&payload, &mut caps, &DecodeOptions::new());
             assert_eq!(caps.display_id_interface, None, "{len} bytes");
+            let warnings: Vec<_> = caps
+                .warnings
+                .iter()
+                .map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+                .collect();
+            let expected = EdidWarning::DisplayIdBlockLength {
+                tag: 0x0F,
+                length: len as u8,
+                expected: 10,
+            };
+            assert_eq!(warnings, [Some(expected)], "{len} bytes");
         }
     }
 

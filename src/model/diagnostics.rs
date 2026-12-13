@@ -213,6 +213,18 @@ pub enum EdidWarning {
         "DisplayID section_byte_count {0} places checksum outside the extension block (max 121)"
     )]
     DisplayIdSectionBytesOutOfRange(u8),
+    /// A DisplayID data block's payload is not the length its tag's layout defines, so the
+    /// block is skipped. edid-decode reports the same block as failing (v4l-utils
+    /// `d2e89246cefc`, `utils/edid-decode/parse-displayid-block.cpp:63`–`:64`).
+    #[error("DisplayID block tag {tag:#04x} has a {length}-byte payload, {expected} expected")]
+    DisplayIdBlockLength {
+        /// The block's tag (the first byte of its header).
+        tag: u8,
+        /// The payload length the block declares (the third byte of its header).
+        length: u8,
+        /// The payload length the tag's layout defines.
+        expected: u8,
+    },
     /// A DisplayID Transfer Characteristics block carries a reserved encoding byte.
     ///
     /// Bits 7:6 of the first payload byte encode the sample bit depth; value `0b11` is

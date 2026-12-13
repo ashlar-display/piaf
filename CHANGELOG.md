@@ -112,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`EdidWarning::DisplayIdBlockLength { tag, length, expected }`**: a DisplayID data block
+  skipped because its payload is not the length its tag's layout defines, raised for the
+  Interface Power Sequencing (`0x0D`, 6 bytes) and Display Interface (`0x0F`, 10 bytes)
+  blocks, which edid-decode reports as failing too.
 - **`DecodeOptions::interface_content_protection`** (`InterfaceContentProtectionField`): which
   bits of a DisplayID Display Interface block's content protection byte are read. `Bits2To0`,
   the default, is the standard (DisplayID 1.3 §4.12.4) and NVIDIA's reading; `Bits3To0` is

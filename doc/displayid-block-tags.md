@@ -396,7 +396,8 @@ Payload:
 
 Decoded into `caps.power_sequencing` by `PowerSequencing::from_bytes`, which clears the
 reserved bits; its fields hold the counts and its `_us` methods give each delay in
-microseconds. A payload of any other length is skipped, as edid-decode and NVIDIA skip it.
+microseconds. A payload of any other length is skipped, as edid-decode and NVIDIA skip it, with
+`DisplayIdBlockLength`.
 Only available from the dynamic pipeline.
 
 ### Transfer Characteristics Block (`0x0E`)
@@ -476,7 +477,8 @@ Decoded into `caps.display_id_interface` by `DisplayIdInterface::from_bytes`. Re
 are kept (`Reserved(n)`). Content protection is bits 2:0, the standard; the
 `interface_content_protection` setting reads bits 3:0 instead, as edid-decode does. The attribute bytes are
 kept as read, with `lvds_attributes()` and `proprietary_data_enable()` for those interface
-types. A payload of any other length is skipped, as edid-decode and NVIDIA skip it.
+types. A payload of any other length is skipped, as edid-decode and NVIDIA skip it, with
+`DisplayIdBlockLength`.
 
 ### Stereo Display Interface Data Block (`0x10`)
 
