@@ -3,9 +3,11 @@ use crate::model::manufacture::{ManufacturerId, MonitorString};
 use crate::model::options::{DecodeEnv, DecodeOptions, EdidFacts};
 use crate::model::warnings::InlineWarnings;
 
+use core::cmp::Ordering;
 pub use display_types::{
     CvtAlgorithm, ModeSource, RefreshRate, StereoMode, SyncDefinition, TypeIxStereoMode, VideoMode,
 };
+use display_types::{ListOrder, ModeOrder, OrderKind};
 // `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
 pub use display_types::{
     BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
@@ -217,9 +219,10 @@ impl ModeSink for DisplayCapabilities {
 ///
 /// Contains the same scalar fields as [`DisplayCapabilities`] plus a fixed-capacity mode list.
 /// Use `MAX_MODES` to set the maximum number of video modes that can be stored; 64 is a
-/// reasonable default for most displays (real displays rarely declare more than ~40 modes).
-/// Modes beyond the capacity are not stored but counted in
-/// [`modes_dropped`][Self::modes_dropped]. Warnings are capped at
+/// reasonable default for most displays (in a corpus of 166 real EDIDs, 47 declarations at
+/// the 90th percentile and 58 at most). Declarations beyond the capacity are not stored but
+/// counted in [`modes_dropped`][Self::modes_dropped]; which are kept is the pipeline's order
+/// ([`modes_order`][Self::modes_order]), the first `MAX_MODES` by it. Warnings are capped at
 /// [`MAX_STATIC_WARNINGS`]; those beyond it are counted in
 /// [`warnings_dropped`][Self::warnings_dropped].
 ///
@@ -379,7 +382,8 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     pub timing_formula: Option<crate::model::timing::TimingFormula>,
     /// DCM polynomial coefficients decoded from a Color Management Data descriptor (`0xF9`).
     pub color_management: Option<crate::model::color::ColorManagementData>,
-    /// Video modes decoded from the base block and extension handlers.
+    /// Video modes decoded from the base block and extension handlers, one per declaration,
+    /// kept in the order [`modes_order`][Self::modes_order] names.
     ///
     /// Populated up to `MAX_MODES` entries. Use [`iter_modes`][Self::iter_modes] for a
     /// safe iterator that respects [`num_modes`][Self::num_modes].
@@ -390,6 +394,8 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     warnings: InlineWarnings<MAX_STATIC_WARNINGS>,
     // Modes that did not fit in `supported_modes` (saturating).
     modes_dropped: u16,
+    // The order `supported_modes` is kept in.
+    modes_order: OrderKind,
 }
 
 /// The number of warnings a [`StaticDisplayCapabilities`] stores; further warnings are
@@ -453,6 +459,7 @@ impl<const MAX_MODES: usize> Default for StaticDisplayCapabilities<MAX_MODES> {
             num_modes: 0,
             warnings: InlineWarnings::new(),
             modes_dropped: 0,
+            modes_order: OrderKind::List,
         }
     }
 }
@@ -492,27 +499,57 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
         self.warnings.add_dropped(n);
     }
 
-    /// Sorts the stored modes by [`block_key`], stably: an insertion sort, as `core` has no
-    /// stable sort, over the tens of modes an EDID declares.
-    pub(crate) fn sort_modes_by_block(&mut self) {
-        let modes = &mut self.supported_modes[..self.num_modes];
-        let key = |m: &Option<VideoMode>| m.as_ref().map_or(0, block_key);
-        for i in 1..modes.len() {
-            let mut j = i;
-            while j > 0 && key(&modes[j - 1]) > key(&modes[j]) {
-                modes.swap(j - 1, j);
-                j -= 1;
+    /// The [`ModeOrder`] [`supported_modes`][Self::supported_modes] was kept in:
+    /// [`OrderKind::List`] unless a pipeline was given another order.
+    pub fn modes_order(&self) -> OrderKind {
+        self.modes_order
+    }
+
+    /// Records the order the modes are kept in.
+    pub(crate) fn set_modes_order(&mut self, kind: OrderKind) {
+        self.modes_order = kind;
+    }
+
+    /// Stores `mode` where `order` ranks it, then by its block ([`block_key`]): before the
+    /// first entry it ranks strictly before, so after every entry that ranks the same, and
+    /// modes that tie keep the order they arrive in (a stable insertion). When the list is
+    /// full, the entry that ranks last makes room, or `mode` is dropped when it ranks last;
+    /// either way [`modes_dropped`][Self::modes_dropped] counts it.
+    ///
+    /// Never panics, whatever `order` returns: an order that is not a consistent total order
+    /// gives a deterministic but unspecified list.
+    pub(crate) fn insert_mode<O: ModeOrder + ?Sized>(&mut self, mode: VideoMode, order: &O) {
+        let ranks_before = |entry: &VideoMode| {
+            order
+                .cmp(&mode, entry)
+                .then_with(|| block_key(&mode).cmp(&block_key(entry)))
+                == Ordering::Less
+        };
+        let at = self.supported_modes[..self.num_modes]
+            .iter()
+            .position(|entry| entry.as_ref().is_some_and(ranks_before))
+            .unwrap_or(self.num_modes);
+        if self.num_modes == MAX_MODES {
+            self.modes_dropped = self.modes_dropped.saturating_add(1);
+            if at == MAX_MODES {
+                return;
             }
+            // The last entry is overwritten below: it ranks last.
+        } else {
+            self.num_modes += 1;
         }
+        self.supported_modes[at..self.num_modes].rotate_right(1);
+        self.supported_modes[at] = Some(mode);
     }
 }
 
 /// Where a mode sits for address order: the EDID block holding its declaration
 /// ([`ModeSource::block`]); a mode without one (no source, or a table lookup) after every
-/// block. The pipelines sort their lists by it, stably, once every handler has run
-/// ([`sort_by_block`], `StaticDisplayCapabilities::sort_modes_by_block`): each handler
-/// pushes its blocks' declarations in address order, so the list is in address order
-/// whatever order the handlers run in and however their tags interleave.
+/// block. The alloc pipeline sorts its list by it, stably, once every handler has run
+/// ([`sort_by_block`]); the static one inserts each mode by it within the caller's order
+/// (`StaticDisplayCapabilities::insert_mode`). Each handler pushes its blocks' declarations
+/// in address order, so the list is in address order whatever order the handlers run in and
+/// however their tags interleave.
 pub(crate) fn block_key(mode: &VideoMode) -> u16 {
     mode.source
         .as_ref()
@@ -528,13 +565,8 @@ pub(crate) fn sort_by_block(modes: &mut [VideoMode]) {
 
 impl<const MAX_MODES: usize> ModeSink for StaticDisplayCapabilities<MAX_MODES> {
     fn push_mode(&mut self, mode: VideoMode) {
-        // Every declaration is kept (`ModeSink::push_mode`), until the slots run out.
-        if self.num_modes < MAX_MODES {
-            self.supported_modes[self.num_modes] = Some(mode);
-            self.num_modes += 1;
-        } else {
-            self.modes_dropped = self.modes_dropped.saturating_add(1);
-        }
+        // Every declaration is kept (`ModeSink::push_mode`), in address order (`ListOrder`).
+        self.insert_mode(mode, &ListOrder);
     }
 
     fn push_warning(&mut self, w: EdidWarning) {

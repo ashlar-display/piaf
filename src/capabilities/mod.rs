@@ -38,7 +38,10 @@ pub use displayid::{DisplayIdCapabilities, DisplayIdImageSize, ImageSizeUnit};
 /// ```
 pub static STANDARD_HANDLERS: &[&dyn StaticExtensionHandler] = &[&Cea861Handler, &DisplayIdHandler];
 
-use crate::model::capabilities::{DisplayCapabilities, ModeSink, StaticDisplayCapabilities};
+use crate::model::capabilities::{
+    DisplayCapabilities, ModeSink, StaticDisplayCapabilities, VideoMode,
+};
+use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
 use crate::model::edid::EdidSource;
@@ -50,6 +53,7 @@ use crate::model::options::DecodeEnv;
 use crate::model::options::{DecodeOptions, EdidFacts};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::{Box, Vec};
+use display_types::{ListOrder, ModeOrder};
 
 /// A [`ModeSink`] that discards all output.
 ///
@@ -195,8 +199,11 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
 /// and colorimetry blocks requires the alloc pipeline.
 ///
 /// The modes come in address order, as [`capabilities_from_edid`] describes. When more than
-/// `N` are declared, those dropped are the last pushed: with `alloc` the handlers run by tag,
-/// so where tags interleave they need not be the last in address order.
+/// `N` are declared, the last `N` in address order are dropped, however the handlers run and
+/// the extension tags interleave: each mode is stored where it ranks as it arrives, and a
+/// full list makes room by dropping the entry that ranks last.
+/// [`capabilities_from_edid_static_with_options`] keeps them in another order, and so keeps
+/// another `N` when more are declared.
 ///
 /// The result's warnings are the parser's (from [`EdidSource::parse_warnings`]) first, then
 /// the base block's, then the handlers'. Its
@@ -206,24 +213,38 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
 /// This function is a replacement for [`capabilities_from_edid`], not a complement —
 /// calling both on the same EDID will process extension blocks twice.
 ///
-/// Decodes with the default [`DecodeOptions`]; see
-/// [`capabilities_from_edid_static_with_options`] to settle ambiguous readings.
+/// Decodes with the default [`DecodeOptions`] and keeps the modes in address order
+/// ([`ListOrder`]); see [`capabilities_from_edid_static_with_options`] to settle ambiguous
+/// readings or keep another order.
 pub fn capabilities_from_edid_static<const N: usize, T: EdidSource>(
     parsed: &T,
     handlers: &[&dyn StaticExtensionHandler],
 ) -> StaticDisplayCapabilities<N> {
-    capabilities_from_edid_static_with_options(parsed, handlers, DecodeOptions::new())
+    capabilities_from_edid_static_with_options(parsed, handlers, DecodeOptions::new(), &ListOrder)
 }
 
-/// [`capabilities_from_edid_static`] with the caller's [`DecodeOptions`].
+/// [`capabilities_from_edid_static`] with the caller's [`DecodeOptions`] and [`ModeOrder`].
 ///
 /// The options apply to the base block and reach every handler through
 /// [`StaticContext::options`][crate::StaticContext::options], so one setting covers the whole EDID. A custom handler
 /// applies them to the data it decodes.
-pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>(
+///
+/// The modes are kept in `order`, then in address order where it ranks them the same, a
+/// stable order: [`ListOrder`] gives address order, [`EEdidOrder`][crate::EEdidOrder] E-EDID's
+/// categories with address order inside each. When more than `N` are declared, the first `N`
+/// in that order are kept: the order decides which are dropped, so a list kept in another order
+/// cannot give back the address order of all the declarations. The result records the order's
+/// kind ([`modes_order`][StaticDisplayCapabilities::modes_order]). An order that is not a
+/// consistent total order gives a deterministic but unspecified list, never a panic.
+pub fn capabilities_from_edid_static_with_options<
+    const N: usize,
+    T: EdidSource,
+    O: ModeOrder + ?Sized,
+>(
     parsed: &T,
     handlers: &[&dyn StaticExtensionHandler],
     options: DecodeOptions,
+    order: &O,
 ) -> StaticDisplayCapabilities<N> {
     // Step 1 — Decode the base block into a temporary DisplayCapabilities.
     // This gives us all scalar fields and preferred_image_size_mm "for free" from the
@@ -307,8 +328,12 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
         // base_caps.supported_modes was populated by BaseBlockHandler above.
+        let mut sink = OrderedSink {
+            caps: &mut caps,
+            order,
+        };
         for mode in base_caps.supported_modes {
-            caps.push_mode(mode);
+            sink.push_mode(mode);
         }
     }
 
@@ -317,7 +342,10 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
         // No supported_modes in bare no_std DisplayCapabilities; call ungated functions directly.
         caps.preferred_timing = base::decode_base_modes(
             parsed.base_block(),
-            &mut caps,
+            &mut OrderedSink {
+                caps: &mut caps,
+                order,
+            },
             DecodeEnv::new(options, facts),
         );
         // After the DTDs' warnings, as BaseBlockHandler reports it with `alloc`.
@@ -346,7 +374,11 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
         for handler in handlers {
             let (blocks, numbers) = blocks_with_tag(parsed, handler.tag());
             if !blocks.is_empty() {
-                let mut ctx = StaticContext::new(&mut caps)
+                let mut sink = OrderedSink {
+                    caps: &mut caps,
+                    order,
+                };
+                let mut ctx = StaticContext::new(&mut sink)
                     .with_options(options)
                     .with_facts(facts)
                     .with_block_numbers(&numbers)
@@ -367,7 +399,11 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
         for (ext, number) in parsed.extension_blocks().zip(1..=u8::MAX) {
             if let Some(handler) = handlers.iter().find(|h| h.tag() == ext[0]) {
                 let numbers = [number];
-                let mut ctx = StaticContext::new(&mut caps)
+                let mut sink = OrderedSink {
+                    caps: &mut caps,
+                    order,
+                };
+                let mut ctx = StaticContext::new(&mut sink)
                     .with_options(options)
                     .with_facts(facts)
                     .with_block_numbers(&numbers)
@@ -378,11 +414,26 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
         }
     }
 
-    // Address order, as `capabilities_from_edid` gives it: with `alloc` the handlers ran by
-    // tag; in bare `no_std` the blocks came in order and the sort moves nothing.
-    caps.sort_modes_by_block();
-
+    // The list was kept in `order` as the modes arrived (`OrderedSink`).
+    caps.set_modes_order(order.kind());
     caps
+}
+
+/// The static pipeline's mode sink: stores each mode where the caller's order ranks it
+/// (`StaticDisplayCapabilities::insert_mode`), and passes warnings on.
+struct OrderedSink<'a, const N: usize, O: ModeOrder + ?Sized> {
+    caps: &'a mut StaticDisplayCapabilities<N>,
+    order: &'a O,
+}
+
+impl<const N: usize, O: ModeOrder + ?Sized> ModeSink for OrderedSink<'_, N, O> {
+    fn push_mode(&mut self, mode: VideoMode) {
+        self.caps.insert_mode(mode, self.order);
+    }
+
+    fn push_warning(&mut self, w: EdidWarning) {
+        self.caps.push_warning(w);
+    }
 }
 
 /// Gathers the facts decoders need before they reach the block that carries them.
@@ -1639,6 +1690,28 @@ mod static_tests {
     /// extension (VIC 2). The CTA handler's run had listed blocks 1 and 3 before block 2.
     #[test]
     fn extension_modes_come_in_block_order_when_tags_interleave() {
+        let bytes = edid_with_interleaved_tags();
+
+        let place = |m: &VideoMode| match m.source {
+            Some(ModeSource::Svd { block, vic, .. }) => Some((block, vic.get())),
+            _ => None,
+        };
+        let expected = [Some((1, 16)), Some((2, 4)), Some((3, 2))];
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        assert!(caps.iter_modes().map(place).eq(expected));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid(&parsed, &library);
+            assert!(caps.supported_modes.iter().map(place).eq(expected));
+        }
+    }
+
+    /// A CTA-861 extension (block 1, VIC 16), a DisplayID extension whose CTA block holds
+    /// VIC 4 (block 2), and a second CTA-861 extension (block 3, VIC 2): tags that interleave.
+    fn edid_with_interleaved_tags() -> [u8; 512] {
         let mut bytes = [0u8; 512];
         bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
         bytes[0x12] = 1;
@@ -1656,22 +1729,128 @@ mod static_tests {
             let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
             block[127] = 0u8.wrapping_sub(sum);
         }
+        bytes
+    }
 
-        let place = |m: &VideoMode| match m.source {
-            Some(ModeSource::Svd { block, vic, .. }) => Some((block, vic.get())),
+    /// Each SVD's block and VIC.
+    fn svd_place(m: &VideoMode) -> Option<(u8, u8)> {
+        match m.source {
+            Some(ModeSource::Svd { block, vic, .. }) => Some((block, vic.get() as u8)),
             _ => None,
-        };
-        let expected = [Some((1, 16)), Some((2, 4)), Some((3, 2))];
-        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
-        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
-        assert!(caps.iter_modes().map(place).eq(expected));
-        #[cfg(any(feature = "alloc", feature = "std"))]
-        {
-            let library = ExtensionLibrary::with_standard_handlers();
-            let parsed = parse_edid(&bytes, &library).unwrap();
-            let caps = capabilities_from_edid(&parsed, &library);
-            assert!(caps.supported_modes.iter().map(place).eq(expected));
         }
+    }
+
+    /// Runs in every build: a full static list keeps the first `N` declarations in address
+    /// order and drops the rest, whichever order the handlers run in (with `alloc` they run
+    /// by tag, so block 3's VIC arrives before block 2's) and whichever block a mode comes
+    /// from.
+    #[test]
+    fn a_full_static_list_drops_the_last_in_address_order() {
+        use crate::capabilities::{cea861::CEA861_HANDLER, displayid::DISPLAYID_HANDLER};
+        let bytes = edid_with_interleaved_tags();
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        for handlers in [
+            &[CEA861_HANDLER, DISPLAYID_HANDLER][..],
+            &[DISPLAYID_HANDLER, CEA861_HANDLER][..],
+        ] {
+            let one = capabilities_from_edid_static::<1, _>(&parsed, handlers);
+            assert!(one.iter_modes().map(svd_place).eq([Some((1, 16))]));
+            assert_eq!(one.modes_dropped(), 2);
+            let two = capabilities_from_edid_static::<2, _>(&parsed, handlers);
+            assert!(
+                two.iter_modes()
+                    .map(svd_place)
+                    .eq([Some((1, 16)), Some((2, 4))])
+            );
+            assert_eq!(two.modes_dropped(), 1);
+            let none = capabilities_from_edid_static::<0, _>(&parsed, handlers);
+            assert_eq!((none.num_modes, none.modes_dropped()), (0, 3));
+        }
+    }
+
+    /// Runs in every build: the static pipeline keeps the caller's order, address order
+    /// inside its ties, records its kind, and keeps the first `N` by it; an order that is not
+    /// consistent gives some list without a panic.
+    #[test]
+    fn the_static_pipeline_keeps_the_callers_order() {
+        use crate::{OrderKind, PolicyName};
+        use core::cmp::Ordering;
+        let bytes = edid_with_interleaved_tags();
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let options = DecodeOptions::new();
+
+        // Lowest VIC first, against address order: a caller's order with a name.
+        struct ByVic;
+        impl ModeOrder for ByVic {
+            fn cmp(&self, a: &VideoMode, b: &VideoMode) -> Ordering {
+                svd_place(a).map(|p| p.1).cmp(&svd_place(b).map(|p| p.1))
+            }
+            fn kind(&self) -> OrderKind {
+                OrderKind::Custom(Some(PolicyName::new("by-vic")))
+            }
+        }
+        let caps = capabilities_from_edid_static_with_options::<4, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+            &ByVic,
+        );
+        let by_vic = [Some((3, 2)), Some((2, 4)), Some((1, 16))];
+        assert!(caps.iter_modes().map(svd_place).eq(by_vic));
+        assert_eq!(caps.modes_order(), ByVic.kind());
+        let short = capabilities_from_edid_static_with_options::<2, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+            &ByVic,
+        );
+        assert!(
+            short
+                .iter_modes()
+                .map(svd_place)
+                .eq(by_vic[..2].iter().copied())
+        );
+        assert_eq!(short.modes_dropped(), 1);
+
+        // Every pair equal: address order, as `ListOrder` gives it, under the closure's kind.
+        let expected = [Some((1, 16)), Some((2, 4)), Some((3, 2))];
+        let tie = |_: &VideoMode, _: &VideoMode| Ordering::Equal;
+        let caps = capabilities_from_edid_static_with_options::<4, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+            &tie,
+        );
+        assert!(caps.iter_modes().map(svd_place).eq(expected));
+        assert_eq!(caps.modes_order(), OrderKind::Custom(None));
+        assert_eq!(
+            capabilities_from_edid_static::<4, _>(&parsed, STANDARD_HANDLERS).modes_order(),
+            OrderKind::List
+        );
+
+        // Not a consistent order: no panic, every declaration kept or counted.
+        let never_equal = |_: &VideoMode, _: &VideoMode| Ordering::Less;
+        for_two_sizes(&parsed, &never_equal);
+        let by_parity = |a: &VideoMode, b: &VideoMode| (a.width % 3).cmp(&(b.width % 2));
+        for_two_sizes(&parsed, &by_parity);
+    }
+
+    fn for_two_sizes<T: EdidSource>(parsed: &T, order: &dyn ModeOrder) {
+        let options = DecodeOptions::new();
+        let full = capabilities_from_edid_static_with_options::<4, _, _>(
+            parsed,
+            STANDARD_HANDLERS,
+            options,
+            order,
+        );
+        assert_eq!((full.num_modes, full.modes_dropped()), (3, 0));
+        let short = capabilities_from_edid_static_with_options::<2, _, _>(
+            parsed,
+            STANDARD_HANDLERS,
+            options,
+            order,
+        );
+        assert_eq!((short.num_modes, short.modes_dropped()), (2, 1));
     }
 
     /// Runs in every build: the base block's modes come in byte order, in both pipelines:
@@ -1967,7 +2146,12 @@ mod static_tests {
         let options =
             DecodeOptions::new().with_established_iii_version(EstablishedIiiVersion::FromEdid14);
         let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
-        let caps = capabilities_from_edid_static_with_options::<16, _>(&parsed, &[], options);
+        let caps = capabilities_from_edid_static_with_options::<16, _, _>(
+            &parsed,
+            &[],
+            options,
+            &ListOrder,
+        );
         assert_eq!(caps.timing_bits, Some(expected));
         assert!(
             !caps
@@ -2129,10 +2313,11 @@ mod static_tests {
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
         let options = DecodeOptions::new()
             .with_dtd_border_policy(DtdBorderPolicy::Fixed(DtdBorderReading::Edid14));
-        let caps = capabilities_from_edid_static_with_options::<16, _>(
+        let caps = capabilities_from_edid_static_with_options::<16, _, _>(
             &parsed,
             STANDARD_HANDLERS,
             options,
+            &ListOrder,
         );
 
         // The base block, the extension's DTD and (alloc) its VTB-EXT DTB all read 1.4.
@@ -2852,10 +3037,11 @@ mod merge_tests {
             let options = DecodeOptions::new()
                 .with_standard_dmt_match(StandardDmtMatch::SizeAndRateReducedWhenSupported);
             let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
-            let caps = capabilities_from_edid_static_with_options::<8, _>(
+            let caps = capabilities_from_edid_static_with_options::<8, _, _>(
                 &parsed,
                 STANDARD_HANDLERS,
                 options,
+                &ListOrder,
             );
             let pick = |m: &VideoMode| m.width == 1280 && m.height == 800;
             let found = caps.iter_modes().find(|m| pick(m)).and_then(|m| m.h_blank);
@@ -2894,10 +3080,11 @@ mod merge_tests {
         seal(&mut bytes);
         let sizes = |options: DecodeOptions| {
             let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
-            let caps = capabilities_from_edid_static_with_options::<8, _>(
+            let caps = capabilities_from_edid_static_with_options::<8, _, _>(
                 &parsed,
                 STANDARD_HANDLERS,
                 options,
+                &ListOrder,
             );
             let mut sizes: [(u16, u16); 3] = [(0, 0); 3];
             let mut count = 0;
@@ -2944,8 +3131,12 @@ mod merge_tests {
         let options =
             DecodeOptions::new().with_established_interlaced(EstablishedInterlaced::Progressive);
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
-        let caps =
-            capabilities_from_edid_static_with_options::<8, _>(&parsed, STANDARD_HANDLERS, options);
+        let caps = capabilities_from_edid_static_with_options::<8, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+            &ListOrder,
+        );
         // Progressive changes the mode, not the source.
         let expected = VideoMode::new(1024, 768, 87u32, false)
             .with_source(established(EstablishedTiming::M1024x768At87I));
@@ -2970,8 +3161,12 @@ mod merge_tests {
         let options =
             DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
-        let caps =
-            capabilities_from_edid_static_with_options::<8, _>(&parsed, STANDARD_HANDLERS, options);
+        let caps = capabilities_from_edid_static_with_options::<8, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+            &ListOrder,
+        );
         let (count, mode) = matching(&mut caps.iter_modes(), |m| m.width == 720);
         assert_eq!(count, 1);
         assert_eq!(mode.unwrap().pixel_clock_khz, Some(28_320));
@@ -3143,10 +3338,11 @@ mod merge_tests {
             seal(&mut bytes);
             let expected = usize::from(read);
             let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
-            let caps = capabilities_from_edid_static_with_options::<8, _>(
+            let caps = capabilities_from_edid_static_with_options::<8, _, _>(
                 &parsed,
                 STANDARD_HANDLERS,
                 options,
+                &ListOrder,
             );
             let (count, _) = matching(&mut caps.iter_modes(), |m| m.width == 1024);
             assert_eq!(count, expected, "static, EDID 1.{revision}");
@@ -3197,10 +3393,11 @@ mod merge_tests {
         let bytes = edid_with_cta_dtd(&[20, 39], &DTD_VIC39);
         let options = DecodeOptions::new().with_vic39_dtd(Vic39Dtd::Never);
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
-        let caps = capabilities_from_edid_static_with_options::<16, _>(
+        let caps = capabilities_from_edid_static_with_options::<16, _, _>(
             &parsed,
             STANDARD_HANDLERS,
             options,
+            &ListOrder,
         );
         let (count, _) = matching(&mut caps.iter_modes(), |m| m.height == 1080);
         assert_eq!(count, 3);

@@ -72,6 +72,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   did not fit, a repeated mode included. The upgrade: a consumer that wants one entry per
   mode groups the list (`group_modes` with `ExactTiming`, or its own rule) and takes each
   group's representative.
+- **`capabilities_from_edid_static_with_options` takes the `ModeOrder` its modes are kept
+  in**, a fourth argument (`&ListOrder` keeps address order, as before) and a third generic
+  parameter. Each mode is stored where the order ranks it as it arrives, address order inside
+  its ties, and a full list keeps the first `N` by the order: it makes room by dropping the
+  entry that ranks last. Under `ListOrder` that is now the last `N` in address order whatever
+  the handlers' order; a full list used to drop the last pushed, and with `alloc` the
+  handlers run by tag, so where extension tags interleave it could drop an earlier block's
+  modes and keep a later one's.
 - **The base block's modes come in byte order, in both pipelines:** the established
   timings, the standard timings, then the four 18-byte descriptors by slot, each a detailed
   timing or a display descriptor's modes (Established Timings III, CVT 3-byte codes,
@@ -86,6 +94,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The orders a mode list is kept in, re-exported from display-types**: `ModeOrder`, its
+  presets `ListOrder`, `EEdidOrder` and `DetailOrder`, `OrderKind`, `PolicyName` and
+  `sort_modes`; and **`StaticDisplayCapabilities::modes_order()`**, the `OrderKind` its
+  modes were kept in.
 - **The base block's timing bit sets, as read** (`timing_bits` on `DisplayCapabilities` and
   `StaticDisplayCapabilities`, in every build; `BaseTimingBits` re-exported): the
   established timings, each Established Timings III descriptor's bytes by slot, and each

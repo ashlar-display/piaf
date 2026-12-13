@@ -54,16 +54,33 @@ complement. Calling both on the same EDID will process extension blocks twice.
 ### `capabilities_from_edid_static_with_options`
 
 ```rust
-pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>(
+pub fn capabilities_from_edid_static_with_options<
+    const N: usize,
+    T: EdidSource,
+    O: ModeOrder + ?Sized,
+>(
     parsed: &T,
     handlers: &[&dyn StaticExtensionHandler],
     options: DecodeOptions,
+    order: &O,
 ) -> StaticDisplayCapabilities<N>
 ```
 
-`capabilities_from_edid_static` with the caller's `DecodeOptions`, which it calls with the
-defaults. The options apply to the base block and reach every handler through
-`StaticContext::options()`, so one setting covers the whole EDID.
+`capabilities_from_edid_static` with the caller's `DecodeOptions` and `ModeOrder`, which it
+calls with the defaults and `ListOrder`. The options apply to the base block and reach every
+handler through `StaticContext::options()`, so one setting covers the whole EDID.
+
+The modes are kept in `order`, and in address order where it ranks them the same: each mode
+is stored where it ranks as it arrives, so the list is in that order however the handlers
+run and the extension tags interleave. `ListOrder` gives address order; `EEdidOrder` E-EDID's
+categories, address order inside each; a caller's type or a closure its own order.
+`modes_order()` records which. When more than `N` are declared, the first `N` by the order are
+kept and the rest counted in `modes_dropped()`: a full list makes room by dropping the entry
+that ranks last. So the order decides which declarations a small `N` keeps (under
+`ListOrder`, the extension blocks' last), and a list kept in another order cannot give back
+the address order of every declaration: parse with `ListOrder` and derive the other order with
+`sort_modes` when both are needed. An order that is not a consistent total order gives a
+deterministic but unspecified list, never a panic.
 
 ### `StaticDisplayCapabilities<const MAX_MODES: usize>`
 
@@ -83,12 +100,13 @@ pub fn warnings(&self) -> &[EdidWarning]
 pub fn iter_warnings(&self) -> impl Iterator<Item = &EdidWarning>
 pub fn warnings_dropped(&self) -> u16
 pub fn modes_dropped(&self) -> u16
+pub fn modes_order(&self) -> OrderKind
 ```
 
-Modes beyond capacity are not stored but counted in `modes_dropped()` (saturating at
-`u16::MAX`; a repeat of a stored mode is not counted, a repeat of a dropped one is, so it
-is an upper bound on the distinct modes lost). 64 is a reasonable default for `MAX_MODES`;
-real displays rarely declare more than ~40 modes. Up to `MAX_STATIC_WARNINGS` (8) warnings
+Declarations beyond capacity are not stored but counted in `modes_dropped()` (saturating at
+`u16::MAX`), each on its own, a repeat of a mode included. 64 is a reasonable default for
+`MAX_MODES`: in a corpus of 166 real EDIDs, a display declares 30 modes at the median, 47 at
+the 90th percentile and 58 at most, counting every declaration. Up to `MAX_STATIC_WARNINGS` (8) warnings
 are stored; `warnings_dropped()` counts the ones that did not fit (saturating at
 `u16::MAX`). The warning API is the same in every build.
 
@@ -149,8 +167,9 @@ pub trait ModeSink {
 ```
 
 `StaticDisplayCapabilities` keeps every declaration, as `DisplayCapabilities` does (the
-architecture document's "Every declaration"): `push_mode` appends, and a declaration that
-does not fit in the `N` slots is counted in `modes_dropped()`.
+architecture document's "Every declaration"): `push_mode` stores it in address order
+(`ListOrder`), the pipeline's sink in the caller's order, and a declaration that does not fit
+in the `N` slots is counted in `modes_dropped()`.
 
 ### Pre-built statics
 

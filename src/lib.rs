@@ -81,6 +81,11 @@ pub use model::{
     DtdArea, EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings,
     HdmiVic, TimingCode, Vic,
 };
+// The orders a mode list is kept in, from display-types: a pipeline's `order` parameter, the
+// `OrderKind` its output records, and `sort_modes` to derive another order from the list.
+pub use display_types::{
+    DetailOrder, EEdidOrder, ListOrder, ModeOrder, OrderKind, PolicyName, sort_modes,
+};
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::{DisplayIdTransferCharacteristic, TransferCurve};
 #[cfg(any(feature = "alloc", feature = "std"))]
