@@ -68,6 +68,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   detailed timings last; bare `no_std` the detailed timings before the display descriptors,
   whatever their slots. As the first declaration of a mode is kept, a mode declared both in
   bytes 23h–35h and by a display descriptor now keeps the earlier one's source.
+- **The extensions' modes come in block order, in every pipeline and build**, however the
+  extension tags interleave: once every handler has run, the list is sorted, stably, by the
+  block each mode's source names (`ModeSource::block`), modes without one last. Alloc
+  builds listed them by handler, so a DisplayID extension's modes came after every CTA-861
+  extension's whatever the blocks' order. An entry a later block's DTD took over moves to
+  that block.
 
 ### Added
 

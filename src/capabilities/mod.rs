@@ -101,6 +101,14 @@ impl ExtensionLibrary {
 /// as [`capabilities_from_edid_static`] gives them: the parser's first, then each handler's,
 /// a handler's `warnings` list after the warnings it pushed into `caps`.
 ///
+/// The modes come in address order, as [`capabilities_from_edid_static`] gives them: blocks
+/// by number, each in byte order, however the extension tags interleave, a neutral order to
+/// derive others from (`ModeOrder`). Once every handler has run, the list is sorted, stably,
+/// by the block each mode's source names, modes without one last; each built-in handler
+/// pushes its blocks' declarations in byte order. One exception: an entry that a later
+/// declaration of the same mode took over carries that declaration's source and sits at the
+/// start of its block's modes, not at its byte.
+///
 /// Decodes with the default [`DecodeOptions`]; see [`capabilities_from_edid_with_options`]
 /// to settle ambiguous readings.
 pub fn capabilities_from_edid<T: EdidSource>(
@@ -154,6 +162,10 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
                 }
             }
         }
+
+        // 3. Address order: each handler pushed its blocks' declarations in order, but the
+        // handlers ran by tag, so their modes are put in block order.
+        crate::model::capabilities::sort_by_block(&mut caps.supported_modes);
     }
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
@@ -182,6 +194,10 @@ pub fn capabilities_from_edid_with_options<T: EdidSource>(
 /// [`tag`][StaticExtensionHandler::tag] matches the block's tag byte. Only mode-producing
 /// data (SVDs, DTDs, VTB-EXT timings) is extracted; rich metadata such as audio descriptors
 /// and colorimetry blocks requires the alloc pipeline.
+///
+/// The modes come in address order, as [`capabilities_from_edid`] describes. When more than
+/// `N` are declared, those dropped are the last pushed: with `alloc` the handlers run by tag,
+/// so where tags interleave they need not be the last in address order.
 ///
 /// The result's warnings are the parser's (from [`EdidSource::parse_warnings`]) first, then
 /// the base block's, then the handlers'. Its
@@ -361,6 +377,11 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
             }
         }
     }
+
+    // Address order, as `capabilities_from_edid` gives it: with `alloc` the handlers ran by
+    // tag; in bare `no_std` the blocks came in order, and the sort moves only an entry a
+    // later block's declaration took over.
+    caps.sort_modes_by_block();
 
     caps
 }
@@ -1442,6 +1463,47 @@ mod static_tests {
             block[127] = 0u8.wrapping_sub(sum);
         }
         bytes
+    }
+
+    /// Runs in every build: extension modes come in block order in both pipelines when tags
+    /// interleave, though the alloc builds run each handler once over all its blocks: a CTA
+    /// extension (VIC 16), a DisplayID extension whose CTA block holds VIC 4, and a second CTA
+    /// extension (VIC 2). The CTA handler's run had listed blocks 1 and 3 before block 2.
+    #[test]
+    fn extension_modes_come_in_block_order_when_tags_interleave() {
+        let mut bytes = [0u8; 512];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 3;
+        bytes[128..134].copy_from_slice(&[0x02, 0x03, 6, 0, (2 << 5) | 1, 16]);
+        let collection = [(2 << 5) | 1, 4];
+        let section = &mut bytes[256..384];
+        section[..5].copy_from_slice(&[0x70, 0x20, 3 + collection.len() as u8, 0, 0]);
+        section[5..8].copy_from_slice(&[0x81, 0x00, collection.len() as u8]);
+        section[8..10].copy_from_slice(&collection);
+        let sum = section[1..10].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        section[10] = 0u8.wrapping_sub(sum);
+        bytes[384..390].copy_from_slice(&[0x02, 0x03, 6, 0, (2 << 5) | 1, 2]);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+
+        let place = |m: &VideoMode| match m.source {
+            Some(ModeSource::Svd { block, vic, .. }) => Some((block, vic.get())),
+            _ => None,
+        };
+        let expected = [Some((1, 16)), Some((2, 4)), Some((3, 2))];
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let caps = capabilities_from_edid_static::<16, _>(&parsed, STANDARD_HANDLERS);
+        assert!(caps.iter_modes().map(place).eq(expected));
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid(&parsed, &library);
+            assert!(caps.supported_modes.iter().map(place).eq(expected));
+        }
     }
 
     /// Runs in every build: the base block's modes come in byte order, in both pipelines:

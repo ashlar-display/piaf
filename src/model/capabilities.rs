@@ -477,12 +477,45 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
     pub(crate) fn add_warnings_dropped(&mut self, n: u16) {
         self.warnings.add_dropped(n);
     }
+
+    /// Sorts the stored modes by [`block_key`], stably: an insertion sort, as `core` has no
+    /// stable sort, over the tens of modes an EDID declares.
+    pub(crate) fn sort_modes_by_block(&mut self) {
+        let modes = &mut self.supported_modes[..self.num_modes];
+        let key = |m: &Option<VideoMode>| m.as_ref().map_or(0, block_key);
+        for i in 1..modes.len() {
+            let mut j = i;
+            while j > 0 && key(&modes[j - 1]) > key(&modes[j]) {
+                modes.swap(j - 1, j);
+                j -= 1;
+            }
+        }
+    }
 }
 
 /// Whether a mode carries a timing (a pixel clock), as a DTD, a VIC or a DMT entry does, and
 /// an established or standard timing known by its size and rate only does not.
 pub(crate) fn has_timing(mode: &VideoMode) -> bool {
     mode.pixel_clock_khz.is_some()
+}
+
+/// Where a mode sits for address order: the EDID block holding its declaration
+/// ([`ModeSource::block`]); a mode without one (no source, or a table lookup) after every
+/// block. The pipelines sort their lists by it, stably, once every handler has run
+/// ([`sort_by_block`], `StaticDisplayCapabilities::sort_modes_by_block`): each handler
+/// pushes its blocks' declarations in address order, so the list is in address order
+/// whatever order the handlers run in and however their tags interleave.
+pub(crate) fn block_key(mode: &VideoMode) -> u16 {
+    mode.source
+        .as_ref()
+        .and_then(ModeSource::block)
+        .map_or(u16::from(u8::MAX) + 1, u16::from)
+}
+
+/// Sorts `modes` by [`block_key`], stably.
+#[cfg(any(feature = "alloc", feature = "std"))]
+pub(crate) fn sort_by_block(modes: &mut [VideoMode]) {
+    modes.sort_by_key(block_key);
 }
 
 /// Adds `mode` to `modes` by the "Merging" rule, as `StaticDisplayCapabilities::push_mode`
