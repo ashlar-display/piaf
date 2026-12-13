@@ -40,14 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   code, `None` for a code DMT does not list, whatever `standard_dmt_match` decodes it as.
 - **A CVT 3-byte code's modes are sourced `Cvt3Byte { place, index, rate }`** (they had
   none): one per supported rate bit, `place` the F8h descriptor's slot and `index` the
-  code's position (0–3). 60 Hz and 60 Hz reduced blanking are still one mode, the first
-  (60 Hz) kept.
+  code's position (0–3). 60 Hz and 60 Hz reduced blanking read as the same timing, and each
+  is kept with its own `rate`.
 - **A CTA VTB-EXT data block's timings are sourced** (they had none), in `supported_modes`
   and in `vtb_ext`: its Detailed Timing Blocks `Dtd { block, area: DtdArea::VtbExt, index }`,
   its CVT 3-byte codes `Cvt3Byte` and its standard timings `Standard`, both with
   `place: DescriptorPlace::VtbExt { block }`; `block` the CTA extension, `index` the
-  position among the data block's timings of that kind. A repeated timing is still listed
-  once, the first kept.
+  position among the data block's timings of that kind. Every declaration is kept, a timing
+  declared twice once per declaration (the block used to list it once, the first kept).
 - **A DisplayID timing's source is `DisplayId { block, container: Section, timing, index,
   code }`**: `block` the EDID block holding the DisplayID section, `timing` the data block's
   type, and `index` the declaration's position among the block's declarations of that type,

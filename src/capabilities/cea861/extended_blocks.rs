@@ -915,8 +915,9 @@ pub(super) fn parse_vesa_display_device(block_data: &[u8]) -> Option<VesaDisplay
 /// Each timing is sourced by `block`, the CTA extension holding the data block, and its
 /// position among the data block's timings of its kind, unused ones counted: `Dtd` with
 /// [`DtdArea::VtbExt`], and [`ModeSource::Cvt3Byte`] and [`ModeSource::Standard`] with
-/// [`DescriptorPlace::VtbExt`]. Without a `block`, no timing has a source. A timing equal
-/// to an earlier one but for its source is left out.
+/// [`DescriptorPlace::VtbExt`]. Without a `block`, no timing has a source. Every declaration
+/// is kept, a timing declared twice (a CVT code's 60 Hz and 60 Hz reduced-blanking rates, read
+/// as the same timing) once per declaration, as everywhere else; group them with `mode_groups`.
 pub(super) fn parse_vtb_ext(
     block_data: &[u8],
     block: Option<u8>,
@@ -944,21 +945,12 @@ pub(super) fn parse_vtb_ext(
     }
 
     let mut timings = Vec::new();
-    // Keeps `mode`, sourced by `source(block)` when there is a block, unless an earlier timing
-    // is the same but for its source.
+    // Keeps `mode`, sourced by `source(block)` when there is a block.
     let mut keep = |mode: VideoMode, source: &dyn Fn(u8) -> ModeSource| {
-        let mode = match block {
+        timings.push(match block {
             Some(block) => mode.with_source(source(block)),
             None => mode,
-        };
-        let repeated = timings.iter().any(|t: &VideoMode| {
-            let mut t = t.clone();
-            t.source = mode.source;
-            t == mode
         });
-        if !repeated {
-            timings.push(mode);
-        }
     };
 
     // Detailed Timing Blocks (18 bytes each)
@@ -1597,7 +1589,7 @@ mod tests {
 
         let vtb = parse_vtb_ext(&data, Some(3), DecodeEnv::default(), &mut |_| {}).unwrap();
         let sources: Vec<_> = vtb.timings.iter().map(|m| m.source).collect();
-        // The reduced-blanking rate is the same timing as 60 Hz but for its source: left out.
+        // The reduced-blanking rate reads as the same timing as 60 Hz; each declaration is kept.
         assert_eq!(
             sources,
             [
@@ -1610,6 +1602,11 @@ mod tests {
                     place: DescriptorPlace::VtbExt { block: 3 },
                     index: 1,
                     rate: CvtRate::At60
+                }),
+                Some(ModeSource::Cvt3Byte {
+                    place: DescriptorPlace::VtbExt { block: 3 },
+                    index: 1,
+                    rate: CvtRate::At60Rb
                 }),
                 Some(ModeSource::Standard {
                     place: Some(DescriptorPlace::VtbExt { block: 3 }),
