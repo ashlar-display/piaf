@@ -577,6 +577,12 @@ pub struct EdidFacts {
     /// A Display Range Limits descriptor declares CVT support and CVT reduced blanking, in one
     /// of the slots Linux DRM looks in ([`edid_facts`][crate::edid_facts]).
     pub range_limits_cvt_reduced_blanking: bool,
+    /// How many SVDs the CTA-861 extension blocks declare, in all
+    /// ([`edid_facts`][crate::edid_facts]).
+    pub cta_extension_svds: u16,
+    /// How many YCbCr 4:2:0 Video Data Block VICs the CTA-861 extension blocks declare, in
+    /// all. Counted with `alloc` only, as bare `no_std` builds do not decode the block.
+    pub cta_extension_y420_vics: u16,
 }
 
 impl EdidFacts {
@@ -585,6 +591,8 @@ impl EdidFacts {
         Self {
             cta_lists_vic_39: false,
             range_limits_cvt_reduced_blanking: false,
+            cta_extension_svds: 0,
+            cta_extension_y420_vics: 0,
         }
     }
 }

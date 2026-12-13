@@ -123,19 +123,10 @@ impl ExtensionHandler for Cea861Handler {
             if block == Some(1) {
                 cea_caps.hf_eeodb_extension_count = crate::parser::hf_eeodb_extension_count(ext);
             }
-            // Parse the data block collection: bytes 4 through dtd_offset-1.
-            // When dtd_offset == 0 CTA-861 says no DTDs are present, so data blocks
-            // may fill the rest of the block (bytes 4–127).
             let dtd_offset = ext[2] as usize;
-            let collection_end = if dtd_offset == 0 {
-                128
-            } else {
-                dtd_offset.min(128)
-            };
-
-            if collection_end > 4 {
+            if let Some(collection) = data_block_collection(ext) {
                 parse_cea861_data_block_collection(
-                    &ext[4..collection_end],
+                    collection,
                     CollectionPlace::CtaBlock(block),
                     caps,
                     &mut cea_caps,
@@ -655,6 +646,40 @@ pub(crate) fn cea861_collection_into_sink(
     }
 }
 
+/// A CTA-861 extension block's data block collection: byte 4 up to the DTD offset in byte
+/// 2, or to the end of the block when the offset is 0 (no DTDs, so data blocks may fill
+/// it); `None` when that leaves nothing. Both pipelines' decoders and the VIC pre-count
+/// ([`count_vics`]) read the collection by it.
+pub(crate) fn data_block_collection(ext: &[u8; 128]) -> Option<&[u8]> {
+    let dtd_offset = ext[2] as usize;
+    let collection_end = if dtd_offset == 0 {
+        128
+    } else {
+        dtd_offset.min(128)
+    };
+    ext.get(4..collection_end).filter(|c| !c.is_empty())
+}
+
+/// The VICs a CTA-861 extension block's data block collection declares: its SVDs, and with
+/// `alloc` its YCbCr 4:2:0 Video Data Block VICs, counted as the decoders count them (it
+/// runs [`cea861_collection_into_sink`] and discards what that decodes).
+pub(crate) fn count_vics(ext: &[u8; 128]) -> CtaVicCounts {
+    let mut counts = CtaVicCounts::default();
+    if let Some(collection) = data_block_collection(ext) {
+        let env = DecodeEnv::new(Default::default(), Default::default());
+        cea861_collection_into_sink(collection, None, &mut counts, &mut Discard, env);
+    }
+    counts
+}
+
+/// A sink that keeps nothing, for [`count_vics`].
+struct Discard;
+
+impl ModeSink for Discard {
+    fn push_mode(&mut self, _: VideoMode) {}
+    fn push_warning(&mut self, _: EdidWarning) {}
+}
+
 /// Extracts video modes from a CEA-861 extension block into `sink`.
 ///
 /// Allocation-free counterpart to [`Cea861Handler::process`]: produces
@@ -668,14 +693,8 @@ pub(crate) fn cea861_process_into_sink(
     env: DecodeEnv,
 ) {
     let dtd_offset = ext[2] as usize;
-    let collection_end = if dtd_offset == 0 {
-        128
-    } else {
-        dtd_offset.min(128)
-    };
-
-    if collection_end > 4 {
-        cea861_collection_into_sink(&ext[4..collection_end], block, counts, sink, env);
+    if let Some(collection) = data_block_collection(ext) {
+        cea861_collection_into_sink(collection, block, counts, sink, env);
     }
 
     // Parse Detailed Timing Descriptors.

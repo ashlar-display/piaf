@@ -88,8 +88,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   00h or 80h byte as a prefix to a VIC in the next byte, and bits 6:0 of any other byte as a
   VIC, so the warning is reported only for a VIC read after such a prefix. A DisplayID Type
   IV or Type VIII code (a T8VTDB's included), or a VESA or CTA timing bitmap bit, that its
-  table does not list gives the warning too (a VIC or HDMI VIC above 255 included); a code of the reserved code
-  type still gives neither mode nor warning.
+  table does not list gives the warning too (a VIC or HDMI VIC above 255 included); a code
+  of the reserved code type still gives neither mode nor warning.
+- **`EdidFacts::cta_extension_svds` and `cta_extension_y420_vics`**: how many SVDs and
+  YCbCr 4:2:0 Video Data Block VICs the CTA-861 extension blocks declare, in all, counted by
+  `edid_facts` as the CTA decoder counts them (the 4:2:0 ones with `alloc` only).
 
 ### Fixed
 

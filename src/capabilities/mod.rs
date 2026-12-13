@@ -415,6 +415,13 @@ pub fn capabilities_from_edid_static_with_options<const N: usize, T: EdidSource>
 /// (`:3161`–`:3171`). A descriptor is one when its pixel clock and byte 2 are 0 and byte 3 is
 /// `FDh` (`:3125`–`:3134`), byte 10 is `04h` (CVT support) and byte 15 has bit 4 (CVT
 /// reduced blanking) (`:3203`–`:3216`).
+///
+/// `cta_extension_svds` and `cta_extension_y420_vics` count the VICs every CTA-861 extension
+/// block's collection declares, as piaf's CTA decoder counts them, in all blocks with tag
+/// `0x02`. Linux DRM numbers the VICs of the CTA blocks inside DisplayID extensions after
+/// them: its VIC list holds every CTA-861 extension's Video Data Blocks, then the DisplayID
+/// CTA blocks' (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:5183`–`:5223`, `parse_cta_vdb`
+/// `:6073`–`:6100`), the list a YCbCr 4:2:0 Capability Map's bits index (`:6108`–`:6120`).
 pub fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
     let base = edid.base_block();
     let in_base = base[0x36..0x7E]
@@ -438,11 +445,27 @@ pub fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
         }
         _ => false,
     });
+    // The VICs every CTA-861 extension declares, as its decoder counts them.
+    let mut cta_vics = crate::model::capabilities::CtaVicCounts::default();
+    for ext in edid.extension_blocks().filter(|ext| ext[0] == 0x02) {
+        let counts = cea861::count_vics(ext);
+        cta_vics.svds += counts.svds;
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            cta_vics.y420_vics += counts.y420_vics;
+        }
+    }
+    let saturate = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
     EdidFacts {
         cta_lists_vic_39: edid
             .extension_blocks()
             .any(|ext| ext[0] == 0x02 && collection_lists_vic_39(ext)),
         range_limits_cvt_reduced_blanking: in_base || in_extensions,
+        cta_extension_svds: saturate(cta_vics.svds),
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        cta_extension_y420_vics: saturate(cta_vics.y420_vics),
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        cta_extension_y420_vics: 0,
     }
 }
 
@@ -455,15 +478,13 @@ fn declares_cvt_reduced_blanking(descriptor: &[u8]) -> bool {
 }
 
 fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
-    // As the CTA decoder reads it: an offset of 0 leaves the collection running to the
-    // end of the block, any other offset ends it.
-    let end = match ext[2] as usize {
-        0 => 128,
-        offset => offset.min(128),
+    // As the CTA decoder reads it.
+    let Some(collection) = cea861::data_block_collection(ext) else {
+        return false;
     };
-    let mut i = 4;
-    while i < end {
-        let header = ext[i];
+    let mut i = 0;
+    while i < collection.len() {
+        let header = collection[i];
         // A zero header byte is padding — stop scanning.
         if header == 0 {
             break;
@@ -471,11 +492,11 @@ fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
         let tag = (header >> 5) & 0x07;
         let length = (header & 0x1F) as usize;
         i += 1;
-        if i + length > end {
+        if i + length > collection.len() {
             break;
         }
         if tag == 0x02
-            && ext[i..i + length]
+            && collection[i..i + length]
                 .iter()
                 .any(|&svd| svd == 0x27 || svd == 0xA7)
         {
@@ -1972,6 +1993,39 @@ mod facts_tests {
         bytes[127] = 0u8.wrapping_sub(sum);
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
         assert_eq!(edid_facts(&parsed), EdidFacts::default());
+    }
+
+    /// The VIC pre-count takes every CTA-861 extension, and nothing from a DisplayID
+    /// extension's CTA block: block 1 has a Video Data Block with VICs 16 and 4 (the second
+    /// behind a 00h prefix byte, read as one SVD) and a YCbCr 4:2:0 Video Data Block with VICs
+    /// 96 and 97; block 2 is DisplayID with a CTA block holding VIC 1; block 3 has DTD offset
+    /// 0, so its collection runs to the end of the block, with VIC 2.
+    #[test]
+    fn the_cta_extensions_vics_are_counted() {
+        let mut bytes = [0u8; 512];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 3;
+        let block_1 = [0x02, 0x03, 12, 0, 0x43, 16, 0x00, 4, 0xE3, 0x0E, 96, 97];
+        bytes[128..140].copy_from_slice(&block_1);
+        let did = &mut bytes[256..384];
+        did[..10].copy_from_slice(&[0x70, 0x20, 5, 0, 0, 0x81, 0x00, 2, 0x41, 1]);
+        let sum = did[1..10].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        did[10] = 0u8.wrapping_sub(sum);
+        bytes[384..390].copy_from_slice(&[0x02, 0x03, 0, 0, 0x41, 2]);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+        let facts = edid_facts(&parsed);
+        assert_eq!(facts.cta_extension_svds, 3);
+        let y420 = if cfg!(any(feature = "alloc", feature = "std")) {
+            2
+        } else {
+            0
+        };
+        assert_eq!(facts.cta_extension_y420_vics, y420);
     }
 
     /// A Display Range Limits descriptor declaring CVT support (byte 10 `04h`) and CVT
