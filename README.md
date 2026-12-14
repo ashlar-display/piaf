@@ -211,7 +211,8 @@ use piaf::{capabilities_from_edid, parse_edid, DetailOrder, ExactTiming, Extensi
 let library = ExtensionLibrary::with_standard_handlers();
 let caps = capabilities_from_edid(&parse_edid(bytes, &library)?, &library);
 for group in &caps.mode_groups(&ExactTiming) {
-    // A DTD first, then a declaration with a timing: the entry piaf 0.9 kept.
+    // A DTD first, then a declaration with a timing, then one with a source: piaf 0.9's
+    // ranking (0.9 grouped by its own rule, so its list can differ).
     let mode = group.representative(&DetailOrder);
     println!("{}×{}, declared {} times", mode.width, mode.height, group.len());
 }
