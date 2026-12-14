@@ -266,23 +266,21 @@ fn tile_topology_behavior_variants() {
 }
 
 #[test]
-fn stereo_viewing_mode_variants() {
-    assert_round_trips(StereoViewingMode::FieldSequential);
-    assert_round_trips(StereoViewingMode::SideBySide);
-    assert_round_trips(StereoViewingMode::TopAndBottom);
-    assert_round_trips(StereoViewingMode::RowInterleaved);
-    assert_round_trips(StereoViewingMode::ColumnInterleaved);
-    assert_round_trips(StereoViewingMode::PixelInterleaved);
-    assert_round_trips(StereoViewingMode::Reserved(9));
-}
-
-#[test]
-fn stereo_sync_interface_variants() {
-    assert_round_trips(StereoSyncInterface::DisplayConnector);
-    assert_round_trips(StereoSyncInterface::VesaDin);
-    assert_round_trips(StereoSyncInterface::Infrared);
-    assert_round_trips(StereoSyncInterface::RadioFrequency);
-    assert_round_trips(StereoSyncInterface::Reserved(10));
+fn stereo_viewing_method_variants() {
+    assert_round_trips(StereoViewingMethod::DualInterface {
+        eye: StereoEye::Left,
+        mirroring: DualInterfaceMirroring::TopBottom,
+    });
+    assert_round_trips(StereoViewingMethod::PixelInterleaved { pattern: [0xAA; 8] });
+    for views in [
+        StackedFrameViews::LeftOnTop,
+        StackedFrameViews::Reserved,
+        StackedFrameViews::RightOnTop,
+        StackedFrameViews::NotRead,
+    ] {
+        assert_round_trips(StereoViewingMethod::StackedFrame { views });
+    }
+    assert_round_trips(StereoViewingMethod::Reserved(0x42));
 }
 
 // ---------------------------------------------------------------------------
@@ -344,12 +342,15 @@ fn display_id_tiled_topology_no_bezel() {
 
 #[test]
 fn display_id_stereo_interface_round_trip() {
-    let json = r#"{
-        "viewing_mode": "FieldSequential",
-        "sync_polarity_positive": true,
-        "sync_interface": "VesaDin"
-    }"#;
-    let v: DisplayIdStereoInterface = serde_json::from_str(json).expect("deserialize");
+    let mut v = DisplayIdStereoInterface::new(
+        0x10,
+        StereoTimingScope::ListedTimingCodesOnly,
+        StereoViewingMethod::SideBySide {
+            left_half: StereoEye::Right,
+        },
+    );
+    v.timing_codes
+        .push(StereoTimingCode::new(StereoTimingCodeType::Vic, 16));
     assert_round_trips(v);
 }
 

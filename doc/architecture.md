@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Thirteen options choose between behaviours that are all legitimate; they never
+**Settings.** Eighteen options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -218,6 +218,11 @@ warn.
 | `standard_aspect_00` | `ByVersion`: aspect `00` is 1:1 before EDID 1.3, the standard | `SixteenTen`: 16:10 in every version, as libdisplay-info reads it |
 | `standard_dmt_match` | `ByCode`: a standard timing is its DMT entry by the 2-byte code, the standard | `SizeAndRateReducedWhenSupported`: by size and rate, reduced blanking first when the monitor supports it, as Linux DRM does; `SizeAndRateNormalFirst`: by size and rate, reduced blanking second, as NVIDIA does |
 | `interface_content_protection` | `Bits2To0`: a DisplayID Display Interface block's content protection is bits 2:0, the standard (DisplayID 1.3), as NVIDIA reads it | `Bits3To0`: bits 3:0, as edid-decode reads it |
+| `stereo_dual_interface_eye` | `Bit0Left`: a Stereo Display Interface block's dual interface bit 0 = 1 is the left eye, the standard (DisplayID 1.3, 2.x) | `Bit0Right`: the right eye, as edid-decode reads it |
+| `stereo_stacked_frame` | `Reserved`: stacked frame bit 0 = 1 is reserved, the standard | `RightOnTop`: the top is the right eye, as edid-decode reads it; `NotRead`: no parameter, as NVIDIA keeps the code |
+| `stereo_timing_codes` | `Read`: the timing-code lists are read, the standard | `Ignore`: as NVIDIA does |
+| `stereo_reserved_code_type` | `Keep`: a reserved code type's codes are kept as reserved | `Drop`: as edid-decode drops them |
+| `stereo_blocks` | `Every`: every block, in order, as the standard allows | `LastOnly`: the last of each tag, as NVIDIA keeps it |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no

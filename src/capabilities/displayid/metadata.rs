@@ -21,13 +21,16 @@ use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::manufacture::{ManufactureDate, ManufacturerId, MonitorString};
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::options::{DecodeEnv, DecodeOptions, InterfaceContentProtectionField};
+use crate::model::options::{
+    DecodeEnv, DecodeOptions, InterfaceContentProtectionField, StereoBlocks,
+    StereoDualInterfaceEye, StereoReservedCodeType, StereoStackedFrame, StereoTimingCodes,
+};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::panel::{
-    BacklightType, DisplayIdInterface, DisplayIdStereoInterface, DisplayIdTiledTopology,
-    DisplayTechnology, InterfaceContentProtection, OperatingMode, PhysicalOrientation,
-    PowerSequencing, RotationCapability, ScanDirection, StereoSyncInterface, StereoViewingMode,
-    SubpixelLayout, TileBezelInfo, TileTopologyBehavior, ZeroPixelLocation,
+    BacklightType, DisplayIdInterface, DisplayIdTiledTopology, DisplayTechnology,
+    InterfaceContentProtection, OperatingMode, PhysicalOrientation, PowerSequencing,
+    RotationCapability, ScanDirection, SubpixelLayout, TileBezelInfo, TileTopologyBehavior,
+    ZeroPixelLocation,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::{Arc, Vec};
@@ -40,11 +43,11 @@ use display_types::DisplayIdCapabilities;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use display_types::displayid::{
     Chromaticity12, ChromaticityPoint12, ColorDepthsFull, ColorDepthsSubsampled,
-    CustomColorSpaceEotfCombo, DisplayIdImageSize, DisplayIdStereoInterfaceV2,
+    CustomColorSpaceEotfCombo, DisplayIdImageSize, DisplayIdStereoInterface,
     DisplayIdVendorSpecific, DisplayInterfaceFeatures, DisplayParamsV2,
     DisplayTechnology as V2DisplayTechnology, DualInterfaceMirroring, DynamicTimingRange,
-    ImageSizeUnit, ScanOrientation, StereoEye, StereoTimingCode, StereoTimingCodeType,
-    StereoTimingScopeV2, StereoViewingMethodV2,
+    ImageSizeUnit, ScanOrientation, StackedFrameViews, StereoEye, StereoTimingCode,
+    StereoTimingCodeType, StereoTimingScope, StereoViewingMethod,
 };
 
 /// Decodes a Product Identification Block payload into `caps`.
@@ -481,152 +484,202 @@ pub(super) fn decode_v2_interface_features_block(payload: &[u8], did: &mut Displ
     did.interface_features = Some(features);
 }
 
-/// Decodes a DisplayID 2.x Stereo Display Interface Block payload (tag `0x27`).
-///
-/// Payload layout (DisplayID 2.1a §4.6, variable length):
-/// - Byte 0: Length of the stereo descriptor that follows (in bytes; ≥ 1, includes the
-///   method byte). The full descriptor occupies `payload[1..1 + payload[0]]`.
-/// - Byte 1: Stereo viewing method
-///   - `0x00` Field Sequential
-///   - `0x01` Side-by-Side
-///   - `0x02` Pixel Interleaved
-///   - `0x03` Dual Interface
-///   - `0x04` Multi-View
-///   - `0x05` Stacked Frame
-///   - `0xFF` Proprietary
-///   - other  Reserved (surfaced as [`StereoViewingMethodV2::Reserved`])
-/// - Byte 2 onwards: Method-specific arguments (length depends on method).
-///
-/// The `revision` byte's upper two bits encode the timing scope (see
-/// [`StereoTimingScopeV2::from_revision`]). When the scope indicates inline timing codes,
-/// the payload carries a list of DMT/VIC/HDMI-VIC code records after the stereo descriptor;
-/// those are decoded into [`DisplayIdStereoInterfaceV2::timing_codes`].
-///
-/// The decoded record is stored on `did.stereo_interface_v2`. Payloads shorter than the
-/// declared descriptor length, or with method-specific argument bytes missing, are skipped.
+/// The Stereo Display Interface payload byte holding the method section's length (DisplayID
+/// 1.3 Table 4-63, block offset `03h`; 2.x `27h` the same).
 #[cfg(any(feature = "alloc", feature = "std"))]
-pub(super) fn decode_v2_stereo_interface_block(
-    payload: &[u8],
-    revision: u8,
-    did: &mut DisplayIdCapabilities,
-) {
-    if payload.len() < 2 {
-        return;
-    }
-    let descriptor_len = payload[0] as usize;
-    if descriptor_len < 1 || payload.len() < 1 + descriptor_len {
-        return;
-    }
-    let method_byte = payload[1];
-    let args = &payload[2..1 + descriptor_len];
+const STEREO_METHOD_LEN_BYTE: usize = 0;
+/// The payload byte holding the stereo interface method code (block offset `04h`).
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_METHOD_CODE_BYTE: usize = 1;
+/// The payload byte the method's parameters start at (block offset `05h`).
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_PARAMS_START: usize = 2;
+/// The revision in a Stereo Display Interface block's revision byte: bits 2:0.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_REVISION_MASK: u8 = 0x07;
+/// The revision DisplayID 1.3 defines block `10h` for (Table 4-63).
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_V1_REVISION: u8 = 1;
+/// The revision DisplayID 2.0 and 2.1a define block `27h` for (§4.6).
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_V2_REVISION: u8 = 0;
+/// Stereo interface method codes (DisplayID 1.3 Table 4-65).
+#[cfg(any(feature = "alloc", feature = "std"))]
+mod stereo_method {
+    pub(super) const FIELD_SEQUENTIAL: u8 = 0x00;
+    pub(super) const SIDE_BY_SIDE: u8 = 0x01;
+    pub(super) const PIXEL_INTERLEAVED: u8 = 0x02;
+    pub(super) const DUAL_INTERFACE: u8 = 0x03;
+    pub(super) const MULTI_VIEW: u8 = 0x04;
+    pub(super) const STACKED_FRAME: u8 = 0x05;
+    pub(super) const PROPRIETARY: u8 = 0xFF;
+    /// The pixel interleaved pattern's length (§4.13.4: 8 × 8 pixels, a byte per line).
+    pub(super) const PATTERN_LEN: usize = 8;
+}
+/// Bit 0 of a field sequential, side-by-side, dual interface or stacked frame parameter.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_BIT_0: u8 = 0x01;
+/// Bits 2:1 of the dual interface parameter: the mirroring.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_MIRRORING_SHIFT: u32 = 1;
+/// The mirroring field once shifted.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_MIRRORING_MASK: u8 = 0x03;
+/// Bits 7:6 of a timing-code list's header: the code type.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_CODE_TYPE_SHIFT: u32 = 6;
+/// Bits 4:0 of a timing-code list's header: the number of codes.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const STEREO_CODE_COUNT_MASK: u8 = 0x1F;
 
-    let method = match method_byte {
-        0x00 => {
-            if args.is_empty() {
-                return;
-            }
-            StereoViewingMethodV2::FieldSequential {
-                eye_on_high_half: if (args[0] & 0x01) != 0 {
-                    StereoEye::Right
-                } else {
-                    StereoEye::Left
-                },
-            }
+/// The number of parameter bytes a stereo method has (DisplayID 1.3 Table 4-65), as `options`
+/// read them: a stacked frame's parameter is not read under [`StereoStackedFrame::NotRead`].
+#[cfg(any(feature = "alloc", feature = "std"))]
+fn stereo_param_count(code: u8, options: &DecodeOptions) -> usize {
+    use stereo_method::*;
+    match code {
+        FIELD_SEQUENTIAL | SIDE_BY_SIDE | DUAL_INTERFACE => 1,
+        PIXEL_INTERLEAVED => PATTERN_LEN,
+        MULTI_VIEW => 2,
+        STACKED_FRAME if options.stereo_stacked_frame == StereoStackedFrame::NotRead => 0,
+        STACKED_FRAME => 1,
+        _ => 0,
+    }
+}
+
+/// Decodes a Stereo Display Interface Data Block, DisplayID 1.x tag `0x10` (1.3 §4.13) or 2.x
+/// tag `0x27` (2.0 and 2.1a §4.6), one layout, into `did.stereo_interfaces`.
+///
+/// - A revision (bits 2:0 of `revision`) other than the layout's, 1 for `0x10` and 0 for
+///   `0x27`, gives [`EdidWarning::DisplayIdBlockRevision`]; the block is decoded anyway.
+/// - The method code and its parameters are read at their fixed offsets (payload bytes 1 and
+///   2 on), whatever the method section's length (byte 0) says, as edid-decode (v4l-utils
+///   `d2e8924`, `utils/edid-decode/parse-displayid-block.cpp:916`–`:962`) and NVIDIA's
+///   open-gpu-kernel-modules (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_displayid.c:1188`–
+///   `:1209`) read them. A payload too short for them is skipped with
+///   [`EdidWarning::DisplayIdBlockLength`] (both read past the block there).
+/// - Dual interface and stacked frame bit 0 are read as `options.stereo_dual_interface_eye`
+///   and `options.stereo_stacked_frame` say.
+/// - When bit 6 of `revision` is set, the timing-code lists start after the method section
+///   byte 0 gives, as edid-decode places them (`:963`–`:995`), and are read as
+///   `options.stereo_timing_codes` and `options.stereo_reserved_code_type` say. A list running
+///   past the payload ends them, with [`EdidWarning::DisplayIdBlockLength`].
+/// - The block is added to `did.stereo_interfaces`; under [`StereoBlocks::LastOnly`] it
+///   replaces the earlier blocks of its tag.
+#[cfg(any(feature = "alloc", feature = "std"))]
+pub(super) fn decode_stereo_interface_block(
+    tag: u8,
+    revision: u8,
+    payload: &[u8],
+    caps: &mut DisplayCapabilities,
+    did: &mut DisplayIdCapabilities,
+    options: &DecodeOptions,
+) {
+    use stereo_method::*;
+    let expected_revision = if tag == TAG_STEREO_DISPLAY_INTERFACE {
+        STEREO_V1_REVISION
+    } else {
+        STEREO_V2_REVISION
+    };
+    if revision & STEREO_REVISION_MASK != expected_revision {
+        caps.push_warning(EdidWarning::DisplayIdBlockRevision {
+            tag,
+            revision: revision & STEREO_REVISION_MASK,
+            expected: expected_revision,
+        });
+    }
+    let Some(&code) = payload.get(STEREO_METHOD_CODE_BYTE) else {
+        push_block_length_warning(caps, tag, payload, STEREO_PARAMS_START);
+        return;
+    };
+    let params_end = STEREO_PARAMS_START + stereo_param_count(code, options);
+    let Some(params) = payload.get(STEREO_PARAMS_START..params_end) else {
+        push_block_length_warning(caps, tag, payload, params_end);
+        return;
+    };
+    let bit_0 = |i: usize| params[i] & STEREO_BIT_0 != 0;
+    let eye = |right: bool| {
+        if right {
+            StereoEye::Right
+        } else {
+            StereoEye::Left
         }
-        0x01 => {
-            if args.is_empty() {
-                return;
-            }
-            StereoViewingMethodV2::SideBySide {
-                left_half: if (args[0] & 0x01) != 0 {
-                    StereoEye::Right
-                } else {
-                    StereoEye::Left
-                },
-            }
+    };
+    let method = match code {
+        FIELD_SEQUENTIAL => StereoViewingMethod::FieldSequential {
+            eye_on_high_half: eye(bit_0(0)),
+        },
+        SIDE_BY_SIDE => StereoViewingMethod::SideBySide {
+            left_half: eye(bit_0(0)),
+        },
+        PIXEL_INTERLEAVED => {
+            let mut pattern = [0u8; PATTERN_LEN];
+            pattern.copy_from_slice(params);
+            StereoViewingMethod::PixelInterleaved { pattern }
         }
-        0x02 => {
-            if args.len() < 8 {
-                return;
-            }
-            let mut pattern = [0u8; 8];
-            pattern.copy_from_slice(&args[..8]);
-            StereoViewingMethodV2::PixelInterleaved { pattern }
-        }
-        0x03 => {
-            if args.is_empty() {
-                return;
-            }
-            let eye = if (args[0] & 0x01) != 0 {
-                StereoEye::Right
-            } else {
-                StereoEye::Left
-            };
-            let mirroring = match (args[0] >> 1) & 0x03 {
+        DUAL_INTERFACE => StereoViewingMethod::DualInterface {
+            eye: match options.stereo_dual_interface_eye {
+                StereoDualInterfaceEye::Bit0Right => eye(bit_0(0)),
+                _ => eye(!bit_0(0)),
+            },
+            mirroring: match (params[0] >> STEREO_MIRRORING_SHIFT) & STEREO_MIRRORING_MASK {
                 0b00 => DualInterfaceMirroring::None,
                 0b01 => DualInterfaceMirroring::LeftRight,
                 0b10 => DualInterfaceMirroring::TopBottom,
                 _ => DualInterfaceMirroring::Reserved,
-            };
-            StereoViewingMethodV2::DualInterface { eye, mirroring }
-        }
-        0x04 => {
-            if args.len() < 2 {
-                return;
-            }
-            StereoViewingMethodV2::MultiView {
-                view_count: args[0],
-                interleaving_method_code: args[1],
-            }
-        }
-        0x05 => {
-            if args.is_empty() {
-                return;
-            }
-            StereoViewingMethodV2::StackedFrame {
-                top_half: if (args[0] & 0x01) != 0 {
-                    StereoEye::Right
-                } else {
-                    StereoEye::Left
-                },
-            }
-        }
-        0xFF => StereoViewingMethodV2::Proprietary,
-        other => StereoViewingMethodV2::Reserved(other),
+            },
+        },
+        MULTI_VIEW => StereoViewingMethod::MultiView {
+            view_count: params[0],
+            interleaving_method_code: params[1],
+        },
+        STACKED_FRAME => StereoViewingMethod::StackedFrame {
+            views: match options.stereo_stacked_frame {
+                StereoStackedFrame::NotRead => StackedFrameViews::NotRead,
+                _ if !bit_0(0) => StackedFrameViews::LeftOnTop,
+                StereoStackedFrame::RightOnTop => StackedFrameViews::RightOnTop,
+                _ => StackedFrameViews::Reserved,
+            },
+        },
+        PROPRIETARY => StereoViewingMethod::Proprietary,
+        other => StereoViewingMethod::Reserved(other),
     };
-
-    // 0x27 repurposes bits 7:6 of the data-block revision byte as the timing scope
-    // (in-band field). The remaining bits hold the revision number; only rev 0 is
-    // currently defined and unknown rev numbers are not surfaced as warnings here.
-    let timing_scope = StereoTimingScopeV2::from_revision(revision);
-
-    let mut timing_codes = Vec::new();
-    if timing_scope.has_timing_codes() {
-        let mut remaining = &payload[1 + descriptor_len..];
-        while remaining.len() >= 2 {
-            let header = remaining[0];
-            let num_codes = (header & 0x1F) as usize;
-            let code_type = match header >> 6 {
-                0b00 => StereoTimingCodeType::Dmt,
-                0b01 => StereoTimingCodeType::Vic,
-                0b10 => StereoTimingCodeType::HdmiVic,
-                _ => StereoTimingCodeType::Reserved,
-            };
-            if remaining.len() < 1 + num_codes {
-                break;
+    let mut record =
+        DisplayIdStereoInterface::new(tag, StereoTimingScope::from_revision(revision), method);
+    if record.has_timing_codes() && options.stereo_timing_codes == StereoTimingCodes::Read {
+        let lists_start = 1 + usize::from(payload[STEREO_METHOD_LEN_BYTE]);
+        match payload.get(lists_start..) {
+            None => push_block_length_warning(caps, tag, payload, lists_start),
+            Some(mut rest) => {
+                while let Some((&header, codes)) = rest.split_first() {
+                    let count = usize::from(header & STEREO_CODE_COUNT_MASK);
+                    let Some(list) = codes.get(..count) else {
+                        let needed = payload.len() - codes.len() + count;
+                        push_block_length_warning(caps, tag, payload, needed);
+                        break;
+                    };
+                    let code_type = match header >> STEREO_CODE_TYPE_SHIFT {
+                        0b00 => StereoTimingCodeType::Dmt,
+                        0b01 => StereoTimingCodeType::Vic,
+                        0b10 => StereoTimingCodeType::HdmiVic,
+                        _ => StereoTimingCodeType::Reserved,
+                    };
+                    let dropped = code_type == StereoTimingCodeType::Reserved
+                        && options.stereo_reserved_code_type == StereoReservedCodeType::Drop;
+                    if !dropped {
+                        record
+                            .timing_codes
+                            .extend(list.iter().map(|&c| StereoTimingCode::new(code_type, c)));
+                    }
+                    rest = &codes[count..];
+                }
             }
-            for &code in &remaining[1..1 + num_codes] {
-                timing_codes.push(StereoTimingCode::new(code_type, code));
-            }
-            remaining = &remaining[1 + num_codes..];
         }
     }
-
-    let mut record = DisplayIdStereoInterfaceV2::default();
-    record.timing_scope = timing_scope;
-    record.method = method;
-    record.timing_codes = timing_codes;
-    did.stereo_interface_v2 = Some(record);
+    if options.stereo_blocks == StereoBlocks::LastOnly {
+        did.stereo_interfaces.retain(|block| block.tag != tag);
+    }
+    did.stereo_interfaces.push(record);
 }
 
 /// Decodes a DisplayID 2.x ContainerID Block payload (tag `0x29`).
@@ -1267,7 +1320,8 @@ const CONTENT_PROTECTION_BYTE: usize = 5;
 /// [`DisplayIdInterface::from_bytes`]. A payload of any other length is skipped, as edid-decode
 /// (v4l-utils `d2e8924`, `utils/edid-decode/parse-displayid-block.cpp:821`) and NVIDIA's
 /// open-gpu-kernel-modules (`a4b95f6`, `src/common/modeset/timing/nvt_edidext_displayid.c:1110`)
-/// skip it, with [`EdidWarning::DisplayIdBlockLength`]. Content protection is read as `options.interface_content_protection` says.
+/// skip it, with [`EdidWarning::DisplayIdBlockLength`]. Content protection is read as
+/// `options.interface_content_protection` says.
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub(super) fn decode_display_interface_block(
     payload: &[u8],
@@ -1302,52 +1356,6 @@ pub(super) fn scan_display_interface_block(payload: &[u8], caps: &mut DisplayCap
         if tag == TAG_DISPLAY_INTERFACE && !found {
             found = true;
             decode_display_interface_block(block_payload, caps, &DecodeOptions::new());
-        }
-    });
-}
-
-/// Decodes a Stereo Display Interface Data Block payload into `caps`.
-///
-/// Payload layout (DisplayID 1.3 §4.13, minimum 2 bytes):
-/// - Byte 0 bits 3:0: Stereo viewing mode
-///   0=field sequential, 1=side-by-side, 2=top-and-bottom,
-///   3=row interleaved, 4=column interleaved, 5=pixel interleaved, 6–15=reserved
-/// - Byte 0 bit 4: 3D sync signal polarity (1=positive, 0=negative)
-///   Only meaningful for field sequential mode.
-/// - Byte 0 bits 7:5: Reserved
-/// - Byte 1: Stereo sync interface type (how sync reaches the glasses)
-///   0=via display connector, 1=VESA 3-pin DIN, 2=infrared, 3=RF wireless, 4+=reserved
-///
-/// Payloads shorter than 2 bytes are silently skipped.
-#[cfg(any(feature = "alloc", feature = "std"))]
-pub(super) fn decode_stereo_display_interface_block(
-    payload: &[u8],
-    caps: &mut DisplayCapabilities,
-) {
-    if payload.len() < 2 {
-        return;
-    }
-    let viewing_mode = StereoViewingMode::from_nibble(payload[0]);
-    let sync_polarity_positive = (payload[0] & 0x10) != 0;
-    let sync_interface = StereoSyncInterface::from_byte(payload[1]);
-
-    caps.stereo_interface = Some(DisplayIdStereoInterface::new(
-        viewing_mode,
-        sync_polarity_positive,
-        sync_interface,
-    ));
-}
-
-/// Scans all data blocks in `payload` for a Stereo Display Interface Data Block (tag `0x10`)
-/// and decodes the first one found into `caps`.
-#[cfg(any(feature = "alloc", feature = "std"))]
-#[cfg(test)]
-pub(super) fn scan_stereo_display_interface_block(payload: &[u8], caps: &mut DisplayCapabilities) {
-    let mut found = false;
-    for_each_data_block(payload, |tag, _revision, block_payload| {
-        if tag == TAG_STEREO_DISPLAY_INTERFACE && !found {
-            found = true;
-            decode_stereo_display_interface_block(block_payload, caps);
         }
     });
 }
@@ -1455,7 +1463,6 @@ pub(super) fn scan_all_metadata_blocks(
         let mut found_v2_display_params = false;
         let mut found_v2_dynamic_timing_range = false;
         let mut found_v2_interface_features = false;
-        let mut found_v2_stereo_interface = false;
         let mut found_v2_tiled_topology = false;
         let mut found_v2_container_id = false;
         for_each_data_block(payload, |tag, revision, block_payload| match tag {
@@ -1475,9 +1482,15 @@ pub(super) fn scan_all_metadata_blocks(
                 found_v2_interface_features = true;
                 decode_v2_interface_features_block(block_payload, did);
             }
-            TAG_V2_STEREO_INTERFACE if !found_v2_stereo_interface => {
-                found_v2_stereo_interface = true;
-                decode_v2_stereo_interface_block(block_payload, revision, did);
+            TAG_V2_STEREO_INTERFACE => {
+                decode_stereo_interface_block(
+                    TAG_V2_STEREO_INTERFACE,
+                    revision,
+                    block_payload,
+                    caps,
+                    did,
+                    options,
+                );
             }
             TAG_V2_TILED_TOPOLOGY if !found_v2_tiled_topology => {
                 found_v2_tiled_topology = true;
@@ -1503,10 +1516,9 @@ pub(super) fn scan_all_metadata_blocks(
     let mut found_power_sequencing = false;
     let mut found_transfer_characteristics = false;
     let mut found_display_interface = false;
-    let mut found_stereo_display_interface = false;
     let mut found_tiled_topology = false;
 
-    for_each_data_block(payload, |tag, _revision, block_payload| match tag {
+    for_each_data_block(payload, |tag, revision, block_payload| match tag {
         TAG_PRODUCT_ID if !found_product_id => {
             found_product_id = true;
             decode_product_id_block(block_payload, caps);
@@ -1546,9 +1558,15 @@ pub(super) fn scan_all_metadata_blocks(
             found_display_interface = true;
             decode_display_interface_block(block_payload, caps, options);
         }
-        TAG_STEREO_DISPLAY_INTERFACE if !found_stereo_display_interface => {
-            found_stereo_display_interface = true;
-            decode_stereo_display_interface_block(block_payload, caps);
+        TAG_STEREO_DISPLAY_INTERFACE => {
+            decode_stereo_interface_block(
+                TAG_STEREO_DISPLAY_INTERFACE,
+                revision,
+                block_payload,
+                caps,
+                did,
+                options,
+            );
         }
         TAG_TILED_TOPOLOGY if !found_tiled_topology => {
             found_tiled_topology = true;
@@ -3445,98 +3463,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Stereo Display Interface Data Block (tag 0x10)
-    // -----------------------------------------------------------------------
-
-    fn make_stereo_payload(
-        viewing_mode: u8,    // bits 3:0
-        sync_positive: bool, // bit 4
-        sync_interface: u8,  // byte 1
-    ) -> [u8; 2] {
-        let b0 = (viewing_mode & 0x0F) | if sync_positive { 0x10 } else { 0x00 };
-        [b0, sync_interface]
-    }
-
-    #[test]
-    fn test_stereo_field_sequential_ir() {
-        let payload = make_stereo_payload(0, true, 2); // field seq, positive polarity, IR
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&payload, &mut caps);
-        let s = caps.stereo_interface.expect("should be Some");
-        assert_eq!(s.viewing_mode, StereoViewingMode::FieldSequential);
-        assert!(s.sync_polarity_positive);
-        assert_eq!(s.sync_interface, StereoSyncInterface::Infrared);
-    }
-
-    #[test]
-    fn test_stereo_side_by_side_display_connector() {
-        let payload = make_stereo_payload(1, false, 0);
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&payload, &mut caps);
-        let s = caps.stereo_interface.expect("should be Some");
-        assert_eq!(s.viewing_mode, StereoViewingMode::SideBySide);
-        assert!(!s.sync_polarity_positive);
-        assert_eq!(s.sync_interface, StereoSyncInterface::DisplayConnector);
-    }
-
-    #[test]
-    fn test_stereo_top_and_bottom_vesa_din() {
-        let payload = make_stereo_payload(2, false, 1);
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&payload, &mut caps);
-        let s = caps.stereo_interface.expect("should be Some");
-        assert_eq!(s.viewing_mode, StereoViewingMode::TopAndBottom);
-        assert_eq!(s.sync_interface, StereoSyncInterface::VesaDin);
-    }
-
-    #[test]
-    fn test_stereo_row_interleaved_rf() {
-        let payload = make_stereo_payload(3, false, 3);
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&payload, &mut caps);
-        let s = caps.stereo_interface.expect("should be Some");
-        assert_eq!(s.viewing_mode, StereoViewingMode::RowInterleaved);
-        assert_eq!(s.sync_interface, StereoSyncInterface::RadioFrequency);
-    }
-
-    #[test]
-    fn test_stereo_pixel_interleaved_reserved_sync() {
-        // Pixel interleaved with a reserved sync interface value (e.g. 0x0A)
-        let payload = make_stereo_payload(5, false, 0x0A);
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&payload, &mut caps);
-        let s = caps.stereo_interface.expect("should be Some");
-        assert_eq!(s.viewing_mode, StereoViewingMode::PixelInterleaved);
-        assert_eq!(s.sync_interface, StereoSyncInterface::Reserved(0x0A));
-    }
-
-    #[test]
-    fn test_stereo_reserved_viewing_mode_stored() {
-        // Reserved viewing mode 0x09 should be stored as Reserved(0x09).
-        let payload = make_stereo_payload(0x09, false, 0);
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&payload, &mut caps);
-        let s = caps.stereo_interface.expect("should be Some");
-        assert_eq!(s.viewing_mode, StereoViewingMode::Reserved(0x09));
-    }
-
-    #[test]
-    fn test_stereo_short_payload_skipped() {
-        // Only 1 byte — need at least 2.
-        let payload = [0x00u8];
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&payload, &mut caps);
-        assert_eq!(caps.stereo_interface, None);
-    }
-
-    #[test]
-    fn test_stereo_empty_payload_skipped() {
-        let mut caps = DisplayCapabilities::default();
-        decode_stereo_display_interface_block(&[], &mut caps);
-        assert_eq!(caps.stereo_interface, None);
-    }
-
-    // -----------------------------------------------------------------------
     // Tiled Display Topology Data Block (tag 0x12)
     // -----------------------------------------------------------------------
 
@@ -3751,299 +3677,397 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // V2 Stereo Display Interface Block (tag 0x27)
+    // Stereo Display Interface Data Block (1.x tag 0x10, 2.x tag 0x27)
     // -----------------------------------------------------------------------
 
-    fn make_v2_stereo_payload(method: u8, args: &[u8]) -> Vec<u8> {
-        // payload[0] = descriptor length (1 method byte + args), [1] = method, [2..] = args.
-        let mut v = Vec::with_capacity(2 + args.len());
-        v.push(1 + args.len() as u8);
-        v.push(method);
-        v.extend_from_slice(args);
+    /// A Stereo Display Interface payload (DisplayID 1.3 Table 4-63): the method section's
+    /// length, the method code and its parameters, then `lists`.
+    fn stereo_payload(code: u8, params: &[u8], lists: &[u8]) -> Vec<u8> {
+        let mut p = vec![1 + params.len() as u8, code];
+        p.extend_from_slice(params);
+        p.extend_from_slice(lists);
+        p
+    }
+
+    /// Decodes one stereo block with `options`.
+    fn decode_stereo(
+        tag: u8,
+        revision: u8,
+        payload: &[u8],
+        options: &DecodeOptions,
+    ) -> (DisplayCapabilities, DisplayIdCapabilities) {
+        let mut caps = DisplayCapabilities::default();
+        let mut did = DisplayIdCapabilities::new(0x13, 0);
+        decode_stereo_interface_block(tag, revision, payload, &mut caps, &mut did, options);
+        (caps, did)
+    }
+
+    /// The method a single 1.x block (revision 1) decodes to, with no warning.
+    fn stereo_method(code: u8, params: &[u8], options: &DecodeOptions) -> StereoViewingMethod {
+        let (caps, did) = decode_stereo(0x10, 0x01, &stereo_payload(code, params, &[]), options);
+        assert!(caps.warnings.is_empty(), "no warning");
+        assert_eq!(did.stereo_interfaces.len(), 1);
+        did.stereo_interfaces[0].method
+    }
+
+    fn edid_warnings(caps: &DisplayCapabilities) -> Vec<Option<EdidWarning>> {
+        caps.warnings
+            .iter()
+            .map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+            .collect()
+    }
+
+    /// Each method and parameter as DisplayID 1.3 §4.13.2–§4.13.8 define them.
+    #[test]
+    fn test_stereo_methods_as_the_standard() {
+        let o = DecodeOptions::new();
+        use StereoEye::{Left, Right};
+        let cases = [
+            (
+                0x00,
+                vec![0x01],
+                StereoViewingMethod::FieldSequential {
+                    eye_on_high_half: Right,
+                },
+            ),
+            (
+                0x00,
+                vec![0x00],
+                StereoViewingMethod::FieldSequential {
+                    eye_on_high_half: Left,
+                },
+            ),
+            (
+                0x01,
+                vec![0x00],
+                StereoViewingMethod::SideBySide { left_half: Left },
+            ),
+            (
+                0x01,
+                vec![0x01],
+                StereoViewingMethod::SideBySide { left_half: Right },
+            ),
+            (
+                0x02,
+                vec![0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00],
+                StereoViewingMethod::PixelInterleaved {
+                    pattern: [0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00, 0xFF, 0x00],
+                },
+            ),
+            // Dual interface bit 0: 1 = this interface carries the left-eye view.
+            (
+                0x03,
+                vec![0x01],
+                StereoViewingMethod::DualInterface {
+                    eye: Left,
+                    mirroring: DualInterfaceMirroring::None,
+                },
+            ),
+            (
+                0x03,
+                vec![0x04],
+                StereoViewingMethod::DualInterface {
+                    eye: Right,
+                    mirroring: DualInterfaceMirroring::TopBottom,
+                },
+            ),
+            (
+                0x04,
+                vec![3, 0x42],
+                StereoViewingMethod::MultiView {
+                    view_count: 3,
+                    interleaving_method_code: 0x42,
+                },
+            ),
+            (
+                0x05,
+                vec![0x00],
+                StereoViewingMethod::StackedFrame {
+                    views: StackedFrameViews::LeftOnTop,
+                },
+            ),
+            // Stacked frame bit 0 = 1 is reserved.
+            (
+                0x05,
+                vec![0x01],
+                StereoViewingMethod::StackedFrame {
+                    views: StackedFrameViews::Reserved,
+                },
+            ),
+            (0xFF, vec![], StereoViewingMethod::Proprietary),
+            (0x42, vec![], StereoViewingMethod::Reserved(0x42)),
+        ];
+        for (code, params, method) in cases {
+            assert_eq!(
+                stereo_method(code, &params, &o),
+                method,
+                "{code:#04x} {params:?}"
+            );
+        }
+    }
+
+    /// `Bit0Right` reads dual interface bit 0 = 1 as the right eye, as edid-decode does.
+    #[test]
+    fn test_stereo_dual_interface_eye_setting() {
+        let o =
+            DecodeOptions::new().with_stereo_dual_interface_eye(StereoDualInterfaceEye::Bit0Right);
+        assert_eq!(
+            stereo_method(0x03, &[0x01], &o),
+            StereoViewingMethod::DualInterface {
+                eye: StereoEye::Right,
+                mirroring: DualInterfaceMirroring::None,
+            }
+        );
+    }
+
+    /// `RightOnTop` reads stacked frame bit 0 = 1 as edid-decode does; `NotRead` reads no
+    /// parameter, as NVIDIA keeps the code alone, so a block without one decodes too.
+    #[test]
+    fn test_stereo_stacked_frame_settings() {
+        let views = |o: &DecodeOptions, params: &[u8]| match stereo_method(0x05, params, o) {
+            StereoViewingMethod::StackedFrame { views } => views,
+            other => panic!("{other:?}"),
+        };
+        let right = DecodeOptions::new().with_stereo_stacked_frame(StereoStackedFrame::RightOnTop);
+        assert_eq!(views(&right, &[0x01]), StackedFrameViews::RightOnTop);
+        assert_eq!(views(&right, &[0x00]), StackedFrameViews::LeftOnTop);
+        let not_read = DecodeOptions::new().with_stereo_stacked_frame(StereoStackedFrame::NotRead);
+        assert_eq!(views(&not_read, &[0x00]), StackedFrameViews::NotRead);
+        assert_eq!(views(&not_read, &[]), StackedFrameViews::NotRead);
+    }
+
+    /// The method code and parameters are read at their fixed offsets, whatever the method
+    /// section's length says, as edid-decode and NVIDIA read them.
+    #[test]
+    fn test_stereo_parameters_at_fixed_offsets() {
+        // Byte 0 says the section is the code alone; the parameter is read anyway.
+        let (caps, did) = decode_stereo(0x10, 0x01, &[0x01, 0x00, 0x01], &DecodeOptions::new());
+        assert!(caps.warnings.is_empty());
+        assert_eq!(
+            did.stereo_interfaces[0].method,
+            StereoViewingMethod::FieldSequential {
+                eye_on_high_half: StereoEye::Right
+            }
+        );
+    }
+
+    /// A payload too short for its method's parameters is skipped with a length warning.
+    #[test]
+    fn test_stereo_short_payload_skipped_with_warning() {
+        let o = DecodeOptions::new();
+        for (payload, needed) in [(vec![], 2), (vec![0x01], 2), (vec![0x09, 0x02, 0xFF], 10)] {
+            let (caps, did) = decode_stereo(0x10, 0x01, &payload, &o);
+            assert!(did.stereo_interfaces.is_empty(), "{payload:?}");
+            let expected = EdidWarning::DisplayIdBlockLength {
+                tag: 0x10,
+                length: payload.len() as u8,
+                expected: needed,
+            };
+            assert_eq!(edid_warnings(&caps), [Some(expected)], "{payload:?}");
+        }
+    }
+
+    /// The revision is bits 2:0: 1 for `0x10`, 0 for `0x27`; another warns, and the block
+    /// is decoded anyway. The timing support bits 7:6 are not the revision.
+    #[test]
+    fn test_stereo_revision_warning() {
+        let o = DecodeOptions::new();
+        let payload = stereo_payload(0x01, &[0x00], &[]);
+        for (tag, revision, warning) in [
+            (0x10, 0x01, None),
+            (0x10, 0x81, None),
+            (0x27, 0x80, None),
+            (0x10, 0x00, Some((0, 1))),
+            (0x27, 0x01, Some((1, 0))),
+        ] {
+            let (caps, did) = decode_stereo(tag, revision, &payload, &o);
+            assert_eq!(did.stereo_interfaces.len(), 1);
+            let expected: Vec<_> = warning
+                .map(|(revision, expected)| {
+                    Some(EdidWarning::DisplayIdBlockRevision {
+                        tag,
+                        revision,
+                        expected,
+                    })
+                })
+                .into_iter()
+                .collect();
+            assert_eq!(edid_warnings(&caps), expected, "{tag:#04x} {revision:#04x}");
+        }
+    }
+
+    /// With bit 6 set, the timing-code lists start after the method section byte 0 gives
+    /// (here one byte past the parameter); each list is a header (type in bits 7:6, count in
+    /// bits 4:0) and its codes.
+    #[test]
+    fn test_stereo_timing_codes_read_after_the_method_section() {
+        let mut payload = vec![0x03, 0x00, 0x00, 0xEE]; // section: code, parameter, one more
+        payload.extend_from_slice(&[0x42, 16, 4, 0x01, 0x52, 0x81, 1]);
+        let (caps, did) = decode_stereo(0x10, 0x41, &payload, &DecodeOptions::new());
+        assert!(caps.warnings.is_empty());
+        let block = &did.stereo_interfaces[0];
+        assert_eq!(
+            block.timing_scope,
+            StereoTimingScope::ExplicitAndListedTimings
+        );
+        let codes: Vec<_> = block
+            .timing_codes
+            .iter()
+            .map(|c| (c.code_type, c.code))
+            .collect();
+        assert_eq!(
+            codes,
+            [
+                (StereoTimingCodeType::Vic, 16),
+                (StereoTimingCodeType::Vic, 4),
+                (StereoTimingCodeType::Dmt, 0x52),
+                (StereoTimingCodeType::HdmiVic, 1),
+            ]
+        );
+    }
+
+    /// Without bit 6 the bytes after the method section are not lists; with `Ignore` the
+    /// lists are not read.
+    #[test]
+    fn test_stereo_timing_codes_not_read() {
+        let payload = stereo_payload(0x00, &[0x00], &[0x41, 16]);
+        let (_, did) = decode_stereo(0x10, 0x81, &payload, &DecodeOptions::new());
+        assert!(did.stereo_interfaces[0].timing_codes.is_empty());
+        let ignore = DecodeOptions::new().with_stereo_timing_codes(StereoTimingCodes::Ignore);
+        let (_, did) = decode_stereo(0x10, 0xC1, &payload, &ignore);
+        assert!(did.stereo_interfaces[0].timing_codes.is_empty());
+    }
+
+    /// A reserved code type's codes are kept as reserved, or dropped with `Drop`.
+    #[test]
+    fn test_stereo_reserved_code_type_setting() {
+        let payload = stereo_payload(0x00, &[0x00], &[0xC1, 7, 0x41, 16]);
+        let (_, did) = decode_stereo(0x10, 0xC1, &payload, &DecodeOptions::new());
+        let codes: Vec<_> = did.stereo_interfaces[0]
+            .timing_codes
+            .iter()
+            .map(|c| c.code_type)
+            .collect();
+        assert_eq!(
+            codes,
+            [StereoTimingCodeType::Reserved, StereoTimingCodeType::Vic]
+        );
+        let drop =
+            DecodeOptions::new().with_stereo_reserved_code_type(StereoReservedCodeType::Drop);
+        let (_, did) = decode_stereo(0x10, 0xC1, &payload, &drop);
+        let codes: Vec<_> = did.stereo_interfaces[0]
+            .timing_codes
+            .iter()
+            .map(|c| c.code_type)
+            .collect();
+        assert_eq!(codes, [StereoTimingCodeType::Vic]);
+    }
+
+    /// A list running past the payload ends the lists with a length warning; the block and
+    /// the codes before it are kept. Lists starting past the payload give the same warning.
+    #[test]
+    fn test_stereo_timing_codes_past_the_end() {
+        let o = DecodeOptions::new();
+        let payload = stereo_payload(0x00, &[0x00], &[0x41, 16, 0x43, 4]);
+        let (caps, did) = decode_stereo(0x10, 0xC1, &payload, &o);
+        assert_eq!(did.stereo_interfaces[0].timing_codes.len(), 1);
+        let expected = EdidWarning::DisplayIdBlockLength {
+            tag: 0x10,
+            length: 7,
+            expected: 9,
+        };
+        assert_eq!(edid_warnings(&caps), [Some(expected)]);
+
+        let (caps, did) = decode_stereo(0x10, 0xC1, &[0x09, 0x00, 0x00], &o);
+        assert!(did.stereo_interfaces[0].timing_codes.is_empty());
+        let expected = EdidWarning::DisplayIdBlockLength {
+            tag: 0x10,
+            length: 3,
+            expected: 10,
+        };
+        assert_eq!(edid_warnings(&caps), [Some(expected)]);
+    }
+
+    /// A stereo block with its header (tag, revision, payload length).
+    fn stereo_block(tag: u8, revision: u8, payload: &[u8]) -> Vec<u8> {
+        let mut v = vec![tag, revision, payload.len() as u8];
+        v.extend_from_slice(payload);
         v
     }
 
+    /// `0x10` in a 1.x section and `0x27` in a 2.x section decode alike, each with its tag;
+    /// neither tag is decoded in the other version's section.
     #[test]
-    fn test_v2_stereo_field_sequential() {
-        let p = make_v2_stereo_payload(0x00, &[0x01]); // polarity bit set
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(r.timing_scope, StereoTimingScopeV2::ExplicitTimingsOnly);
-        assert!(matches!(
-            r.method,
-            StereoViewingMethodV2::FieldSequential {
-                eye_on_high_half: StereoEye::Right
-            }
-        ));
-    }
-
-    #[test]
-    fn test_v2_stereo_side_by_side_left_eye_in_left_half() {
-        let p = make_v2_stereo_payload(0x01, &[0x00]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::SideBySide {
-                left_half: StereoEye::Left
-            }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_side_by_side_right_eye_in_left_half() {
-        let p = make_v2_stereo_payload(0x01, &[0x01]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::SideBySide {
-                left_half: StereoEye::Right
-            }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_pixel_interleaved() {
-        let pattern = [0xAA, 0x55, 0xF0, 0x0F, 0xCC, 0x33, 0xFF, 0x00];
-        let p = make_v2_stereo_payload(0x02, &pattern);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::PixelInterleaved { pattern }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_dual_interface_left_no_mirror() {
-        let p = make_v2_stereo_payload(0x03, &[0x00]); // eye=L, mirror=00
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::DualInterface {
-                eye: StereoEye::Left,
-                mirroring: DualInterfaceMirroring::None
-            }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_dual_interface_right_top_bottom_mirror() {
-        // bit0=1 (Right), bits2:1=10 (TopBottom)
-        let p = make_v2_stereo_payload(0x03, &[0b0000_0101]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::DualInterface {
-                eye: StereoEye::Right,
-                mirroring: DualInterfaceMirroring::TopBottom
-            }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_multi_view() {
-        let p = make_v2_stereo_payload(0x04, &[8, 0x42]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::MultiView {
-                view_count: 8,
-                interleaving_method_code: 0x42
-            }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_stacked_frame_top_is_right() {
-        let p = make_v2_stereo_payload(0x05, &[0x01]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::StackedFrame {
-                top_half: StereoEye::Right
-            }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_proprietary() {
-        let p = make_v2_stereo_payload(0xFF, &[]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(r.method, StereoViewingMethodV2::Proprietary);
-    }
-
-    #[test]
-    fn test_v2_stereo_reserved_method() {
-        let p = make_v2_stereo_payload(0x42, &[0x00]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(r.method, StereoViewingMethodV2::Reserved(0x42));
-    }
-
-    #[test]
-    fn test_v2_stereo_timing_scope_decoded_from_revision() {
-        // Revision bits 7:6 = 0b11 → ListedTimingCodesOnly
-        let p = make_v2_stereo_payload(0x00, &[0x00]);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0b1100_0000, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(r.timing_scope, StereoTimingScopeV2::ListedTimingCodesOnly);
-        assert!(r.has_timing_codes());
-    }
-
-    #[test]
-    fn test_v2_stereo_short_payload_skipped() {
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&[0x02], 0x00, &mut did);
-        assert!(did.stereo_interface_v2.is_none());
-    }
-
-    #[test]
-    fn test_v2_stereo_method_args_truncated_skipped() {
-        // method 0x02 (pixel interleaved) needs 8 arg bytes; descriptor claims 9 bytes total
-        // but payload only carries 4. Decoder must skip without panicking.
-        let p = vec![0x09, 0x02, 0xAA, 0x55, 0xF0]; // 1 + 1 + 3 args, claim 9
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        assert!(did.stereo_interface_v2.is_none());
-    }
-
-    #[test]
-    fn test_v2_stereo_dispatched_only_for_v2_section() {
-        let body = make_v2_stereo_payload(0x01, &[0x00]);
-        let mut block_payload = Vec::new();
-        block_payload.push(TAG_V2_STEREO_INTERFACE);
-        block_payload.push(0x00); // revision
-        block_payload.push(body.len() as u8);
-        block_payload.extend_from_slice(&body);
-
-        // V1 section: must not decode.
-        let mut caps_v1 = DisplayCapabilities::default();
-        let mut did_v1 = DisplayIdCapabilities::new(0x13, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            0x13,
-            &mut caps_v1,
-            &mut did_v1,
-            &DecodeOptions::new(),
-        );
-        assert!(did_v1.stereo_interface_v2.is_none());
-
-        // V2 section: decoder runs.
-        let mut caps_v2 = DisplayCapabilities::default();
-        let mut did_v2 = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &block_payload,
-            DISPLAYID_V2,
-            &mut caps_v2,
-            &mut did_v2,
-            &DecodeOptions::new(),
-        );
-        let r = did_v2.stereo_interface_v2.unwrap();
-        assert_eq!(
-            r.method,
-            StereoViewingMethodV2::SideBySide {
-                left_half: StereoEye::Left
-            }
-        );
-    }
-
-    #[test]
-    fn test_v2_stereo_first_wins() {
-        let first = make_v2_stereo_payload(0x01, &[0x00]); // SideBySide left=L
-        let second = make_v2_stereo_payload(0x05, &[0x01]); // StackedFrame top=R
-        let mut payload = Vec::new();
-        for body in [first, second] {
-            payload.push(TAG_V2_STEREO_INTERFACE);
-            payload.push(0x00);
-            payload.push(body.len() as u8);
-            payload.extend_from_slice(&body);
+    fn test_stereo_both_tags_through_the_dispatch() {
+        let payload = stereo_payload(0x03, &[0x01], &[]);
+        let o = DecodeOptions::new();
+        for (version, tag, other, revision) in [
+            (
+                0x13,
+                TAG_STEREO_DISPLAY_INTERFACE,
+                TAG_V2_STEREO_INTERFACE,
+                0x01,
+            ),
+            (
+                DISPLAYID_V2,
+                TAG_V2_STEREO_INTERFACE,
+                TAG_STEREO_DISPLAY_INTERFACE,
+                0x00,
+            ),
+        ] {
+            let section = [
+                stereo_block(tag, revision, &payload),
+                stereo_block(other, revision, &payload),
+            ]
+            .concat();
+            let mut caps = DisplayCapabilities::default();
+            let mut did = DisplayIdCapabilities::new(version, 0);
+            scan_all_metadata_blocks(&section, version, &mut caps, &mut did, &o);
+            assert_eq!(did.stereo_interfaces.len(), 1, "{version:#04x}");
+            assert_eq!(did.stereo_interfaces[0].tag, tag);
+            assert_eq!(
+                did.stereo_interfaces[0].method,
+                StereoViewingMethod::DualInterface {
+                    eye: StereoEye::Left,
+                    mirroring: DualInterfaceMirroring::None,
+                }
+            );
         }
-        let mut caps = DisplayCapabilities::default();
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        scan_all_metadata_blocks(
-            &payload,
-            DISPLAYID_V2,
-            &mut caps,
-            &mut did,
-            &DecodeOptions::new(),
+    }
+
+    /// Every block is kept in order (DisplayID 1.3 allows several); `LastOnly` keeps the last,
+    /// as NVIDIA does.
+    #[test]
+    fn test_stereo_blocks_setting() {
+        let section = [
+            stereo_block(0x10, 0x01, &stereo_payload(0x01, &[0x00], &[])),
+            stereo_block(0x10, 0x01, &stereo_payload(0xFF, &[], &[])),
+        ]
+        .concat();
+        let methods = |o: &DecodeOptions| {
+            let mut caps = DisplayCapabilities::default();
+            let mut did = DisplayIdCapabilities::new(0x13, 0);
+            scan_all_metadata_blocks(&section, 0x13, &mut caps, &mut did, o);
+            did.stereo_interfaces
+                .iter()
+                .map(|b| b.method)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            methods(&DecodeOptions::new()),
+            [
+                StereoViewingMethod::SideBySide {
+                    left_half: StereoEye::Left
+                },
+                StereoViewingMethod::Proprietary,
+            ]
         );
-        let r = did.stereo_interface_v2.unwrap();
-        assert!(matches!(r.method, StereoViewingMethodV2::SideBySide { .. }));
+        let last = DecodeOptions::new().with_stereo_blocks(StereoBlocks::LastOnly);
+        assert_eq!(methods(&last), [StereoViewingMethod::Proprietary]);
     }
 
     // -----------------------------------------------------------------------
     // V2 ContainerID Block (tag 0x29)
-    #[test]
-    fn test_v2_stereo_timing_codes_decoded() {
-        // ListedTimingCodesOnly scope (revision bits 7:6 = 0b11).
-        // Stereo descriptor: method 0x00 (FieldSequential), arg 0x01.
-        // Timing codes: one record with type=VIC (0b01), count=2, codes [97, 32].
-        let descriptor_len = 2u8; // method byte + 1 arg
-        let mut p = vec![descriptor_len, 0x00, 0x01]; // descriptor
-        // Header: bits 7:6 = 0b01 (VIC), bits 4:0 = 2 (count)
-        p.push((0b01 << 6) | 2);
-        p.push(97);
-        p.push(32);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0b1100_0000, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(r.timing_scope, StereoTimingScopeV2::ListedTimingCodesOnly);
-        assert_eq!(r.timing_codes.len(), 2);
-        assert_eq!(r.timing_codes[0].code_type, StereoTimingCodeType::Vic);
-        assert_eq!(r.timing_codes[0].code, 97);
-        assert_eq!(r.timing_codes[1].code, 32);
-    }
-
-    #[test]
-    fn test_v2_stereo_timing_codes_multiple_records() {
-        // Two records: one DMT (code 0x09), one HDMI VIC (code 1).
-        let descriptor_len = 1u8;
-        let mut p = vec![descriptor_len, 0xFF]; // Proprietary method, no args
-        p.push(1); // DMT (0b00 << 6), count=1
-        p.push(0x09);
-        p.push((0b10 << 6) | 1); // HDMI VIC, count=1
-        p.push(1);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0b0100_0000, &mut did); // ExplicitAndListedTimings
-        let r = did.stereo_interface_v2.unwrap();
-        assert_eq!(r.timing_codes.len(), 2);
-        assert_eq!(r.timing_codes[0].code_type, StereoTimingCodeType::Dmt);
-        assert_eq!(r.timing_codes[0].code, 0x09);
-        assert_eq!(r.timing_codes[1].code_type, StereoTimingCodeType::HdmiVic);
-        assert_eq!(r.timing_codes[1].code, 1);
-    }
-
-    #[test]
-    fn test_v2_stereo_no_timing_codes_when_scope_excludes_them() {
-        // ExplicitTimingsOnly (revision 0x00): no timing-code list even if bytes follow.
-        let descriptor_len = 1u8;
-        let mut p = vec![descriptor_len, 0xFF]; // Proprietary
-        p.push(0x41); // would be a record header if codes were parsed
-        p.push(99);
-        let mut did = DisplayIdCapabilities::new(0x20, 0);
-        decode_v2_stereo_interface_block(&p, 0x00, &mut did);
-        let r = did.stereo_interface_v2.unwrap();
-        assert!(r.timing_codes.is_empty());
-    }
-
     // -----------------------------------------------------------------------
 
     const SAMPLE_UUID: [u8; 16] = [
@@ -4395,20 +4419,6 @@ mod tests {
         assert_eq!(
             caps.display_id_interface.unwrap().interface_type,
             DisplayInterfaceType::DisplayPort,
-        );
-    }
-
-    #[test]
-    fn test_scan_stereo_display_interface_first_wins() {
-        // byte 0 bits 3:0: 0x0 = FieldSequential, 0x1 = SideBySide. Payload must be >= 2 bytes.
-        let first = make_block(0x10, &[0x00, 0x00]); // FieldSequential
-        let second = make_block(0x10, &[0x01, 0x00]); // SideBySide
-        let payload = [first, second].concat();
-        let mut caps = DisplayCapabilities::default();
-        scan_stereo_display_interface_block(&payload, &mut caps);
-        assert_eq!(
-            caps.stereo_interface.unwrap().viewing_mode,
-            StereoViewingMode::FieldSequential,
         );
     }
 

@@ -233,10 +233,10 @@ impl ModeSink for DisplayCapabilities {
 ///
 /// # Stack size
 ///
-/// Each mode slot takes 64 bytes, and the other fields about 590 bytes on a 32-bit target
-/// (670 on a 64-bit one), [`timing_bits`][Self::timing_bits] 104 of them: at
-/// `MAX_MODES = 64` this struct is about 4.6 KB (4,688 bytes on `thumbv7em-none-eabi`,
-/// 4,768 on x86-64). On targets with very limited stack
+/// Each mode slot takes 64 bytes, and the other fields about 616 bytes on a 32-bit target
+/// (696 on a 64-bit one), [`timing_bits`][Self::timing_bits] 104 of them: at
+/// `MAX_MODES = 64` this struct is about 4.6 KB (4,712 bytes on `thumbv7em-none-eabi`,
+/// 4,792 on x86-64). On targets with very limited stack
 /// space, consider placing the value in a `static mut` or a statically-allocated buffer
 /// rather than on the stack.
 #[non_exhaustive]
@@ -326,7 +326,7 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     pub display_id_interface: Option<crate::model::panel::DisplayIdInterface>,
     /// Stereo display interface parameters from DisplayID 0x10.
     /// `None` when the Stereo Display Interface Data Block is absent.
-    pub stereo_interface: Option<crate::model::panel::DisplayIdStereoInterface>,
+    pub stereo_interface: Option<display_types::DisplayIdStereoInterface>,
     /// Tiled display topology from DisplayID 0x12.
     /// `None` when the Tiled Display Topology Data Block is absent.
     pub tiled_topology: Option<crate::model::panel::DisplayIdTiledTopology>,

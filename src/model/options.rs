@@ -53,6 +53,16 @@ pub struct DecodeOptions {
     /// Which bits of a DisplayID Display Interface Data Block's content protection byte are
     /// read.
     pub interface_content_protection: InterfaceContentProtectionField,
+    /// Which eye bit 0 of a Stereo Display Interface block's dual interface parameter names.
+    pub stereo_dual_interface_eye: StereoDualInterfaceEye,
+    /// How a Stereo Display Interface block's stacked frame parameter is read.
+    pub stereo_stacked_frame: StereoStackedFrame,
+    /// Whether a Stereo Display Interface block's timing-code lists are read.
+    pub stereo_timing_codes: StereoTimingCodes,
+    /// Whether the codes of a reserved code type in a Stereo Display Interface block are kept.
+    pub stereo_reserved_code_type: StereoReservedCodeType,
+    /// Which Stereo Display Interface blocks are kept.
+    pub stereo_blocks: StereoBlocks,
 }
 
 impl DecodeOptions {
@@ -76,6 +86,11 @@ impl DecodeOptions {
             standard_aspect_00: StandardAspect00::ByVersion,
             standard_dmt_match: StandardDmtMatch::ByCode,
             interface_content_protection: InterfaceContentProtectionField::Bits2To0,
+            stereo_dual_interface_eye: StereoDualInterfaceEye::Bit0Left,
+            stereo_stacked_frame: StereoStackedFrame::Reserved,
+            stereo_timing_codes: StereoTimingCodes::Read,
+            stereo_reserved_code_type: StereoReservedCodeType::Keep,
+            stereo_blocks: StereoBlocks::Every,
         }
     }
 
@@ -86,6 +101,38 @@ impl DecodeOptions {
         setting: InterfaceContentProtectionField,
     ) -> Self {
         self.interface_content_protection = setting;
+        self
+    }
+
+    /// Sets which eye a stereo dual interface parameter's bit 0 names, returning the updated
+    /// options.
+    pub const fn with_stereo_dual_interface_eye(mut self, setting: StereoDualInterfaceEye) -> Self {
+        self.stereo_dual_interface_eye = setting;
+        self
+    }
+
+    /// Sets how a stereo stacked frame parameter is read, returning the updated options.
+    pub const fn with_stereo_stacked_frame(mut self, setting: StereoStackedFrame) -> Self {
+        self.stereo_stacked_frame = setting;
+        self
+    }
+
+    /// Sets whether stereo timing-code lists are read, returning the updated options.
+    pub const fn with_stereo_timing_codes(mut self, setting: StereoTimingCodes) -> Self {
+        self.stereo_timing_codes = setting;
+        self
+    }
+
+    /// Sets whether a reserved stereo timing-code type's codes are kept, returning the updated
+    /// options.
+    pub const fn with_stereo_reserved_code_type(mut self, setting: StereoReservedCodeType) -> Self {
+        self.stereo_reserved_code_type = setting;
+        self
+    }
+
+    /// Sets which Stereo Display Interface blocks are kept, returning the updated options.
+    pub const fn with_stereo_blocks(mut self, setting: StereoBlocks) -> Self {
+        self.stereo_blocks = setting;
         self
     }
 
@@ -600,6 +647,93 @@ pub enum InterfaceContentProtectionField {
 impl InterfaceContentProtectionField {
     /// The field [`Bits3To0`][Self::Bits3To0] reads.
     pub(crate) const BITS_3_TO_0_MASK: u8 = 0x0F;
+}
+
+/// Which eye bit 0 of a Stereo Display Interface block's dual interface parameter names
+/// (DisplayID 1.3 §4.13.5; 2.0 Table 4-33 and 2.1a Table 4-36 the same).
+///
+/// A setting: it never warns. NVIDIA keeps the bit without naming an eye
+/// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_displayid.c:1204`).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StereoDualInterfaceEye {
+    /// 1 = this interface carries the left-eye view, 0 = the right, as the standard defines it.
+    #[default]
+    Bit0Left,
+    /// 1 = the right-eye view, 0 = the left, as edid-decode reads it (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:938`–`:939`).
+    Bit0Right,
+}
+
+/// How bit 0 of a Stereo Display Interface block's stacked frame parameter is read (DisplayID
+/// 1.3 §4.13.7: 0 = the top is the left-eye view, 1 reserved; 2.0 Table 4-35 and 2.1a Table
+/// 4-38 the same).
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StereoStackedFrame {
+    /// 1 is [`StackedFrameViews::Reserved`](display_types::StackedFrameViews::Reserved), as the
+    /// standard reserves it.
+    #[default]
+    Reserved,
+    /// 1 is [`RightOnTop`](display_types::StackedFrameViews::RightOnTop), as edid-decode reads
+    /// it (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-displayid-block.cpp:953`–`:954`).
+    RightOnTop,
+    /// The parameter is not read ([`NotRead`](display_types::StackedFrameViews::NotRead)): NVIDIA
+    /// open-gpu-kernel-modules keeps the method code without it (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edidext_displayid.c:1190`, no case for `05h` in
+    /// `:1191`–`:1214`).
+    NotRead,
+}
+
+/// Whether a Stereo Display Interface block's timing-code lists are read (DisplayID 1.3
+/// Table 4-63: present when bit 6 of the revision byte is set).
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StereoTimingCodes {
+    /// Read, as the standard defines them and edid-decode reads them (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:963`–`:995`).
+    #[default]
+    Read,
+    /// Not read, as NVIDIA open-gpu-kernel-modules does not read them (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edidext_displayid.c:1176`–`:1217`).
+    Ignore,
+}
+
+/// Whether the codes of a stereo timing-code list whose type is reserved (bits 7:6 = `11b`)
+/// are kept.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StereoReservedCodeType {
+    /// Kept, with
+    /// [`StereoTimingCodeType::Reserved`](display_types::StereoTimingCodeType::Reserved).
+    #[default]
+    Keep,
+    /// Dropped, as edid-decode prints none of them (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:976`–`:991`).
+    Drop,
+}
+
+/// Which Stereo Display Interface blocks are kept (DisplayID 1.3 §4.13 allows several).
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StereoBlocks {
+    /// Every block, in order, as the standard allows and edid-decode decodes them.
+    #[default]
+    Every,
+    /// The last block of each tag only, as NVIDIA keeps it: each block overwrites the one
+    /// before (NVIDIA open-gpu-kernel-modules `a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edidext_displayid.c:225`–`:256`, `:1190`). Where the last
+    /// block's method has no case there, NVIDIA keeps the parameters of an earlier block; piaf
+    /// keeps none.
+    LastOnly,
 }
 
 /// Facts about an EDID that decoders need before they reach the block that carries them.

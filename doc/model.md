@@ -117,7 +117,6 @@ pub struct DisplayCapabilities {
     pub power_sequencing: Option<PowerSequencing>,
     pub transfer_characteristic: Option<DisplayIdTransferCharacteristic>, // alloc/std only
     pub display_id_interface: Option<DisplayIdInterface>,
-    pub stereo_interface: Option<DisplayIdStereoInterface>,
     pub tiled_topology: Option<DisplayIdTiledTopology>,
     // Diagnostics and extension data (alloc/std only):
     pub warnings: Vec<ParseWarning>,

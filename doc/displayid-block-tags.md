@@ -482,37 +482,42 @@ types. A payload of any other length is skipped, as edid-decode and NVIDIA skip 
 
 ### Stereo Display Interface Data Block (`0x10`)
 
-Describes how stereoscopic 3D content is encoded and how the sync signal is delivered to
-active-shutter glasses.
+DisplayID 1.3 §4.13: how stereo image pairs are sent to the display. DisplayID 2.x's block
+`0x27` has the same layout and is decoded by the same function
+([DisplayID 2.x](./displayid-2x.md#stereo-display-interface-block-0x27)).
 
 ```
 Byte  0:     Block tag (0x10)
-Byte  1:     Revision (0x00)
-Byte  2:     Payload length (minimum 2 bytes)
+Byte  1:     Revision [2:0] (1); 3D stereo timing support [7:6] (Table 4-64):
+               00 timings that report 3D, 01 those and the codes listed here,
+               10 all listed timings, 11 only the codes listed here
+Byte  2:     Payload length
 
-Per payload:
-  Byte 0 bits 3:0: Stereo viewing mode
-                   0 = field sequential (alternating frames, requires glasses sync)
-                   1 = side-by-side (left/right packed horizontally at half width)
-                   2 = top-and-bottom (left/right packed vertically at half height)
-                   3 = row interleaved (odd rows = left, even rows = right)
-                   4 = column interleaved (odd cols = left, even cols = right)
-                   5 = pixel interleaved / checkerboard
-                   6–15 = reserved
-  Byte 0 bit 4:   3D sync signal polarity (1 = positive, 0 = negative)
-                  Only meaningful for field sequential mode.
-  Byte 0 bits 7:5: Reserved
-  Byte 1:          Stereo sync interface (channel to the glasses)
-                   0 = via display connector (no dedicated stereo port)
-                   1 = VESA 3-pin DIN stereo connector
-                   2 = infrared (IR) wireless
-                   3 = RF wireless
-                   4–255 = reserved
+Payload:
+  Byte 0:  Length of the method section (the method code and its parameters)
+  Byte 1:  Stereo interface method code (Table 4-65)
+  Byte 2+: Parameters
+    00h field sequential (1): bit 0, 0 = stereo sync high on the left-eye image, 1 = right
+    01h side-by-side (1):     bit 0, 0 = the left half is the left-eye view, 1 = the right
+    02h pixel interleaved (8): 8 × 8 pattern, a byte per line, bit 7 leftmost, 1 = left eye
+    03h dual interface (1):   bit 0, 1 = this interface carries the left-eye view, 0 = the
+                              right; bits 2:1 mirroring (none, left/right, top/bottom)
+    04h multi-view (2):       number of views, view interleaving method code
+    05h stacked frame (1):    bit 0, 0 = the top is the left-eye view; 1 reserved
+    FFh proprietary (0);      06h–FEh reserved
+  After the method section, when revision bit 6 is set, timing-code lists:
+    header: code type [7:6] (DMT, CTA VIC, HDMI VIC, reserved), count [4:0]; then the codes
 ```
 
-Decoded into `caps.stereo_interface` as a `DisplayIdStereoInterface` struct. All mode and
-interface values are decoded, including reserved ones. Payloads shorter than 2 bytes are
-silently skipped.
+Decoded into `did.stereo_interfaces` (`DisplayIdCapabilities`, extension tag `0x70`), one
+`DisplayIdStereoInterface` per block, with its tag. The method code and parameters are read
+at their fixed offsets whatever byte 0 says, as edid-decode and NVIDIA read them; the
+timing-code lists start after the section byte 0 gives, as edid-decode places them. A
+revision other than 1 gives `DisplayIdBlockRevision`; a payload too short for the method's
+parameters is skipped with `DisplayIdBlockLength`, and lists running past the payload end
+with it. Five settings give the other implementations' readings: `stereo_dual_interface_eye`,
+`stereo_stacked_frame`, `stereo_timing_codes`, `stereo_reserved_code_type` and
+`stereo_blocks` ([architecture](./architecture.md)).
 
 ### Type V Short Timings Block (`0x11`)
 

@@ -213,16 +213,34 @@ pub enum EdidWarning {
         "DisplayID section_byte_count {0} places checksum outside the extension block (max 121)"
     )]
     DisplayIdSectionBytesOutOfRange(u8),
-    /// A DisplayID data block's payload is not the length its tag's layout defines, so the
-    /// block is skipped. edid-decode reports the same block as failing (v4l-utils
-    /// `d2e89246cefc`, `utils/edid-decode/parse-displayid-block.cpp:63`–`:64`).
-    #[error("DisplayID block tag {tag:#04x} has a {length}-byte payload, {expected} expected")]
+    /// A DisplayID data block's payload is not the length its contents need. A block of fixed
+    /// length (Interface Power Sequencing `0x0D`, Display Interface `0x0F`) or a Stereo Display
+    /// Interface block (`0x10`, `0x27`) too short for its method's parameters is skipped; a
+    /// Stereo Display Interface block whose timing-code lists run past its end keeps the codes
+    /// before that. edid-decode reports such blocks as failing (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:63`–`:64`, `:965`–`:966`).
+    #[error("DisplayID block tag {tag:#04x} has a {length}-byte payload, {expected} needed")]
     DisplayIdBlockLength {
         /// The block's tag (the first byte of its header).
         tag: u8,
         /// The payload length the block declares (the third byte of its header).
         length: u8,
-        /// The payload length the tag's layout defines.
+        /// The payload length its contents need.
+        expected: u8,
+    },
+    /// A DisplayID data block's revision (bits 2:0 of its second header byte) is not the one
+    /// its layout is defined for: 1 for a Stereo Display Interface block `0x10` (DisplayID 1.3
+    /// §4.13), 0 for `0x27` (DisplayID 2.0 and 2.1a §4.6). The block is decoded with that
+    /// layout. edid-decode warns on the revision too (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:47`–`:51`), expecting 1 for both tags
+    /// (`:905`).
+    #[error("DisplayID block tag {tag:#04x} has revision {revision}, {expected} expected")]
+    DisplayIdBlockRevision {
+        /// The block's tag.
+        tag: u8,
+        /// The revision found: bits 2:0 of the block's second header byte.
+        revision: u8,
+        /// The revision the layout is defined for.
         expected: u8,
     },
     /// A DisplayID Transfer Characteristics block carries a reserved encoding byte.

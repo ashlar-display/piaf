@@ -28,7 +28,9 @@ pub use options::{
     EstablishedIiiVersion, EstablishedInterlaced, EstablishedNonDmt, FieldRule,
     InterfaceContentProtectionField, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
     Scan, Standard248Pixels, Standard256Pixels, StandardAsciiSpaces, StandardAspect00,
-    StandardDmtMatch, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
+    StandardDmtMatch, StereoBlocks, StereoDualInterfaceEye, StereoReservedCodeType,
+    StereoStackedFrame, StereoTimingCodes, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy,
+    Vic39Dtd,
 };
 
 /// Private warning storage.
@@ -77,11 +79,10 @@ pub mod panel;
 pub mod transfer;
 pub use panel::{
     AnalogInterfaceSubtype, BacklightType, DataEnableSettings, DisplayIdInterface,
-    DisplayIdStereoInterface, DisplayIdTiledTopology, DisplayInterfaceType, DisplayTechnology,
-    InterfaceColorDepths, InterfaceContentProtection, LvdsAttributes, OperatingMode,
-    PhysicalOrientation, PowerSequencing, RotationCapability, ScanDirection, SpreadSpectrumType,
-    StereoSyncInterface, StereoViewingMode, SubpixelLayout, TileBezelInfo, TileTopologyBehavior,
-    ZeroPixelLocation,
+    DisplayIdTiledTopology, DisplayInterfaceType, DisplayTechnology, InterfaceColorDepths,
+    InterfaceContentProtection, LvdsAttributes, OperatingMode, PhysicalOrientation,
+    PowerSequencing, RotationCapability, ScanDirection, SpreadSpectrumType, SubpixelLayout,
+    TileBezelInfo, TileTopologyBehavior, ZeroPixelLocation,
 };
 pub use transfer::TransferPointEncoding;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -102,6 +103,7 @@ pub use capabilities::{
     VideoMode,
 };
 pub use display_types::{
-    CustomColorSpaceEotfCombo, DisplayIdStereoInterfaceV2, DisplayInterfaceFeatures,
-    StereoTimingCode, StereoTimingCodeType, StereoTimingScopeV2,
+    CustomColorSpaceEotfCombo, DisplayIdStereoInterface, DisplayInterfaceFeatures,
+    DualInterfaceMirroring, StackedFrameViews, StereoEye, StereoTimingCode, StereoTimingCodeType,
+    StereoTimingScope, StereoViewingMethod,
 };

@@ -318,26 +318,18 @@ fn main() {
                                     f64::from(iface.spread_tenths_percent) / 10.0,
                                 );
                             }
-                            if let Some(stereo) = &caps.stereo_interface {
-                                let polarity = if matches!(
-                                    stereo.viewing_mode,
-                                    piaf::StereoViewingMode::FieldSequential
-                                ) {
-                                    format!(
-                                        " polarity={}",
-                                        if stereo.sync_polarity_positive {
-                                            "+"
-                                        } else {
-                                            "-"
-                                        }
-                                    )
-                                } else {
-                                    String::new()
-                                };
-                                println!(
-                                    "  Stereo:       {:?} sync={:?}{}",
-                                    stereo.viewing_mode, stereo.sync_interface, polarity
-                                );
+                            if let Some(did) =
+                                caps.get_extension_data::<DisplayIdCapabilities>(0x70)
+                            {
+                                for stereo in &did.stereo_interfaces {
+                                    println!(
+                                        "  Stereo:       tag {:#04x} {:?} {:?} codes={}",
+                                        stereo.tag,
+                                        stereo.method,
+                                        stereo.timing_scope,
+                                        stereo.timing_codes.len()
+                                    );
+                                }
                             }
                             if let Some(topo) = &caps.tiled_topology {
                                 let bezel_str = topo.bezel.map(|b| {

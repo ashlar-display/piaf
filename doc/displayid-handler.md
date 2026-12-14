@@ -185,7 +185,6 @@ be split evenly are silently skipped.
 
 | `DisplayCapabilities` field | Source                                                                                                                                                 |
 |-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `stereo_interface`          | Stereo viewing mode, 3D sync signal polarity, and glasses sync interface decoded into a `DisplayIdStereoInterface` struct; `None` if payload < 2 bytes |
 
 **Tiled Display Topology Data Block** (tag `0x12`) is decoded into the following
 `DisplayCapabilities` field:
@@ -335,7 +334,8 @@ size (14 or 17) is determined by byte 2 bit 22.
 | `DisplayIdExtensionCountMismatch { declared, found }` | The extension count in the first fragment's header does not match the number of continuation blocks actually present. Processing continues with whatever fragments are available.          |
 | `DisplayIdChecksumMismatch`                           | The DisplayID section checksum byte does not make `block[1..=5+N]` sum to zero mod 256. Processing continues with whatever data is present in the fragment.                                |
 | `DisplayIdSectionBytesOutOfRange(u8)`                 | The `section_byte_count` field (byte 2) is larger than 121, placing the checksum byte outside the 128-byte extension block. The section is still parsed using the clamped available bytes. |
-| `DisplayIdBlockLength { tag, length, expected }` | A data block's payload is not the length its tag's layout defines (Interface Power Sequencing `0x0D`: 6 bytes; Display Interface `0x0F`: 10 bytes). The block is skipped. |
+| `DisplayIdBlockLength { tag, length, expected }` | A data block's payload is not the length its contents need. A fixed-length block (Interface Power Sequencing `0x0D`: 6 bytes; Display Interface `0x0F`: 10 bytes) or a Stereo Display Interface block too short for its method's parameters is skipped; a Stereo Display Interface block whose timing-code lists run past its end keeps the codes before that. |
+| `DisplayIdBlockRevision { tag, revision, expected }` | A Stereo Display Interface block's revision (bits 2:0) is not 1 (`0x10`) or 0 (`0x27`). The block is decoded anyway. |
 
 ## Fragment layout reference
 

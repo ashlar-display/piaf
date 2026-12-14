@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **Stereo Display Interface blocks are kept in `DisplayIdCapabilities::stereo_interfaces`**,
+  one `DisplayIdStereoInterface` per block, DisplayID 1.x `0x10` and 2.x `0x27` alike
+  (display-types' one type for both). `DisplayCapabilities::stereo_interface` and
+  `DisplayIdCapabilities::stereo_interface_v2` are gone, and with them the 1.x types
+  `StereoViewingMode` and `StereoSyncInterface`; `DisplayIdStereoInterfaceV2`,
+  `StereoViewingMethodV2` and `StereoTimingScopeV2` lose their suffix. Newly re-exported:
+  `StereoViewingMethod`, `StereoEye`, `DualInterfaceMirroring`, `StackedFrameViews`.
+  `StaticDisplayCapabilities::stereo_interface` takes the new type (4,712 bytes on
+  `thumbv7em-none-eabi` at `MAX_MODES = 64`).
 - **`DisplayIdInterface` and its types are DisplayID 1.3's** (display-types, re-exported, with
   the new `AnalogInterfaceSubtype`, `InterfaceColorDepths`, `SpreadSpectrumType`,
   `LvdsAttributes` and `DataEnableSettings`): see display-types' changelog and Fixed below.
@@ -112,6 +121,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Five Stereo Display Interface settings** on `DecodeOptions`, each defaulting to the
+  standard: `stereo_dual_interface_eye` (`StereoDualInterfaceEye`: `Bit0Left`, or edid-decode's
+  `Bit0Right`), `stereo_stacked_frame` (`StereoStackedFrame`: `Reserved`, edid-decode's
+  `RightOnTop`, NVIDIA's `NotRead`), `stereo_timing_codes` (`StereoTimingCodes`: `Read`, or
+  NVIDIA's `Ignore`), `stereo_reserved_code_type` (`StereoReservedCodeType`: `Keep`, or
+  edid-decode's `Drop`) and `stereo_blocks` (`StereoBlocks`: `Every`, or NVIDIA's
+  `LastOnly`).
+- **`EdidWarning::DisplayIdBlockRevision { tag, revision, expected }`**: a Stereo Display
+  Interface block whose revision (bits 2:0) is not 1 (`0x10`) or 0 (`0x27`); the block is
+  decoded anyway. `DisplayIdBlockLength` is raised for a Stereo Display Interface block too
+  short for its method's parameters, or whose timing-code lists run past its end.
 - **`EdidWarning::DisplayIdBlockLength { tag, length, expected }`**: a DisplayID data block
   skipped because its payload is not the length its tag's layout defines, raised for the
   Interface Power Sequencing (`0x0D`, 6 bytes) and Display Interface (`0x0F`, 10 bytes)
@@ -160,6 +180,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Stereo Display Interface blocks are read as DisplayID defines them** (1.3 §4.13; 2.0 and
+  2.1a §4.6), one decoder for `0x10` and `0x27`. `0x10` was read with a layout DisplayID does
+  not define (a viewing mode and sync polarity in byte 0, a sync interface in byte 1). `0x27`
+  read dual interface and stacked frame bit 0 = 1 as the right eye (edid-decode's readings,
+  now settings: the standard reads the left eye and a reserved value), bounded the parameters
+  by the method section's length (they are now read at their fixed offsets, as edid-decode and
+  NVIDIA read them), and kept the first block only, dropping later ones without a warning
+  (every block is kept now).
 - **The Display Interface Data Block is read as DisplayID 1.3 §4.12 defines it**: a 10-byte
   payload with the interface type and links, version, colour depths, content protection,
   spread spectrum and attributes (display-types' `DisplayIdInterface::from_bytes`). piaf read a
