@@ -1,7 +1,7 @@
 use piaf::{
     EdidWarning, ExtensionLibrary, ExtensionTagRegistry, KnownExtensions, MAX_STATIC_WARNINGS,
-    ModeSink, ParsedEdid, RefreshRate, STANDARD_HANDLERS, StaticDisplayCapabilities,
-    capabilities_from_edid, capabilities_from_edid_static, parse_edid,
+    ParsedEdid, RefreshRate, STANDARD_HANDLERS, StaticDisplayCapabilities, capabilities_from_edid,
+    capabilities_from_edid_static, parse_edid,
 };
 
 fn load(path: &str) -> Vec<u8> {
@@ -131,12 +131,28 @@ fn test_static_mode_cap_exceeded() {
 #[test]
 fn static_modes_dropped_counts_every_declaration_that_does_not_fit() {
     let mut caps = StaticDisplayCapabilities::<1>::default();
-    caps.push_mode(piaf::VideoMode::new(640, 480, 60u32, false));
+    caps.insert_mode(
+        piaf::VideoMode::new(640, 480, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
     // The same mode again is a declaration of its own: no room for it.
-    caps.push_mode(piaf::VideoMode::new(640, 480, 60u32, false));
+    caps.insert_mode(
+        piaf::VideoMode::new(640, 480, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
     assert_eq!(caps.modes_dropped(), 1);
-    caps.push_mode(piaf::VideoMode::new(800, 600, 60u32, false));
-    caps.push_mode(piaf::VideoMode::new(1024, 768, 60u32, false));
+    caps.insert_mode(
+        piaf::VideoMode::new(800, 600, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
+    caps.insert_mode(
+        piaf::VideoMode::new(1024, 768, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
     assert_eq!((caps.num_modes, caps.modes_dropped()), (1, 3));
 }
 

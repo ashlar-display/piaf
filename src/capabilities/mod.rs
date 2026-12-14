@@ -39,9 +39,8 @@ pub use displayid::{DisplayIdCapabilities, DisplayIdImageSize, ImageSizeUnit};
 pub static STANDARD_HANDLERS: &[&dyn StaticExtensionHandler] = &[&Cea861Handler, &DisplayIdHandler];
 
 use crate::model::capabilities::{
-    DisplayCapabilities, ModeSink, StaticDisplayCapabilities, VideoMode,
+    DisplayCapabilities, ModeSink, OrderedSink, StaticDisplayCapabilities,
 };
-use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
 use crate::model::edid::EdidSource;
@@ -264,6 +263,8 @@ pub fn capabilities_from_edid_static_with_options<
     let mut base_caps = DisplayCapabilities::default();
     // Initialised early so it can serve as the warning sink in bare no_std builds.
     let mut caps = StaticDisplayCapabilities::<N>::default();
+    // Every mode is kept in `order` as it arrives, through an `OrderedSink`.
+    caps.set_modes_order(order.kind());
 
     let facts = edid_facts(parsed);
 
@@ -301,7 +302,11 @@ pub fn capabilities_from_edid_static_with_options<
     #[cfg(not(any(feature = "alloc", feature = "std")))]
     {
         // Route warnings directly into caps so they are preserved in the static output.
-        base::decode_base_block(parsed.base_block(), &mut base_caps, &mut caps);
+        base::decode_base_block(
+            parsed.base_block(),
+            &mut base_caps,
+            &mut OrderedSink::new(&mut caps, order),
+        );
     }
 
     // Step 2 — Copy all scalar fields from the temporary into the static output.
@@ -340,10 +345,7 @@ pub fn capabilities_from_edid_static_with_options<
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
         // base_caps.supported_modes was populated by BaseBlockHandler above.
-        let mut sink = OrderedSink {
-            caps: &mut caps,
-            order,
-        };
+        let mut sink = OrderedSink::new(&mut caps, order);
         for mode in base_caps.supported_modes {
             sink.push_mode(mode);
         }
@@ -354,10 +356,7 @@ pub fn capabilities_from_edid_static_with_options<
         // No supported_modes in bare no_std DisplayCapabilities; call ungated functions directly.
         caps.preferred_timing = base::decode_base_modes(
             parsed.base_block(),
-            &mut OrderedSink {
-                caps: &mut caps,
-                order,
-            },
+            &mut OrderedSink::new(&mut caps, order),
             DecodeEnv::new(options, facts),
         );
         // After the DTDs' warnings, as BaseBlockHandler reports it with `alloc`.
@@ -386,10 +385,7 @@ pub fn capabilities_from_edid_static_with_options<
         for handler in handlers {
             let (blocks, numbers) = blocks_with_tag(parsed, handler.tag());
             if !blocks.is_empty() {
-                let mut sink = OrderedSink {
-                    caps: &mut caps,
-                    order,
-                };
+                let mut sink = OrderedSink::new(&mut caps, order);
                 let mut ctx = StaticContext::new(&mut sink)
                     .with_options(options)
                     .with_facts(facts)
@@ -411,10 +407,7 @@ pub fn capabilities_from_edid_static_with_options<
         for (ext, number) in parsed.extension_blocks().zip(1..=u8::MAX) {
             if let Some(handler) = handlers.iter().find(|h| h.tag() == ext[0]) {
                 let numbers = [number];
-                let mut sink = OrderedSink {
-                    caps: &mut caps,
-                    order,
-                };
+                let mut sink = OrderedSink::new(&mut caps, order);
                 let mut ctx = StaticContext::new(&mut sink)
                     .with_options(options)
                     .with_facts(facts)
@@ -426,26 +419,7 @@ pub fn capabilities_from_edid_static_with_options<
         }
     }
 
-    // The list was kept in `order` as the modes arrived (`OrderedSink`).
-    caps.set_modes_order(order.kind());
     caps
-}
-
-/// The static pipeline's mode sink: stores each mode where the caller's order ranks it
-/// (`StaticDisplayCapabilities::insert_mode`), and passes warnings on.
-struct OrderedSink<'a, const N: usize, O: ModeOrder + ?Sized> {
-    caps: &'a mut StaticDisplayCapabilities<N>,
-    order: &'a O,
-}
-
-impl<const N: usize, O: ModeOrder + ?Sized> ModeSink for OrderedSink<'_, N, O> {
-    fn push_mode(&mut self, mode: VideoMode) {
-        self.caps.insert_mode(mode, self.order);
-    }
-
-    fn push_warning(&mut self, w: EdidWarning) {
-        self.caps.push_warning(w);
-    }
 }
 
 /// Gathers the facts decoders need before they reach the block that carries them.
@@ -1847,6 +1821,75 @@ mod static_tests {
         for_two_sizes(&parsed, &never_equal);
         let by_parity = |a: &VideoMode, b: &VideoMode| (a.width % 3).cmp(&(b.width % 2));
         for_two_sizes(&parsed, &by_parity);
+    }
+
+    /// A mode added after an ordered parse goes where the list's order ranks it; one given
+    /// with another order is refused, and the list is unchanged.
+    #[test]
+    fn a_mode_added_after_the_parse_keeps_the_lists_order() {
+        use crate::{DetailOrder, EEdidOrder, OrderKind, OrderMismatch};
+        let bytes = edid_with_interleaved_tags();
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let widest_first = |a: &VideoMode, b: &VideoMode| b.width.cmp(&a.width);
+        let mut caps = capabilities_from_edid_static_with_options::<8, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            DecodeOptions::new(),
+            &widest_first,
+        );
+        let before: [Option<VideoMode>; 8] = caps.supported_modes.clone();
+        let wide = VideoMode::new(9999, 1080, 60u32, false);
+
+        // Another order is refused, whether it is a preset or a sink's.
+        let mismatch = OrderMismatch {
+            kept: OrderKind::Custom(None),
+            given: OrderKind::List,
+        };
+        assert_eq!(caps.insert_mode(wide.clone(), &ListOrder), Err(mismatch));
+        assert_eq!(
+            caps.sink(&EEdidOrder).err().map(|m| m.given),
+            Some(OrderKind::EEdid)
+        );
+        assert_eq!(caps.supported_modes, before);
+
+        // The list's own order puts the widest mode first.
+        caps.insert_mode(wide.clone(), &widest_first).unwrap();
+        assert_eq!(caps.supported_modes[0].as_ref(), Some(&wide));
+        assert_eq!(caps.modes_order(), OrderKind::Custom(None));
+
+        // An empty list takes the order it is first given.
+        let mut empty = StaticDisplayCapabilities::<2>::default();
+        empty.insert_mode(wide.clone(), &DetailOrder).unwrap();
+        assert_eq!(empty.modes_order(), OrderKind::Detail);
+        let mut sink = empty.sink(&DetailOrder).unwrap();
+        sink.push_mode(wide);
+        assert_eq!(empty.num_modes, 2);
+    }
+
+    /// `set_modes` takes the caller's list in the order given, records the kind the caller
+    /// states and counts only that list's overflow.
+    #[test]
+    fn set_modes_takes_the_callers_list() {
+        use crate::{OrderKind, PolicyName};
+        let kind = OrderKind::Custom(Some(PolicyName::new("panel")));
+        let modes = [
+            VideoMode::new(640, 480, 60u32, false),
+            VideoMode::new(1920, 1080, 60u32, false),
+            VideoMode::new(800, 600, 60u32, false),
+        ];
+        let mut caps = StaticDisplayCapabilities::<2>::default();
+        for mode in &modes {
+            caps.insert_mode(mode.clone(), &ListOrder).unwrap();
+        }
+        assert_eq!(caps.modes_dropped(), 1);
+
+        caps.set_modes(modes[1..].iter().cloned(), kind);
+        assert!(caps.iter_modes().eq(modes[1..].iter()));
+        assert_eq!((caps.modes_dropped(), caps.modes_order()), (0, kind));
+        caps.set_modes(modes.iter().rev().cloned(), kind);
+        assert!(caps.iter_modes().eq(modes.iter().rev().take(2)));
+        assert_eq!(caps.modes_dropped(), 1);
+        assert!(caps.supported_modes.iter().all(Option::is_some));
     }
 
     fn for_two_sizes<T: EdidSource>(parsed: &T, order: &dyn ModeOrder) {
@@ -3286,7 +3329,7 @@ mod merge_tests {
 
         let mut static_caps = StaticDisplayCapabilities::<8>::default();
         for mode in &pushed {
-            static_caps.push_mode(mode.clone());
+            static_caps.insert_mode(mode.clone(), &ListOrder).unwrap();
         }
         assert!(static_caps.iter_modes().eq(pushed.iter()));
         assert_eq!(static_caps.modes_dropped(), 0);
@@ -3302,7 +3345,7 @@ mod merge_tests {
         // A full static list counts each declaration it cannot store.
         let mut full = StaticDisplayCapabilities::<3>::default();
         for mode in &pushed {
-            full.push_mode(mode.clone());
+            full.insert_mode(mode.clone(), &ListOrder).unwrap();
         }
         assert!(full.iter_modes().eq(pushed[..3].iter()));
         assert_eq!(full.modes_dropped(), 2);

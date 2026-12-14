@@ -119,6 +119,32 @@ the 90th percentile and 58 at most, counting every declaration. Up to `MAX_STATI
 (8) warnings are stored; `warnings_dropped()` counts the ones that did not fit (saturating
 at `u16::MAX`). The warning API is the same in every build.
 
+**Adding modes after the parse.** The list stays in the order `modes_order()` names:
+
+```rust
+pub fn insert_mode<O: ModeOrder + ?Sized>(&mut self, mode: VideoMode, order: &O)
+    -> Result<(), OrderMismatch>
+pub fn sink<'a, O: ModeOrder + ?Sized>(&'a mut self, order: &'a O)
+    -> Result<OrderedSink<'a, MAX_MODES, O>, OrderMismatch>
+pub fn set_modes<I: IntoIterator<Item = VideoMode>>(&mut self, modes: I, kind: OrderKind)
+pub fn push_warning(&mut self, w: EdidWarning)
+```
+
+`insert_mode` stores a mode where `order` ranks it, as the pipeline stores each declaration
+(a full list drops the entry that ranks last and counts it). `order` must be the list's
+order: one of another kind (`order.kind()` is not `modes_order()`) is refused with
+`OrderMismatch { kept, given }` and the list is unchanged; an empty list takes the kind of
+the order it is first given. Two orders of one kind cannot be told apart, so two unnamed
+closures (both `OrderKind::Custom(None)`) pass whatever they rank by; an order that names
+itself (`PolicyName`) is checked by its name. `sink` checks the order the same way once and
+returns an `OrderedSink`, a `ModeSink` for a `StaticContext` that drives a handler by hand.
+`set_modes` is the path for a list the caller orders itself (a fixed panel's modes, a test
+fixture): it replaces the list with the modes in the order given, records `kind` as the
+caller states it (`OrderKind::Custom(Some(name))` for an order of its own), and counts in
+`modes_dropped()` the modes of that list that do not fit. `supported_modes` and `num_modes`
+are public fields; writing them directly bypasses the check, and the list is then the
+caller's to keep in the order `modes_order()` names.
+
 ### `StaticExtensionHandler`
 
 The no-alloc counterpart to `ExtensionHandler`. Object-safe; `&dyn StaticExtensionHandler`
@@ -146,7 +172,7 @@ future without changing the handler trait signature.
 pub struct StaticContext<'a> { /* private */ }
 
 impl<'a> StaticContext<'a> {
-    pub fn new(modes: &'a mut dyn ModeSink) -> Self; // default options
+    pub fn new(modes: &'a mut dyn ModeSink) -> Self; // default options; caps.sink(&order)?
     pub fn with_options(self, options: DecodeOptions) -> Self;
     pub fn with_block_numbers(self, block_numbers: &'a [u8]) -> Self;
     pub fn options(&self) -> &DecodeOptions;
@@ -164,9 +190,9 @@ alone has none.
 ### `ModeSink`
 
 Internal trait abstracting mode and warning writes. Implemented by `DisplayCapabilities` (alloc),
-`StaticDisplayCapabilities<N>` (no-alloc), and `StaticContext` (which forwards to whatever sink
-it wraps). Exposed publicly for custom handler implementations that need to share logic across
-build tiers.
+`OrderedSink` (`StaticDisplayCapabilities<N>` in an order, every build), and `StaticContext`
+(which forwards to whatever sink it wraps). Exposed publicly for custom handler
+implementations that need to share logic across build tiers.
 
 ```rust
 pub trait ModeSink {
@@ -176,9 +202,10 @@ pub trait ModeSink {
 ```
 
 `StaticDisplayCapabilities` keeps every declaration, as `DisplayCapabilities` does (the
-architecture document's "Every declaration"): `push_mode` stores it in address order
-(`ListOrder`), the pipeline's sink in the caller's order, and a declaration that does not fit
-in the `N` slots is counted in `modes_dropped()`.
+architecture document's "Every declaration"): its `OrderedSink` stores each where the order
+ranks it, and a declaration that does not fit in the `N` slots is counted in
+`modes_dropped()`. The output is not a `ModeSink` itself, so every mode it stores goes in by
+an order.
 
 ### Pre-built statics
 

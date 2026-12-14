@@ -668,7 +668,8 @@ mod tests {
         block[127] = 0u8.wrapping_sub(edid_sum);
 
         let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
-        let mut ctx = crate::model::StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = crate::model::StaticContext::new(&mut sink);
         StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
         assert_eq!(caps.warnings(), [EdidWarning::DisplayIdChecksumMismatch]);
     }
@@ -734,7 +735,8 @@ mod tests {
         assert_eq!(alloc, expected);
 
         let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
-        let mut ctx = crate::model::StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = crate::model::StaticContext::new(&mut sink);
         StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
         assert_eq!(caps.warnings(), expected);
     }
@@ -748,7 +750,8 @@ mod tests {
         data_blocks.extend_from_slice(&[TAG_V2_CTA_DISPLAYID, 0x00, 2, (2 << 5) | 1, 5]);
         let block = make_displayid_block(DISPLAYID_V2, &data_blocks);
         let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
-        let mut ctx = crate::model::StaticContext::new(&mut caps).with_block_numbers(&[2]);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = crate::model::StaticContext::new(&mut sink).with_block_numbers(&[2]);
         StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
         let svd = |index, vic| {
             Some(crate::model::capabilities::ModeSource::Svd {
@@ -797,7 +800,8 @@ mod tests {
         let options = DecodeOptions::new()
             .with_dtd_border_policy(DtdBorderPolicy::Fixed(DtdBorderReading::Edid14));
         let mut caps = crate::model::StaticDisplayCapabilities::<4>::default();
-        let mut ctx = crate::model::StaticContext::new(&mut caps).with_options(options);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = crate::model::StaticContext::new(&mut sink).with_options(options);
         StaticExtensionHandler::process(&DisplayIdHandler, &[&block], &mut ctx);
 
         let mode = caps.iter_modes().next().unwrap();

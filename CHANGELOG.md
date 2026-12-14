@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **`StaticDisplayCapabilities` is no longer a `ModeSink`**: its `push_mode` stored a mode in
+  address order whatever order the list was kept in, so a mode added after a parse under
+  another order landed out of place while `modes_order()` still named the parse's order. A
+  mode now goes in by an order: `insert_mode(mode, &order)`, or `caps.sink(&order)` for a
+  `StaticContext` driving a handler by hand (`StaticContext::new(&mut caps)` becomes
+  `StaticContext::new(&mut caps.sink(&ListOrder)?)`). `push_warning` stays, as an inherent
+  method.
 - **Stereo Display Interface blocks are kept in `DisplayIdCapabilities::stereo_interfaces`**,
   one `DisplayIdStereoInterface` per block, DisplayID 1.x `0x10` and 2.x `0x27` alike
   (display-types' one type for both). `DisplayCapabilities::stereo_interface` and
@@ -122,6 +129,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Adding modes to `StaticDisplayCapabilities` after the parse:** `insert_mode(mode, &order)`
+  stores a mode where the order ranks it, as the pipeline does, and refuses one given with
+  an order of another kind than `modes_order()` with the new `OrderMismatch { kept, given }`
+  (an empty list takes the order's kind); `sink(&order)` returns the new `OrderedSink`, a
+  `ModeSink` with the same check; `set_modes(modes, kind)` replaces the list with one the
+  caller orders itself and records the kind it states, counting the modes that do not fit.
 - **Five Stereo Display Interface settings** on `DecodeOptions`, each defaulting to the
   standard: `stereo_dual_interface_eye` (`StereoDualInterfaceEye`: `Bit0Left`, or edid-decode's
   `Bit0Right`), `stereo_stacked_frame` (`StereoStackedFrame`: `Reserved`, edid-decode's

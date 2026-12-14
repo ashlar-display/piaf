@@ -380,7 +380,8 @@ mod tests {
         let mut payload = vec![TAG_TYPE_I_TIMING, 0x00, 20];
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -412,7 +413,8 @@ mod tests {
         d[9] = 0x2C;
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -427,7 +429,8 @@ mod tests {
         let byte0 = 0x04u8; // aspect 16:9
         let payload = vec![TAG_TYPE_III_TIMING, 0x00, 3, byte0, 239, 59];
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -441,7 +444,8 @@ mod tests {
         // DMT 0x09 = 800×600@60 Hz; code_type=0 (DMT) → revision bits 7:6 = 0b00
         let payload = vec![TAG_TYPE_IV_TIMING, 0x00, 1, 0x09];
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -455,7 +459,8 @@ mod tests {
         // Byte 1 bit 0 = DMT 0x09 = 800×600@60 Hz.
         let payload = vec![TAG_VESA_VIDEO_TIMING, 0x00, 2, 0x00, 0x01];
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -469,7 +474,8 @@ mod tests {
         // Byte 0 bit 0 = VIC 1 = 640×480@60 Hz.
         let payload = vec![TAG_CTA_VIDEO_TIMING, 0x00, 1, 0x01];
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         assert_eq!(caps.supported_modes[0].as_ref().unwrap().width, 640);
@@ -486,7 +492,8 @@ mod tests {
         payload.push(59); // refresh_raw
         payload.push(0x00); // reserved
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -646,7 +653,8 @@ mod tests {
     fn test_type_viii_v2_static_pipeline() {
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x40, 1, 0x01]; // VIC 1 = 640×480@60
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -703,7 +711,8 @@ mod tests {
         d[5] = 59;
         payload.extend_from_slice(&d);
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -718,7 +727,8 @@ mod tests {
         let mut payload = vec![TAG_V2_TYPE_VII_TIMING, 0x00, 20];
         payload.extend_from_slice(&descriptor);
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -747,7 +757,8 @@ mod tests {
         let mut payload = vec![TAG_TYPE_VI_TIMING, 0x00, 14];
         payload.extend_from_slice(&descriptor);
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, 0x10, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();
@@ -768,7 +779,8 @@ mod tests {
         payload.extend_from_slice(&collection);
 
         let mut caps = StaticDisplayCapabilities::<16>::default();
-        let mut ctx = StaticContext::new(&mut caps);
+        let mut sink = caps.sink(&display_types::ListOrder).unwrap();
+        let mut ctx = StaticContext::new(&mut sink);
         process_data_blocks(&payload, DISPLAYID_V2, None, &mut ctx, DecodeEnv::default());
         assert_eq!(caps.num_modes, 1);
         let mode = caps.supported_modes[0].as_ref().unwrap();

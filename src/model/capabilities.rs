@@ -7,7 +7,7 @@ use core::cmp::Ordering;
 pub use display_types::{
     CvtAlgorithm, ModeSource, RefreshRate, StereoMode, SyncDefinition, TypeIxStereoMode, VideoMode,
 };
-use display_types::{ListOrder, ModeOrder, OrderKind};
+use display_types::{ModeOrder, OrderKind};
 // `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
 pub use display_types::{
     BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
@@ -22,7 +22,8 @@ pub use display_types::capabilities::DisplayCapabilities;
 /// Sink for mode and warning writes from extension handlers.
 ///
 /// Implemented by [`DisplayCapabilities`] (alloc builds, writes to `Vec`) and
-/// `StaticDisplayCapabilities` (no_alloc builds, writes to a fixed array). Both handler traits —
+/// `OrderedSink` (`StaticDisplayCapabilities` in a [`ModeOrder`], every build, writes to a fixed
+/// array). Both handler traits —
 #[cfg_attr(
     any(feature = "alloc", feature = "std"),
     doc = " [`ExtensionHandler`][crate::ExtensionHandler] and `StaticExtensionHandler` — write their output"
@@ -34,11 +35,11 @@ pub use display_types::capabilities::DisplayCapabilities;
 /// through this trait so the core parsing logic is shared across build configurations.
 pub trait ModeSink {
     /// Push a decoded video mode: one declaration. [`DisplayCapabilities`] and
-    /// `StaticDisplayCapabilities` keep every declaration, a mode declared several times
-    /// (a DTD repeating a standard timing, an SVD and a DisplayID timing) once per
-    /// declaration, each with its own source and timing; nothing is merged. A full
-    /// `StaticDisplayCapabilities` drops the declaration that ranks last in its order and
-    /// counts it (`modes_dropped`). Which declarations are one mode is the caller's to
+    /// `StaticDisplayCapabilities` (through its `OrderedSink`) keep every declaration, a mode
+    /// declared several times (a DTD repeating a standard timing, an SVD and a DisplayID
+    /// timing) once per declaration, each with its own source and timing; nothing is merged.
+    /// A full `StaticDisplayCapabilities` drops the declaration that ranks last in its order
+    /// and counts it (`modes_dropped`). Which declarations are one mode is the caller's to
     /// decide (`mode_groups`).
     fn push_mode(&mut self, mode: VideoMode);
     /// Push a non-fatal warning encountered while processing a block.
@@ -522,13 +523,20 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
         self.modes_dropped
     }
 
+    /// Adds a non-fatal warning; one past [`MAX_STATIC_WARNINGS`] is counted in
+    /// [`warnings_dropped`][Self::warnings_dropped].
+    pub fn push_warning(&mut self, w: EdidWarning) {
+        self.warnings.push(w);
+    }
+
     // Counts warnings dropped upstream (by the parser) in `warnings_dropped`.
     pub(crate) fn add_warnings_dropped(&mut self, n: u16) {
         self.warnings.add_dropped(n);
     }
 
     /// The [`ModeOrder`] [`supported_modes`][Self::supported_modes] was kept in:
-    /// [`OrderKind::List`] unless a pipeline was given another order.
+    /// [`OrderKind::List`] unless a pipeline, [`insert_mode`][Self::insert_mode] on an empty
+    /// list or [`set_modes`][Self::set_modes] recorded another.
     pub fn modes_order(&self) -> OrderKind {
         self.modes_order
     }
@@ -538,15 +546,94 @@ impl<const MAX_MODES: usize> StaticDisplayCapabilities<MAX_MODES> {
         self.modes_order = kind;
     }
 
+    /// Adds `mode` where `order` ranks it, as the pipeline stores each declaration: after
+    /// every entry that ranks the same or before it, so modes that tie keep the order they
+    /// arrive in; then by EDID block. When the list is full, the entry that ranks last makes
+    /// room, or `mode` is dropped when it ranks last; either way
+    /// [`modes_dropped`][Self::modes_dropped] counts it.
+    ///
+    /// `order` must be the order the list is kept in: its [`kind`][ModeOrder::kind] must be
+    /// [`modes_order`][Self::modes_order], or the mode is refused with [`OrderMismatch`] and
+    /// the list is unchanged. An empty list takes `order`'s kind. Two orders of the same kind
+    /// cannot be told apart, so two unnamed closures (both `OrderKind::Custom(None)`) pass
+    /// the check whatever they rank by; an order that names itself
+    /// ([`PolicyName`][display_types::PolicyName]) is checked by its name.
+    ///
+    /// A list kept in an order of the caller's own making goes in with
+    /// [`set_modes`][Self::set_modes]. Writing [`supported_modes`][Self::supported_modes]
+    /// and [`num_modes`][Self::num_modes] directly bypasses the check: the list is then the
+    /// caller's to keep in the order `modes_order` names.
+    ///
+    /// Never panics, whatever `order` returns: an order that is not a consistent total order
+    /// gives a deterministic but unspecified list.
+    pub fn insert_mode<O: ModeOrder + ?Sized>(
+        &mut self,
+        mode: VideoMode,
+        order: &O,
+    ) -> Result<(), OrderMismatch> {
+        self.accept_order(order.kind())?;
+        self.insert_ordered(mode, order);
+        Ok(())
+    }
+
+    /// A [`ModeSink`] that adds each mode with [`insert_mode`][Self::insert_mode]'s rule, for
+    /// a [`StaticContext`] driving a handler by hand: `order` is checked once, here, as
+    /// `insert_mode` checks it.
+    pub fn sink<'a, O: ModeOrder + ?Sized>(
+        &'a mut self,
+        order: &'a O,
+    ) -> Result<OrderedSink<'a, MAX_MODES, O>, OrderMismatch> {
+        self.accept_order(order.kind())?;
+        Ok(OrderedSink::new(self, order))
+    }
+
+    /// Replaces the modes with `modes`, kept in the order given, and records `kind` as the
+    /// order they are in: the path for a list the caller orders itself (a fixed panel's
+    /// modes, a test fixture). `kind` is the caller's statement, not checked; name an order
+    /// of the caller's own with `OrderKind::Custom(Some(name))`. The modes past `MAX_MODES`
+    /// are dropped and counted: [`modes_dropped`][Self::modes_dropped] counts those of this
+    /// list only.
+    pub fn set_modes<I: IntoIterator<Item = VideoMode>>(&mut self, modes: I, kind: OrderKind) {
+        self.supported_modes = [const { None }; MAX_MODES];
+        self.num_modes = 0;
+        self.modes_dropped = 0;
+        for mode in modes {
+            if self.num_modes == MAX_MODES {
+                self.modes_dropped = self.modes_dropped.saturating_add(1);
+            } else {
+                self.supported_modes[self.num_modes] = Some(mode);
+                self.num_modes += 1;
+            }
+        }
+        self.modes_order = kind;
+    }
+
+    /// Accepts `kind` as the list's order: the one recorded, or any for an empty list, which
+    /// then records it.
+    fn accept_order(&mut self, kind: OrderKind) -> Result<(), OrderMismatch> {
+        if self.num_modes == 0 {
+            self.modes_order = kind;
+        }
+        if kind == self.modes_order {
+            Ok(())
+        } else {
+            Err(OrderMismatch {
+                kept: self.modes_order,
+                given: kind,
+            })
+        }
+    }
+
     /// Stores `mode` where `order` ranks it, then by its block ([`block_key`]): before the
     /// first entry it ranks strictly before, so after every entry that ranks the same, and
     /// modes that tie keep the order they arrive in (a stable insertion). When the list is
     /// full, the entry that ranks last makes room, or `mode` is dropped when it ranks last;
-    /// either way [`modes_dropped`][Self::modes_dropped] counts it.
+    /// either way [`modes_dropped`][Self::modes_dropped] counts it. Unchecked: the pipeline
+    /// records its order before the first mode.
     ///
     /// Never panics, whatever `order` returns: an order that is not a consistent total order
     /// gives a deterministic but unspecified list.
-    pub(crate) fn insert_mode<O: ModeOrder + ?Sized>(&mut self, mode: VideoMode, order: &O) {
+    pub(crate) fn insert_ordered<O: ModeOrder + ?Sized>(&mut self, mode: VideoMode, order: &O) {
         let ranks_before = |entry: &VideoMode| {
             order
                 .cmp(&mode, entry)
@@ -591,13 +678,52 @@ pub(crate) fn sort_by_block(modes: &mut [VideoMode]) {
     modes.sort_by_key(block_key);
 }
 
-impl<const MAX_MODES: usize> ModeSink for StaticDisplayCapabilities<MAX_MODES> {
+/// A mode refused by [`StaticDisplayCapabilities::insert_mode`] or
+/// [`StaticDisplayCapabilities::sink`]: the order given is not the one the list is kept in,
+/// so the mode would land where neither order puts it.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OrderMismatch {
+    /// The order the list is kept in ([`StaticDisplayCapabilities::modes_order`]).
+    pub kept: OrderKind,
+    /// The order the mode was given with.
+    pub given: OrderKind,
+}
+
+impl core::fmt::Display for OrderMismatch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "the modes are kept in {:?} order, not {:?}",
+            self.kept, self.given
+        )
+    }
+}
+
+impl core::error::Error for OrderMismatch {}
+
+/// The static output's [`ModeSink`]: stores each mode where its order ranks it (as
+/// [`StaticDisplayCapabilities::insert_mode`] does), and passes warnings on. Made by
+/// [`StaticDisplayCapabilities::sink`], which checks the order, for a [`StaticContext`];
+/// the static pipeline stores every declaration through one.
+pub struct OrderedSink<'a, const N: usize, O: ModeOrder + ?Sized> {
+    caps: &'a mut StaticDisplayCapabilities<N>,
+    order: &'a O,
+}
+
+impl<'a, const N: usize, O: ModeOrder + ?Sized> OrderedSink<'a, N, O> {
+    /// A sink over `caps` in `order`, unchecked: the static pipeline records `order` first.
+    pub(crate) fn new(caps: &'a mut StaticDisplayCapabilities<N>, order: &'a O) -> Self {
+        Self { caps, order }
+    }
+}
+
+impl<const N: usize, O: ModeOrder + ?Sized> ModeSink for OrderedSink<'_, N, O> {
     fn push_mode(&mut self, mode: VideoMode) {
-        // Every declaration is kept (`ModeSink::push_mode`), in address order (`ListOrder`).
-        self.insert_mode(mode, &ListOrder);
+        self.caps.insert_ordered(mode, self.order);
     }
 
     fn push_warning(&mut self, w: EdidWarning) {
-        self.warnings.push(w);
+        self.caps.push_warning(w);
     }
 }
