@@ -6,8 +6,11 @@ use crate::model::capabilities::{
 };
 use crate::model::color::ChromaticityPoint;
 use crate::model::color::{ColorManagementData, DcmChannel, DisplayGamma, WhitePoint};
+use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::MonitorString;
-use crate::model::options::{DecodeEnv, EstablishedIiiVersion};
+use crate::model::options::{
+    Cvt3ByteCodes, Cvt3ByteUnused, DecodeEnv, DecodeOptions, EstablishedIiiVersion,
+};
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
     TimingFormula,
@@ -239,6 +242,23 @@ const TAG_CVT_3_BYTE: u8 = 0xF8;
 /// The only CVT 3 Byte Code descriptor version, byte 5 (VESA E-EDID A.2 §3.10.3.8).
 const CVT_3_BYTE_VERSION: u8 = 0x01;
 
+/// The bytes of a CVT 3 Byte Code descriptor code #2–#4 that is not defined (VESA E-EDID A.2
+/// Table 3.35, "If not defined then enter (00 00 00)h").
+const CVT_3_BYTE_UNDEFINED: [u8; 3] = [0x00; 3];
+
+/// Byte 0 of a CVT 3 Byte Code descriptor code that VESA E-EDID A.2 Table 3.35 reserves: the
+/// 8 least significant bits of its lines value, "00h is Reserved: Do not use".
+const CVT_3_BYTE_RESERVED_LINES: u8 = 0x00;
+
+/// Whether code `index` (0–3) of a CVT 3 Byte Code descriptor is unused, as `rule` reads it.
+fn cvt_code_is_unused(code: &[u8], index: usize, rule: Cvt3ByteUnused) -> bool {
+    match rule {
+        Cvt3ByteUnused::AllZeroAfterFirst => index > 0 && code == CVT_3_BYTE_UNDEFINED,
+        Cvt3ByteUnused::AllZero => code == CVT_3_BYTE_UNDEFINED,
+        Cvt3ByteUnused::FirstByteZero => code[0] == CVT_3_BYTE_RESERVED_LINES,
+    }
+}
+
 /// A CVT 3 Byte Code descriptor's four codes, bytes 6–17, three bytes each (VESA E-EDID A.2
 /// §3.10.3.8, Table 3.35); the third byte read with [`CvtRates::from_byte`].
 const CVT_3_BYTE_CODES: core::ops::Range<usize> = 6..18;
@@ -252,13 +272,15 @@ const STANDARD_TIMING_CODES: core::ops::Range<usize> = 5..17;
 
 /// Records the timing bit sets of the display descriptor in `slot` (0–3) of the base block
 /// into `bits`, as read: an Established Timings III descriptor's bytes 6–11, and the third
-/// byte of each used code (first byte not 0) of a CVT 3 Byte Code descriptor. A descriptor is
-/// one by its tag and revision, as [`decode_descriptor_modes`] recognises it; whether its
-/// bits are decoded into modes (`established_iii_version`) does not change the record.
+/// byte of each code of a CVT 3 Byte Code descriptor that is not unused
+/// (`options.cvt_3_byte_unused`). A descriptor is one by its tag and revision, as
+/// [`decode_descriptor_modes`] recognises it; whether its bits are decoded into modes
+/// (`established_iii_version`, `cvt_3_byte_codes`) does not change the record.
 pub(super) fn record_descriptor_timing_bits(
     base: &[u8; 128],
     slot: usize,
     bits: &mut BaseTimingBits,
+    options: &DecodeOptions,
 ) {
     let offset = 0x36 + (slot * 18);
     let descriptor = &base[offset..offset + 18];
@@ -270,8 +292,8 @@ pub(super) fn record_descriptor_timing_bits(
     }
     if is_versioned_descriptor(descriptor, TAG_CVT_3_BYTE, CVT_3_BYTE_VERSION) {
         let codes = descriptor[CVT_3_BYTE_CODES].chunks_exact(3);
-        for (record, code) in bits.cvt[slot].iter_mut().zip(codes) {
-            if code[0] != 0 {
+        for (index, (record, code)) in bits.cvt[slot].iter_mut().zip(codes).enumerate() {
+            if !cvt_code_is_unused(code, index, options.cvt_3_byte_unused) {
                 *record = Some(CvtRates::from_byte(code[2]));
             }
         }
@@ -320,15 +342,25 @@ pub(super) fn decode_descriptor_modes(
     }
 
     // CVT 3 Byte Code Descriptor: up to four codes, each sourced by the slot, its
-    // position (0–3) and the rate bit. A code starting with byte 0x00 is unused.
+    // position (0–3) and the rate bit. Which are unused is `cvt_3_byte_unused`'s; a code
+    // read with the reserved lines byte warns, whether or not it is decoded.
     if is_versioned_descriptor(descriptor, TAG_CVT_3_BYTE, CVT_3_BYTE_VERSION) {
         let place = DescriptorPlace::Descriptor { slot: slot as u8 };
         let codes = descriptor[CVT_3_BYTE_CODES].chunks_exact(3);
         for (index, code) in (0u8..).zip(codes) {
             let (b0, b1, b2) = (code[0], code[1], code[2]);
 
-            if b0 == 0 {
-                continue; // unused or reserved
+            if cvt_code_is_unused(code, usize::from(index), env.options.cvt_3_byte_unused) {
+                continue;
+            }
+            if b0 == CVT_3_BYTE_RESERVED_LINES {
+                sink.push_warning(EdidWarning::Cvt3ByteReservedLines {
+                    slot: slot as u8,
+                    index,
+                });
+            }
+            if env.options.cvt_3_byte_codes == Cvt3ByteCodes::Ignore {
+                continue;
             }
 
             // Reconstruct vertical addressable lines:
@@ -385,8 +417,9 @@ mod tests {
     use crate::capabilities::base::BaseBlockHandler;
     use crate::capabilities::base::timings::dmt_mode_without_source;
     use crate::model::capabilities::{
-        DisplayCapabilities, EstablishedIiiTiming, ModeSource, VideoMode,
+        BaseTimingBits, CvtRate, DisplayCapabilities, EstablishedIiiTiming, ModeSource, VideoMode,
     };
+    use alloc::vec;
 
     /// DMT `id`'s mode as the Established Timings III descriptor in `slot` declares it. The
     /// timing is found by its DMT ID, unique in Table 3.36, so the bit's address is left to
@@ -411,6 +444,7 @@ mod tests {
         }
     }
     use crate::model::color::{ChromaticityPoint, DisplayGamma};
+    use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionHandler;
     use crate::model::prelude::Vec;
 
@@ -1083,6 +1117,124 @@ mod tests {
                 VideoMode::new(1280, 720, 50u32, false).with_source(cvt(1, CvtRate::At50)),
             ]
         );
+    }
+
+    /// A base block whose slot 0 is a CVT 3 Byte Code descriptor holding `codes`.
+    fn base_with_cvt_codes(codes: [[u8; 3]; 4]) -> [u8; 128] {
+        let mut base = [0u8; 128];
+        base[0x36..0x3C].copy_from_slice(&[0x00, 0x00, 0x00, 0xF8, 0x00, 0x01]);
+        for (i, code) in codes.iter().enumerate() {
+            base[0x3C + 3 * i..0x3F + 3 * i].copy_from_slice(code);
+        }
+        base
+    }
+
+    /// Decodes slot 0 under `options`: the modes' (code, rate) pairs, the codes recorded in
+    /// `timing_bits`, and the codes `Cvt3ByteReservedLines` names.
+    fn cvt_under(
+        base: &[u8; 128],
+        options: crate::model::options::DecodeOptions,
+    ) -> (Vec<(u8, CvtRate)>, [bool; 4], Vec<u8>) {
+        use crate::model::options::{DecodeEnv, EdidFacts};
+        let mut caps = DisplayCapabilities::default();
+        super::decode_descriptor_modes(
+            base,
+            0,
+            &mut caps,
+            DecodeEnv::new(options, EdidFacts::default()),
+        );
+        let mut bits = BaseTimingBits::new(
+            crate::model::capabilities::EstablishedTimings::from_bytes([0; 3]),
+        );
+        super::record_descriptor_timing_bits(base, 0, &mut bits, &options);
+        let modes = caps
+            .supported_modes
+            .iter()
+            .map(|m| match m.source {
+                Some(ModeSource::Cvt3Byte { index, rate, .. }) => (index, rate),
+                other => panic!("not a CVT source: {other:?}"),
+            })
+            .collect();
+        let reserved = caps
+            .warnings
+            .iter()
+            .filter_map(|w| match (**w).downcast_ref::<EdidWarning>() {
+                Some(EdidWarning::Cvt3ByteReservedLines { slot: 0, index }) => Some(*index),
+                _ => None,
+            })
+            .collect();
+        (modes, bits.cvt[0].map(|c| c.is_some()), reserved)
+    }
+
+    /// Which codes are unused follows `cvt_3_byte_unused`: by default the standard's (codes
+    /// #2–#4 of `00 00 00`), Linux's (any `00 00 00`) and NVIDIA's (byte 0 `00h`) as
+    /// settings; a code read with byte 0 `00h` warns.
+    #[test]
+    fn cvt_3_byte_unused_codes_follow_the_setting() {
+        use crate::model::options::{Cvt3ByteUnused, DecodeOptions};
+        // #1 `00 00 00`; #2 byte 0 `00h`, 514 lines (lines value 100h), 4:3, 60 Hz;
+        // #3 `00 00 00`; #4 1280x720, 16:9, 50 Hz.
+        let base = base_with_cvt_codes([
+            [0x00, 0x00, 0x00],
+            [0x00, 0x10, 0x08],
+            [0x00, 0x00, 0x00],
+            [0x67, 0x14, 0x10],
+        ]);
+        let under = |rule| cvt_under(&base, DecodeOptions::new().with_cvt_3_byte_unused(rule));
+
+        // The standard: #1 is read (no rates, so no mode) and warns, #2 is read and warns.
+        let standard = (
+            vec![(1, CvtRate::At60), (3, CvtRate::At50)],
+            [true, true, false, true],
+            vec![0, 1],
+        );
+        assert_eq!(cvt_under(&base, DecodeOptions::new()), standard);
+        assert_eq!(under(Cvt3ByteUnused::AllZeroAfterFirst), standard);
+        // Linux: #1 unused too.
+        assert_eq!(
+            under(Cvt3ByteUnused::AllZero),
+            (
+                vec![(1, CvtRate::At60), (3, CvtRate::At50)],
+                [false, true, false, true],
+                vec![1]
+            )
+        );
+        // NVIDIA: every code whose byte 0 is `00h` is unused, so nothing warns.
+        assert_eq!(
+            under(Cvt3ByteUnused::FirstByteZero),
+            (
+                vec![(3, CvtRate::At50)],
+                [false, false, false, true],
+                vec![]
+            )
+        );
+
+        // The 514-line code is 680x514 (8 × floor(514 × 4 ÷ 3 ÷ 8)).
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+        assert_eq!(
+            (
+                caps.supported_modes[0].width,
+                caps.supported_modes[0].height
+            ),
+            (680, 514)
+        );
+    }
+
+    /// `cvt_3_byte_codes: Ignore` decodes no mode from the codes, and changes neither the
+    /// record nor the warnings.
+    #[test]
+    fn cvt_3_byte_codes_ignore_decodes_no_mode() {
+        use crate::model::options::{Cvt3ByteCodes, DecodeOptions};
+        let base =
+            base_with_cvt_codes([[0x1B, 0x24, 0x09], [0x00, 0x10, 0x08], [0x00; 3], [0x00; 3]]);
+        let read = cvt_under(&base, DecodeOptions::new());
+        assert_eq!(read.0.len(), 3);
+        let ignored = cvt_under(
+            &base,
+            DecodeOptions::new().with_cvt_3_byte_codes(Cvt3ByteCodes::Ignore),
+        );
+        assert_eq!(ignored, (vec![], read.1, read.2));
     }
 
     /// A CVT or Standard Timing Identifier descriptor in a slot other than the first is

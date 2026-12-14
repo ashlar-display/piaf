@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Eighteen options choose between behaviours that are all legitimate; they never
+**Settings.** Twenty options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -217,6 +217,8 @@ warn.
 | `standard_ascii_spaces` | `Decode`: the code `20h 20h` is a timing, the standard | `Unused`: as Linux and the X server treat it |
 | `standard_aspect_00` | `ByVersion`: aspect `00` is 1:1 before EDID 1.3, the standard | `SixteenTen`: 16:10 in every version, as libdisplay-info reads it |
 | `standard_dmt_match` | `ByCode`: a standard timing is its DMT entry by the 2-byte code, the standard | `SizeAndRateReducedWhenSupported`: by size and rate, reduced blanking first when the monitor supports it, as Linux DRM does; `SizeAndRateNormalFirst`: by size and rate, reduced blanking second, as NVIDIA does |
+| `cvt_3_byte_unused` | `AllZeroAfterFirst`: a CVT 3 Byte Code descriptor's codes #2–#4 of `00 00 00` are unused, as the standard pads them; code #1 is always read (edid-decode, libdisplay-info) | `AllZero`: any `00 00 00` code, as Linux DRM reads it; `FirstByteZero`: any code whose byte 0 is `00h`, as NVIDIA reads it |
+| `cvt_3_byte_codes` | `Read`: the codes are decoded into modes, the standard | `Ignore`: none decoded, as the X server decodes none; the timing bits stay as read |
 | `interface_content_protection` | `Bits2To0`: a DisplayID Display Interface block's content protection is bits 2:0, the standard (DisplayID 1.3), as NVIDIA reads it | `Bits3To0`: bits 3:0, as edid-decode reads it |
 | `stereo_dual_interface_eye` | `Bit0Left`: a Stereo Display Interface block's dual interface bit 0 = 1 is the left eye, the standard (DisplayID 1.3, 2.x) | `Bit0Right`: the right eye, as edid-decode reads it |
 | `stereo_stacked_frame` | `Reserved`: stacked frame bit 0 = 1 is reserved, the standard | `RightOnTop`: the top is the right eye, as edid-decode reads it; `NotRead`: no parameter, as NVIDIA keeps the code |
@@ -290,6 +292,14 @@ default a first byte `00` is unused too, and a first byte `01` with another seco
 256 pixels; the settings above (`standard_248_pixels`, `standard_256_pixels`,
 `standard_ascii_spaces`, `standard_aspect_00` and `standard_dmt_match`) give the other
 readings.
+
+**CVT 3-byte codes.** A CVT 3 Byte Code descriptor (`0xF8`, E-EDID A.2 §3.10.3.8, Table 3.35)
+holds four codes. By default a code is unused when it is #2–#4 and `00 00 00`, as the
+standard pads an undefined one; code #1 is always read. An unused code is neither in
+`timing_bits` nor decoded. A code that is read whose byte 0 is `00h`, the lines value's low
+byte the standard reserves, is decoded with `Cvt3ByteReservedLines`. Each supported-rate bit
+is a declaration of its own (`ModeSource::Cvt3Byte`). `cvt_3_byte_unused` and
+`cvt_3_byte_codes` give the other implementations' readings.
 
 **Every declaration.** `supported_modes` holds one entry per declaration, in both
 pipelines and every build: a mode the EDID declares as an established timing, a standard

@@ -129,6 +129,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Two CVT 3-byte code settings** on `DecodeOptions`: `cvt_3_byte_unused`
+  (`Cvt3ByteUnused`: `AllZeroAfterFirst`, the standard's, by default; Linux's `AllZero`;
+  NVIDIA's `FirstByteZero`, piaf's earlier reading) and `cvt_3_byte_codes` (`Cvt3ByteCodes`:
+  `Read`, or the X server's `Ignore`, which decodes no mode and keeps the timing bits).
+- **`EdidWarning::Cvt3ByteReservedLines { slot, index }`**: a CVT 3-byte code read with
+  byte 0 `00h`, a value VESA E-EDID reserves; the code is decoded anyway, as edid-decode and
+  libdisplay-info decode it.
 - **Adding modes to `StaticDisplayCapabilities` after the parse:** `insert_mode(mode, &order)`
   stores a mode where the order ranks it, as the pipeline does, and refuses one given with
   an order of another kind than `modes_order()` with the new `OrderMismatch { kept, given }`
@@ -194,6 +201,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **CVT 3-byte codes are unused only as the standard pads them**: codes #2–#4 of `00 00 00`.
+  A code whose byte 0 is `00h` was dropped without a warning, code #1 of `00 00 00`
+  included, so `timing_bits` left out codes the descriptor holds; they are read now, with
+  `Cvt3ByteReservedLines`, and the earlier reading is `Cvt3ByteUnused::FirstByteZero`.
 - **Stereo Display Interface blocks are read as DisplayID defines them** (1.3 §4.13; 2.0 and
   2.1a §4.6), one decoder for `0x10` and `0x27`. `0x10` was read with a layout DisplayID does
   not define (a viewing mode and sync polarity in byte 0, a sync interface in byte 1). `0x27`

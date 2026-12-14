@@ -187,7 +187,7 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
         // reach the preferred timing, the one decoded mode this output holds; there is no
         // mode list to keep in `order`.
         let _ = (library, order);
-        base::decode_base_block(edid.base_block(), &mut caps, &mut NullSink);
+        base::decode_base_block(edid.base_block(), &mut caps, &mut NullSink, &options);
         let env = DecodeEnv::new(options, edid_facts(edid));
         caps.preferred_timing =
             base::decode_preferred_timing(edid.base_block(), env, &mut NullSink);
@@ -306,6 +306,7 @@ pub fn capabilities_from_edid_static_with_options<
             parsed.base_block(),
             &mut base_caps,
             &mut OrderedSink::new(&mut caps, order),
+            &options,
         );
     }
 
@@ -2235,22 +2236,22 @@ mod static_tests {
         let et3 = [0x00, 0x40, 0x00, 0x00, 0x00, 0x01];
         bytes[0x5A..0x5A + 6].copy_from_slice(&[0, 0, 0, 0xF7, 0, 0x0A]);
         bytes[0x5A + 6..0x5A + 12].copy_from_slice(&et3);
-        // Slot 3: CVT 3 Byte Codes (F8h, version 01h): code 0 unused, code 1 1080 lines at
-        // 16:9 with 60 Hz preferred and 60 Hz and 60 Hz RB supported, codes 2 and 3 unused.
+        // Slot 3: CVT 3 Byte Codes (F8h, version 01h): code 0 1080 lines at 16:9 with 60 Hz
+        // preferred and 60 Hz and 60 Hz RB supported, codes 1–3 unused (`00 00 00`).
         bytes[0x6C..0x6C + 6].copy_from_slice(&[0, 0, 0, 0xF8, 0, 0x01]);
-        bytes[0x6C + 9..0x6C + 12].copy_from_slice(&[0x1B, 0x24, 0x29]);
+        bytes[0x6C + 6..0x6C + 9].copy_from_slice(&[0x1B, 0x24, 0x29]);
         let sum = bytes[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
         bytes[127] = 0u8.wrapping_sub(sum);
 
         let mut expected = BaseTimingBits::new(EstablishedTimings::from_bytes([0x20, 0x00, 0x01]));
         expected.established_iii[2] = Some(EstablishedIiiTimings::from_bytes(et3));
-        expected.cvt[3][1] = Some(CvtRates::from_byte(0x29));
+        expected.cvt[3][0] = Some(CvtRates::from_byte(0x29));
         assert!(
             expected
                 .established
                 .contains(EstablishedTimings::MANUFACTURER_0)
         );
-        assert_eq!(expected.cvt[3][1].unwrap().preferred_rate_hz(), 60);
+        assert_eq!(expected.cvt[3][0].unwrap().preferred_rate_hz(), 60);
 
         // EDID 1.3 with Established Timings III read from 1.4 only: its bits decode into no
         // mode, and the record keeps them.

@@ -63,6 +63,10 @@ pub struct DecodeOptions {
     pub stereo_reserved_code_type: StereoReservedCodeType,
     /// Which Stereo Display Interface blocks are kept.
     pub stereo_blocks: StereoBlocks,
+    /// Which codes of a CVT 3 Byte Code descriptor are unused.
+    pub cvt_3_byte_unused: Cvt3ByteUnused,
+    /// Whether a CVT 3 Byte Code descriptor's codes are decoded into modes.
+    pub cvt_3_byte_codes: Cvt3ByteCodes,
 }
 
 impl DecodeOptions {
@@ -89,6 +93,8 @@ impl DecodeOptions {
             stereo_dual_interface_eye: StereoDualInterfaceEye::Bit0Left,
             stereo_stacked_frame: StereoStackedFrame::Reserved,
             stereo_timing_codes: StereoTimingCodes::Read,
+            cvt_3_byte_unused: Cvt3ByteUnused::AllZeroAfterFirst,
+            cvt_3_byte_codes: Cvt3ByteCodes::Read,
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
         }
@@ -114,6 +120,19 @@ impl DecodeOptions {
     /// Sets how a stereo stacked frame parameter is read, returning the updated options.
     pub const fn with_stereo_stacked_frame(mut self, setting: StereoStackedFrame) -> Self {
         self.stereo_stacked_frame = setting;
+        self
+    }
+
+    /// Sets which CVT 3 Byte Code descriptor codes are unused, returning the updated options.
+    pub const fn with_cvt_3_byte_unused(mut self, setting: Cvt3ByteUnused) -> Self {
+        self.cvt_3_byte_unused = setting;
+        self
+    }
+
+    /// Sets whether CVT 3 Byte Code descriptor codes are decoded into modes, returning the
+    /// updated options.
+    pub const fn with_cvt_3_byte_codes(mut self, setting: Cvt3ByteCodes) -> Self {
+        self.cvt_3_byte_codes = setting;
         self
     }
 
@@ -685,6 +704,44 @@ pub enum StereoStackedFrame {
     /// `src/common/modeset/timing/nvt_edidext_displayid.c:1190`, no case for `05h` in
     /// `:1191`–`:1214`).
     NotRead,
+}
+
+/// Which codes of a base block CVT 3 Byte Code descriptor (`F8h`) are unused, so neither
+/// recorded in `timing_bits` nor decoded (VESA E-EDID A.2 §3.10.3.8, Table 3.35).
+///
+/// A setting: it never warns. A code that is read with byte 0 `00h`, a reserved value, gives
+/// [`EdidWarning::Cvt3ByteReservedLines`][crate::EdidWarning::Cvt3ByteReservedLines].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cvt3ByteUnused {
+    /// Codes #2–#4 when all three bytes are `00h`, the standard ("If not defined then enter
+    /// (00 00 00)h", which code #1 does not have); code #1 is always read. As edid-decode
+    /// (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:424`–`:425`) and
+    /// libdisplay-info (`548330bca9bd`, `edid.c:955`–`:958`) read it.
+    #[default]
+    AllZeroAfterFirst,
+    /// Any code whose three bytes are `00h`, code #1 included, as Linux reads it
+    /// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:4080`–`:4086`).
+    AllZero,
+    /// Any code whose byte 0 is `00h`, as NVIDIA open-gpu-kernel-modules reads it
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:825`).
+    FirstByteZero,
+}
+
+/// Whether a base block CVT 3 Byte Code descriptor's codes are decoded into modes. The codes
+/// are recorded in `timing_bits` either way, as read.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cvt3ByteCodes {
+    /// Decoded, as the standard defines them (VESA E-EDID A.2 §3.10.3.8).
+    #[default]
+    Read,
+    /// Not decoded, as the X server decodes none: `get_cvt_timing_section` is handed the
+    /// descriptor's start, whose bytes 0–2 are `00h`, and returns before the first code
+    /// (`3e446104fe60`, `hw/xfree86/ddc/interpret_edid.c:506`–`:507`, `:600`–`:602`).
+    Ignore,
 }
 
 /// Whether a Stereo Display Interface block's timing-code lists are read (DisplayID 1.3

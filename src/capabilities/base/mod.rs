@@ -5,7 +5,7 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::diagnostics::ParseWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
-use crate::model::options::DecodeEnv;
+use crate::model::options::{DecodeEnv, DecodeOptions};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::Vec;
 
@@ -19,12 +19,13 @@ pub(crate) mod timings;
 pub(crate) use header::{decode_color_bit_depth, decode_manufacture_date};
 
 /// The base block's timing bit sets as read: the established timings and each display
-/// descriptor's Established Timings III and CVT 3-byte codes, by slot. Read whatever the
-/// decode options, which decide only the modes the bits are decoded into.
-fn timing_bits(base: &[u8; 128]) -> BaseTimingBits {
+/// descriptor's Established Timings III and CVT 3-byte codes, by slot. The decode options
+/// decide only which CVT codes are unused (`cvt_3_byte_unused`) and the modes the bits are
+/// decoded into.
+fn timing_bits(base: &[u8; 128], options: &DecodeOptions) -> BaseTimingBits {
     let mut bits = BaseTimingBits::new(timings::established_timing_bits(base));
     for slot in 0..4 {
-        descriptors::record_descriptor_timing_bits(base, slot, &mut bits);
+        descriptors::record_descriptor_timing_bits(base, slot, &mut bits, options);
     }
     bits
 }
@@ -110,13 +111,14 @@ pub(super) fn decode_base_block(
     base: &[u8; 128],
     caps: &mut DisplayCapabilities,
     warn: &mut dyn ModeSink,
+    options: &DecodeOptions,
 ) {
     if !header::decode_header_fields(base, caps) {
         warn.push_warning(EdidWarning::InvalidManufacturerId);
     }
     descriptors::decode_descriptors_meta(base, caps);
     caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
-    caps.timing_bits = Some(timing_bits(base));
+    caps.timing_bits = Some(timing_bits(base, options));
     timings::preferred_timing_warnings(base, &mut |w| warn.push_warning(w));
 }
 
@@ -159,7 +161,7 @@ impl ExtensionHandler for BaseBlockHandler {
         }
         descriptors::decode_descriptors_meta(base, caps);
         caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
-        caps.timing_bits = Some(timing_bits(base));
+        caps.timing_bits = Some(timing_bits(base, &env.options));
         timings::preferred_timing_warnings(base, &mut |w| caps.push_warning(w));
         // The modes in byte order. The preferred timing is the first timing descriptor,
         // decoded once for both the field and the mode list (so its warnings are reported

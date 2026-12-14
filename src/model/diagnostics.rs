@@ -449,6 +449,20 @@ pub enum EdidWarning {
         /// field of that name as the error's cause.)
         mode_source: Option<ModeSource>,
     },
+
+    /// A CVT 3 Byte Code descriptor's code whose byte 0, the 8 least significant bits of its
+    /// lines value, is `00h`: a value VESA E-EDID A.2 Table 3.35 reserves ("Do not use"). The
+    /// code is read anyway, as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:428`–`:429`) and libdisplay-info
+    /// (`548330bca9bd`, `edid.c:959`–`:962`) read it, with a failure. Under
+    /// `Cvt3ByteUnused::FirstByteZero` such a code is unused and never reported.
+    #[error("CVT 3-byte code {index} in descriptor slot {slot} has the reserved lines byte 00h")]
+    Cvt3ByteReservedLines {
+        /// The base block's 18-byte descriptor slot, 0–3.
+        slot: u8,
+        /// The code's position in the descriptor, 0–3.
+        index: u8,
+    },
 }
 
 /// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its
