@@ -148,7 +148,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each DisplayID timing whose preferred bit is set, in address order (capacity 8, overflow
   counted in `dropped()`), whether or not the timing gave a mode. Read from Types I and II
   (DisplayID 1.3 §4.4.1, §4.4.2), III and V (§4.4.3, §4.4.5), VI (§4.4.6) and, in block
-  revisions 0 and 1, VII (2.1a §4.3.1). Which timing `preferred_timing` names is unchanged.
+  revisions 0 and 1, VII (2.1a §4.3.1), and, under `t7vtdb_bit_7 = Preferred`, from a T7VTDB
+  (also in bare `no_std`, which decodes no T7VTDB timing). Which timing `preferred_timing`
+  names is unchanged.
 - **Two CVT 3-byte code settings** on `DecodeOptions`: `cvt_3_byte_unused`
   (`Cvt3ByteUnused`: `AllZeroAfterFirst`, the standard's, by default; Linux's `AllZero`;
   NVIDIA's `FirstByteZero`, piaf's earlier reading) and `cvt_3_byte_codes` (`Cvt3ByteCodes`:

@@ -1,7 +1,8 @@
+use super::t7vtdb::t7vtdb_descriptor;
 use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
 use crate::capabilities::displayid::{
     TYPE_VII_YCC420_FIRST_REVISION, block_revision, decode_type_vii_descriptor_to_mode,
-    displayid_source, type_i_vii_is_padding, type_vii_bit_7,
+    displayid_source,
 };
 use crate::model::capabilities::{
     CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea, ModeSource,
@@ -34,7 +35,6 @@ pub(super) const EXT_TAG_VESA_DDDB: u8 = 0x02;
 pub(super) const EXT_TAG_VTB_EXT: u8 = 0x03;
 pub(super) const EXT_TAG_VIDEO_CAPABILITY: u8 = 0x00;
 pub(super) const EXT_TAG_VSADB: u8 = 0x11;
-pub(super) const EXT_TAG_T7VTDB: u8 = 0x22;
 pub(super) const EXT_TAG_T8VTDB: u8 = 0x23;
 pub(super) const EXT_TAG_T10VTDB: u8 = 0x2A;
 pub(super) const EXT_TAG_HF_EEODB: u8 = 0x78;
@@ -72,7 +72,7 @@ pub(super) const IMPLEMENTED_EXTENDED_TAGS: &[u8] = &[
     EXT_TAG_ROOM_CONFIGURATION,      // 0x13
     EXT_TAG_SPEAKER_LOCATION,        // 0x14
     EXT_TAG_INFOFRAME,               // 0x20
-    EXT_TAG_T7VTDB,                  // 0x22
+    super::t7vtdb::EXT_TAG_T7VTDB,   // 0x22
     EXT_TAG_T8VTDB,                  // 0x23
     EXT_TAG_T10VTDB,                 // 0x2A
     EXT_TAG_HF_EEODB,                // 0x78
@@ -439,9 +439,6 @@ pub(super) fn parse_vendor_specific_block(block_data: &[u8]) -> Option<VendorSpe
 // DisplayID Type VII Video Timing Data Block (extended tag 0x22)
 // ---------------------------------------------------------------------------
 
-/// The Type VII descriptor's length before any extra bytes (DisplayID 2.1a §4.3.1).
-const T7_DESCRIPTOR_LEN: usize = 20;
-
 /// Parse a T7VTDB payload (`block_data` starts after the extended tag byte, at the revision
 /// byte).
 ///
@@ -479,31 +476,6 @@ pub(super) fn parse_t7vtdb(
     mode.source = source;
 
     Some(T7VtdbBlock::new(block_revision(revision), mode))
-}
-
-/// The revision byte and the descriptor of a T7VTDB payload (`block_data` as
-/// [`parse_t7vtdb`] reads it), or `None` for a payload that is not 21 + M bytes long.
-fn t7vtdb_descriptor(block_data: &[u8]) -> Option<(u8, &[u8; T7_DESCRIPTOR_LEN])> {
-    let revision = *block_data.first()?;
-    let extra = usize::from((revision >> 4) & 0x07);
-    if block_data.len() != 1 + T7_DESCRIPTOR_LEN + extra {
-        return None;
-    }
-    let descriptor = block_data[1..=T7_DESCRIPTOR_LEN]
-        .try_into()
-        .expect("slice length checked above");
-    Some((revision, descriptor))
-}
-
-/// Whether the T7VTDB payload `block_data` (as [`parse_t7vtdb`] reads it) marks its timing
-/// preferred: under [`T7vtdbBit7::Preferred`], the payload has the length `parse_t7vtdb`
-/// requires, the descriptor is not padding (a zero pixel clock) and its byte 3 bit 7 is set.
-/// It does not depend on the descriptor decoding to a mode: a timing the decoder rejects is
-/// still the one the sink marked, as in a DisplayID section.
-pub(super) fn t7vtdb_is_preferred(block_data: &[u8], env: DecodeEnv) -> bool {
-    env.options.t7vtdb_bit_7 == T7vtdbBit7::Preferred
-        && t7vtdb_descriptor(block_data)
-            .is_some_and(|(_, d)| !type_i_vii_is_padding(d) && type_vii_bit_7(d))
 }
 
 // ---------------------------------------------------------------------------

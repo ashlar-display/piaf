@@ -256,7 +256,9 @@ The static CEA-861 path (`Cea861Handler` via `StaticExtensionHandler::process`) 
 - Short Video Descriptors (SVDs) from the Video Data Block, including extended VICs (128–255)
 - Y420 Video Data Block VIC lookups
 - DTDs from the CEA extension block's detailed timing section
-- Mode-producing extended blocks: VTB-EXT, T7VTDB, T8VTDB, T10VTDB
+- Mode-producing extended blocks: VTB-EXT, T7VTDB, T8VTDB, T10VTDB, in `alloc` and `std`
+  builds. Bare `no_std` decodes none of their timings; it records a T7VTDB's preferred bit
+  in `displayid_preferred` (under `t7vtdb_bit_7 = Preferred`), as the other builds do.
 
 It does not extract audio descriptors, VSDB/HF-VSDB fields, colorimetry, HDR metadata, or
 speaker allocation — those require the alloc pipeline and are available through

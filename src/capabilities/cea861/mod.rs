@@ -4,6 +4,7 @@ mod audio;
 mod extended_blocks;
 #[cfg(any(feature = "alloc", feature = "std"))]
 mod hdmi_vsdb;
+mod t7vtdb;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use audio::{AudioFormat, AudioFormatInfo, AudioSampleRates, ShortAudioDescriptor};
@@ -29,11 +30,13 @@ pub(crate) use display_types::cea861::{dmt_to_mode, vic_to_mode};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::capabilities::base::timings::decode_dtd_slot;
 use crate::capabilities::base::timings::{decode_dtd_slot_into_sink, is_timing_descriptor};
+use crate::capabilities::displayid::displayid_source;
 use crate::model::capabilities::DisplayCapabilities;
 use crate::model::capabilities::ModeSink;
 use crate::model::capabilities::StaticContext;
 use crate::model::capabilities::VideoMode;
 use crate::model::capabilities::{CtaVicCounts, ModeSource, TimingCode, Vic};
+use crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming};
 use crate::model::diagnostics::EdidWarning;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::diagnostics::ParseWarning;
@@ -51,23 +54,18 @@ use audio::parse_hdmi_audio_block;
 use extended_blocks::{
     EXT_TAG_COLORIMETRY, EXT_TAG_HDMI_AUDIO, EXT_TAG_HDR_DYNAMIC_METADATA,
     EXT_TAG_HDR_STATIC_METADATA, EXT_TAG_HF_EEODB, EXT_TAG_HF_SCDB, EXT_TAG_INFOFRAME,
-    EXT_TAG_ROOM_CONFIGURATION, EXT_TAG_SPEAKER_LOCATION, EXT_TAG_T7VTDB, EXT_TAG_T8VTDB,
-    EXT_TAG_T10VTDB, EXT_TAG_VESA_DDDB, EXT_TAG_VIDEO_CAPABILITY, EXT_TAG_VIDEO_FORMAT_PREFERENCE,
-    EXT_TAG_VSADB, EXT_TAG_VSVDB, EXT_TAG_VTB_EXT, EXT_TAG_Y420_CAPABILITY_MAP, EXT_TAG_Y420_VIDEO,
+    EXT_TAG_ROOM_CONFIGURATION, EXT_TAG_SPEAKER_LOCATION, EXT_TAG_T8VTDB, EXT_TAG_T10VTDB,
+    EXT_TAG_VESA_DDDB, EXT_TAG_VIDEO_CAPABILITY, EXT_TAG_VIDEO_FORMAT_PREFERENCE, EXT_TAG_VSADB,
+    EXT_TAG_VSVDB, EXT_TAG_VTB_EXT, EXT_TAG_Y420_CAPABILITY_MAP, EXT_TAG_Y420_VIDEO,
     parse_colorimetry, parse_hdr_dynamic_metadata, parse_hdr_static_metadata, parse_hf_scdb,
     parse_hf_vsdb, parse_infoframe_db, parse_room_configuration, parse_speaker_allocation,
     parse_speaker_location, parse_t7vtdb, parse_t8vtdb, parse_t10vtdb, parse_vendor_specific_block,
     parse_vesa_display_device, parse_vesa_transfer_characteristic, parse_video_capability,
     parse_video_format_preferences, parse_vtb_ext, parse_y420_capability_map, parse_y420_vdb,
-    t7vtdb_is_preferred,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 use hdmi_vsdb::parse_hdmi_vsdb;
-#[cfg(any(feature = "alloc", feature = "std"))]
-use {
-    crate::capabilities::displayid::displayid_source,
-    crate::model::capabilities::{DisplayIdContainer, DisplayIdTiming},
-};
+use t7vtdb::{EXT_TAG_T7VTDB, t7vtdb_is_preferred};
 /// Processes a CEA-861 extension block (tag `0x02`).
 ///
 /// An HF-EEODB counts only in the EDID's block 1, so the handler needs the blocks' EDID
@@ -320,16 +318,16 @@ fn check_hf_eeodb_place(place: CollectionPlace, first: bool, caps: &mut DisplayC
 /// the `index` of its source, counted across the collection's data blocks of the type. A
 /// T7VTDB holds one descriptor, and counts whether or not it decodes; a T8VTDB counts each
 /// code it reads, a T10VTDB each descriptor.
-#[cfg(any(feature = "alloc", feature = "std"))]
 #[derive(Default)]
 struct CtaDisplayIdPositions {
     type_vii: usize,
+    #[cfg(any(feature = "alloc", feature = "std"))]
     type_viii: usize,
+    #[cfg(any(feature = "alloc", feature = "std"))]
     type_x: usize,
 }
 
 /// [`displayid_source`] for a DisplayID timing carried in a CTA data block.
-#[cfg(any(feature = "alloc", feature = "std"))]
 fn cta_displayid_source(
     block: Option<u8>,
     timing: DisplayIdTiming,
@@ -337,6 +335,23 @@ fn cta_displayid_source(
 ) -> Option<ModeSource> {
     let container = DisplayIdContainer::CtaDataBlock;
     displayid_source(block, container, timing, position, None)
+}
+
+/// A T7VTDB's source, counted in `positions`, and that source again when the block marks its
+/// timing preferred (`block_data` starts after the extended tag byte): `(source, preferred)`.
+/// The caller records `preferred`, in every build, before it decodes the timing, so the bit is
+/// recorded whether or not the descriptor decodes.
+fn t7vtdb_sources(
+    block_data: &[u8],
+    block: Option<u8>,
+    positions: &mut CtaDisplayIdPositions,
+    env: DecodeEnv,
+) -> (Option<ModeSource>, Option<ModeSource>) {
+    let source = cta_displayid_source(block, DisplayIdTiming::TypeVII, &mut positions.type_vii);
+    (
+        source,
+        source.filter(|_| t7vtdb_is_preferred(block_data, env)),
+    )
 }
 
 /// Decodes a CTA-861 Video Data Block (`tag = 0x02`): a sequence of Short Video Descriptors.
@@ -506,10 +521,9 @@ fn handle_extended_tag_block(
                 .extend(parse_speaker_location(block_data));
         }
         Some(EXT_TAG_T7VTDB) => {
-            let source =
-                cta_displayid_source(block, DisplayIdTiming::TypeVII, &mut positions.type_vii);
-            if let Some(source) = source.filter(|_| t7vtdb_is_preferred(&block_data[1..], env)) {
-                caps.displayid_preferred.push(source);
+            let (source, preferred) = t7vtdb_sources(&block_data[1..], block, positions, env);
+            if let Some(preferred) = preferred {
+                caps.displayid_preferred.push(preferred);
             }
             let warn = &mut |w| caps.push_warning(w);
             if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
@@ -572,10 +586,6 @@ pub(crate) fn cea861_collection_into_sink(
     sink: &mut dyn ModeSink,
     env: DecodeEnv,
 ) {
-    // Only VTB-EXT carries DTDs here, and it is decoded in alloc builds only.
-    #[cfg(not(any(feature = "alloc", feature = "std")))]
-    let _ = env;
-    #[cfg(any(feature = "alloc", feature = "std"))]
     let mut positions = CtaDisplayIdPositions::default();
     let mut i = 0;
     while i < collection.len() {
@@ -627,6 +637,15 @@ pub(crate) fn cea861_collection_into_sink(
                 }
             }
         } else if tag == 0x07 {
+            // Without `alloc` no extended-tag timing block is decoded, but a T7VTDB's
+            // preferred bit is still recorded.
+            #[cfg(not(any(feature = "alloc", feature = "std")))]
+            if block_data.first().copied() == Some(EXT_TAG_T7VTDB) {
+                let (_, preferred) = t7vtdb_sources(&block_data[1..], block, &mut positions, env);
+                if let Some(preferred) = preferred {
+                    sink.push_displayid_preferred(preferred);
+                }
+            }
             // Extended Tag Data Block — mode-producing sub-types.
             #[cfg(any(feature = "alloc", feature = "std"))]
             match block_data.first().copied() {
@@ -656,12 +675,10 @@ pub(crate) fn cea861_collection_into_sink(
                     }
                 }
                 Some(EXT_TAG_T7VTDB) => {
-                    let position = &mut positions.type_vii;
-                    let source = cta_displayid_source(block, DisplayIdTiming::TypeVII, position);
-                    if let Some(source) =
-                        source.filter(|_| t7vtdb_is_preferred(&block_data[1..], env))
-                    {
-                        sink.push_displayid_preferred(source);
+                    let (source, preferred) =
+                        t7vtdb_sources(&block_data[1..], block, &mut positions, env);
+                    if let Some(preferred) = preferred {
+                        sink.push_displayid_preferred(preferred);
                     }
                     let warn = &mut |w| sink.push_warning(w);
                     if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {

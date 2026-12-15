@@ -1760,7 +1760,6 @@ mod static_tests {
         assert_preferred(&bytes, &expected, 2);
     }
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
     /// A CTA-861 extension block (revision 3) holding the data block collection `collection`.
     fn cta_extension(collection: &[u8]) -> [u8; 128] {
         let mut ext = [0u8; 128];
@@ -1769,7 +1768,6 @@ mod static_tests {
         ext
     }
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
     /// A T7VTDB (extended tag 22h, DisplayID 2.1a §4.3.1 packed in a CTA data block): the
     /// revision byte, then one 20-byte descriptor with `options` in its byte 3.
     fn t7vtdb(options: u8) -> [u8; 23] {
@@ -1781,7 +1779,6 @@ mod static_tests {
         block
     }
 
-    #[cfg(any(feature = "alloc", feature = "std"))]
     /// The source of a T7VTDB's timing, carried in a CTA data block of EDID block `block`.
     fn t7vtdb_source(block: u8) -> ModeSource {
         ModeSource::DisplayId {
@@ -1832,13 +1829,22 @@ mod static_tests {
     /// A T7VTDB's preferred bit is recorded whether or not its timing decodes, as in a
     /// DisplayID section: a descriptor whose h_active is `FFFFh` decodes to no mode and is
     /// recorded; a null descriptor (zero pixel clock) with the bit set is padding and is not;
-    /// nor is a payload of the wrong length.
-    #[cfg(any(feature = "alloc", feature = "std"))]
+    /// nor is a payload of the wrong length. In every build: bare `no_std` decodes no T7VTDB
+    /// timing and still records the bit.
     #[test]
     fn t7vtdb_preferred_does_not_depend_on_the_timing_decoding() {
         use crate::model::options::T7vtdbBit7;
         let as_preferred = DecodeOptions::new().with_t7vtdb_bit_7(T7vtdbBit7::Preferred);
         let in_cta = |block: &[u8]| edid_with_extensions(&[cta_extension(block)]);
+
+        // A decodable descriptor with the bit set: recorded under `Preferred` only.
+        assert_preferred_with(
+            &in_cta(&t7vtdb(PREFERRED)),
+            as_preferred,
+            &[t7vtdb_source(1)],
+            0,
+        );
+        assert_preferred_with(&in_cta(&t7vtdb(PREFERRED)), DecodeOptions::new(), &[], 0);
 
         // The block's bytes 3..23 are the descriptor; its h_active is bytes 4..6 of that.
         let mut undecodable = t7vtdb(PREFERRED);
