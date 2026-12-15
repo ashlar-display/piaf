@@ -357,10 +357,12 @@ the standard's or the majority's:
 - `displayid_short_preferred` (`Ignore`): NVIDIA ignores the bit of Types III and V.
 - `displayid_type_vii_bit_7` (`AlwaysPreferred`): Linux reads a section's Type VII bit as
   preferred in every revision, and then no `y420`.
-- `t7vtdb_bit_7` (`Preferred`): the Type VII descriptor of a CTA-861 T7VTDB, in a CTA extension
-  or a DisplayID CTA block (`81h`), whose bit edid-decode and NVIDIA read as 4:2:0 (the
-  default, and `y420` is set) and libdisplay-info as preferred (the source is then recorded,
-  with no `y420`). The T7VTDB's source is `DisplayId { container: CtaDataBlock, .. }`.
+- `t7vtdb_bit_7` (`Preferred`, `Ycbcr420AboveMinimumPixelClock`): the Type VII descriptor of a
+  CTA-861 T7VTDB, in a CTA extension or a DisplayID CTA block (`81h`), whose bit edid-decode
+  reads as 4:2:0 (the default, and `y420` is set), NVIDIA as 4:2:0 only above a pixel clock of
+  590,000 kHz (`Ycbcr420AboveMinimumPixelClock`; at or below it, neither 4:2:0 nor preferred),
+  and libdisplay-info as preferred (the source is then recorded, with no `y420`). The T7VTDB's
+  source is `DisplayId { container: CtaDataBlock, .. }`.
 
 ## Warnings
 

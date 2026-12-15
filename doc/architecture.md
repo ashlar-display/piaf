@@ -227,7 +227,7 @@ warn.
 | `stereo_blocks` | `Every`: every block, in order, as the standard allows | `LastOnly`: the last of each tag, as NVIDIA keeps it |
 | `displayid_type_i_bit_7` | `Preferred`: a Type I timing's byte 3 bit 7 is preferred in every block revision, the standard (DisplayID 1.3 §4.4.1), as libdisplay-info, Linux and NVIDIA read it | `Ycbcr420FromRevision2`: from revision 2 it is 4:2:0 support (not recorded as preferred, `y420` set), as edid-decode reads it |
 | `displayid_short_preferred` | `Read`: Type III and Type V timings' preferred bit (byte 0 bit 7) is read, the standard | `Ignore`: neither is, as NVIDIA reads them |
-| `t7vtdb_bit_7` | `Ycbcr420`: the Type VII descriptor in a CTA-861 T7VTDB reads byte 3 bit 7 as 4:2:0 support (`y420`), as edid-decode and NVIDIA read it | `Preferred`: as libdisplay-info reads it; the source is recorded as preferred, no `y420` |
+| `t7vtdb_bit_7` | `Ycbcr420`: the Type VII descriptor in a CTA-861 T7VTDB reads byte 3 bit 7 as 4:2:0 support (`y420`), as edid-decode reads it, at any pixel clock | `Preferred`: as libdisplay-info reads it; the source is recorded as preferred, no `y420`. `Ycbcr420AboveMinimumPixelClock`: as NVIDIA reads it, 4:2:0 only above 590,000 kHz, otherwise neither |
 | `displayid_type_vii_bit_7` | `ByRevision`: a DisplayID 2 Type VII timing's byte 3 bit 7 is preferred in revisions 0 and 1 and 4:2:0 support from revision 2, the standard (DisplayID 2.1a §4.3.1), edid-decode and NVIDIA | `AlwaysPreferred`: preferred in every revision, as Linux reads it |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,

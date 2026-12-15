@@ -104,10 +104,12 @@ as edid-decode reads it (`:2656`); libdisplay-info (`cta.c:1949`) and NVIDIA (`:
 M = 0 only. Pixel clock in kHz (24-bit LE); 16-bit H/V fields. Byte 3 bit 7 of the descriptor is
 "YCC 420 Support" from DisplayID block revision 2 (§4.3.1, Table 4-18) and "Preferred Detailed
 Timing" below it; the CTA block carries no such revision, and the implementations disagree:
-edid-decode (`parse-cta-block.cpp:2662`, decoding with revision 2) and NVIDIA
-(`nvt_edidext_861.c:4006`) read 4:2:0, libdisplay-info (`cta.c:1956`, `:1975`) preferred. piaf
-reads 4:2:0 and sets the mode's `y420`; the `t7vtdb_bit_7` setting reads preferred instead
-(the block's source goes in `displayid_preferred`, no `y420`). Implemented as `T7VtdbBlock`.
+edid-decode (`parse-cta-block.cpp:2662`, decoding with revision 2) reads 4:2:0, NVIDIA
+(`nvt_edidext_861.c:4006`) reads 4:2:0 only above a pixel clock of 590,000 kHz, libdisplay-info
+(`cta.c:1956`, `:1975`) preferred. piaf reads 4:2:0 and sets the mode's `y420`; the
+`t7vtdb_bit_7` setting reads preferred instead (the block's source goes in
+`displayid_preferred`, no `y420`), or NVIDIA's `Ycbcr420AboveMinimumPixelClock`. Implemented
+as `T7VtdbBlock`.
 
 ### DisplayID Type VIII (`0x23`)
 

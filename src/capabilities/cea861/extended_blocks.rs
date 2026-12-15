@@ -439,6 +439,12 @@ pub(super) fn parse_vendor_specific_block(block_data: &[u8]) -> Option<VendorSpe
 // DisplayID Type VII Video Timing Data Block (extended tag 0x22)
 // ---------------------------------------------------------------------------
 
+/// The pixel clock, in kHz, above which [`T7vtdbBit7::Ycbcr420AboveMinimumPixelClock`] reads a
+/// T7VTDB's byte 3 bit 7 as 4:2:0 support: NVIDIA's `NVT_HDMI_YUV_420_PCLK_SUPPORTED_MIN`
+/// (`a4b95f6a2db0`, `src/common/modeset/timing/nvtiming.h:560`), compared with `>`
+/// (`nvt_edidext_861.c:4006`).
+const T7VTDB_YCBCR420_MIN_PIXEL_CLOCK_KHZ: u32 = 590_000;
+
 /// Parse a T7VTDB payload (`block_data` starts after the extended tag byte, at the revision
 /// byte).
 ///
@@ -469,11 +475,20 @@ pub(super) fn parse_t7vtdb(
     // where bit 7 is 4:2:0 support, as edid-decode does; `Preferred` as revision 0, where it
     // is not.
     let descriptor_revision = match env.options.t7vtdb_bit_7 {
-        T7vtdbBit7::Ycbcr420 => TYPE_VII_YCC420_FIRST_REVISION,
+        T7vtdbBit7::Ycbcr420 | T7vtdbBit7::Ycbcr420AboveMinimumPixelClock => {
+            TYPE_VII_YCC420_FIRST_REVISION
+        }
         T7vtdbBit7::Preferred => 0,
     };
     let mut mode = decode_type_vii_descriptor_to_mode(descriptor, descriptor_revision, env, warn)?;
     mode.source = source;
+    if env.options.t7vtdb_bit_7 == T7vtdbBit7::Ycbcr420AboveMinimumPixelClock
+        && !mode
+            .pixel_clock_khz
+            .is_some_and(|clock| clock > T7VTDB_YCBCR420_MIN_PIXEL_CLOCK_KHZ)
+    {
+        mode.y420 = false;
+    }
 
     Some(T7VtdbBlock::new(block_revision(revision), mode))
 }

@@ -140,7 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the standard's, by default; Linux's `AlwaysPreferred`). Each has a `with_` builder.
 - **`t7vtdb_bit_7` setting** on `DecodeOptions` (`T7vtdbBit7`): how byte 3 bit 7 of a
   CTA-861 T7VTDB's descriptor is read, in a CTA extension and in a DisplayID CTA block alike.
-  `Ycbcr420` by default (edid-decode, NVIDIA); libdisplay-info's `Preferred` records the
+  `Ycbcr420` by default (edid-decode); NVIDIA's `Ycbcr420AboveMinimumPixelClock` sets `y420`
+  only when the pixel clock is above 590,000 kHz; libdisplay-info's `Preferred` records the
   block's source in `displayid_preferred` and sets no `y420`. It has a `with_t7vtdb_bit_7`
   builder.
 - **The DisplayID preferred bit, recorded**: `DisplayCapabilities::displayid_preferred` and

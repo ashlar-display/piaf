@@ -852,12 +852,23 @@ pub enum DisplayIdTypeViiBit7 {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum T7vtdbBit7 {
-    /// YCbCr 4:2:0 support: the mode sets `y420`, as edid-decode, which decodes the
-    /// descriptor with revision 2 (v4l-utils `d2e89246cefc`,
-    /// `utils/edid-decode/parse-cta-block.cpp:2662`), and NVIDIA read it
-    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_861.c:4006`).
+    /// YCbCr 4:2:0 support at any pixel clock: the mode sets `y420`, as edid-decode, which
+    /// decodes the descriptor with revision 2 (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-cta-block.cpp:2662`), reads it. NVIDIA reads it as 4:2:0 too,
+    /// with the condition [`Ycbcr420AboveMinimumPixelClock`][Self::Ycbcr420AboveMinimumPixelClock]
+    /// names.
     #[default]
     Ycbcr420,
+    /// YCbCr 4:2:0 support only above a pixel clock of 590,000 kHz, as NVIDIA reads it
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_861.c:4006`, with
+    /// `NVT_HDMI_YUV_420_PCLK_SUPPORTED_MIN` at `src/common/modeset/timing/nvtiming.h:560`):
+    /// the mode sets `y420` when the bit is set and its pixel clock is strictly greater, and
+    /// not otherwise, so a timing at or below it is read as neither 4:2:0 nor preferred.
+    /// NVIDIA's comment at the constant says "equal or larger", and its code compares with
+    /// `>`; the code is followed. NVIDIA applies the same condition to a T8VTDB's, a
+    /// T10VTDB's and a Video Format Preference Data Block's 4:2:0 flags (`:785`, `:4067`,
+    /// `:4128`), which piaf keeps as the block's own fields, not on a mode.
+    Ycbcr420AboveMinimumPixelClock,
     /// Preferred: the block's source is recorded as preferred and the mode sets no `y420`,
     /// as libdisplay-info reads it (`548330bca9bd`, `lib/cta.c:1956` and `:1975`, with
     /// `lib/displayid.c:166`).

@@ -1771,11 +1771,17 @@ mod static_tests {
     /// A T7VTDB (extended tag 22h, DisplayID 2.1a §4.3.1 packed in a CTA data block): the
     /// revision byte, then one 20-byte descriptor with `options` in its byte 3.
     fn t7vtdb(options: u8) -> [u8; 23] {
+        t7vtdb_at(148_499, options)
+    }
+
+    /// [`t7vtdb`] with the descriptor's raw pixel clock `raw_clock` (the clock is one more, in
+    /// kHz).
+    fn t7vtdb_at(raw_clock: u32, options: u8) -> [u8; 23] {
         let mut block = [0u8; 23];
         // The extended tag data block header: tag 7, length 22 (extended tag, revision,
         // 20 bytes).
         block[..3].copy_from_slice(&[(7 << 5) | 22, 0x22, 0x00]);
-        block[3..].copy_from_slice(&detailed_20(148_499, options));
+        block[3..].copy_from_slice(&detailed_20(raw_clock, options));
         block
     }
 
@@ -1823,6 +1829,41 @@ mod static_tests {
                 assert_preferred_with(&unmarked, options, &[], 0);
                 assert_eq!(y420_modes(&unmarked, options), (0, 0));
             }
+        }
+    }
+
+    /// A T7VTDB's byte 3 bit 7 under `Ycbcr420AboveMinimumPixelClock` (NVIDIA): 4:2:0 support
+    /// only above 590,000 kHz, strictly. At 590,000 kHz and below it is neither 4:2:0 nor
+    /// preferred; `Ycbcr420` reads it at every clock. Nothing is recorded as preferred under
+    /// any of the three but `Preferred`.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn t7vtdb_ycbcr420_above_the_minimum_pixel_clock() {
+        use crate::model::options::T7vtdbBit7;
+        let gated =
+            DecodeOptions::new().with_t7vtdb_bit_7(T7vtdbBit7::Ycbcr420AboveMinimumPixelClock);
+        let any_clock = DecodeOptions::new();
+        let preferred = DecodeOptions::new().with_t7vtdb_bit_7(T7vtdbBit7::Preferred);
+        let in_cta =
+            |raw_clock, bits| edid_with_extensions(&[cta_extension(&t7vtdb_at(raw_clock, bits))]);
+        // The clock is the raw value plus one kHz.
+        const BELOW: u32 = 589_998; // 589,999 kHz
+        const AT: u32 = 589_999; // 590,000 kHz
+        const ABOVE: u32 = 590_000; // 590,001 kHz
+
+        for (raw_clock, gated_y420) in [(BELOW, 0), (AT, 0), (ABOVE, 1)] {
+            let marked = in_cta(raw_clock, PREFERRED);
+            assert_eq!(
+                y420_modes(&marked, gated),
+                (gated_y420, gated_y420),
+                "clock {raw_clock}"
+            );
+            assert_eq!(y420_modes(&marked, any_clock), (1, 1), "clock {raw_clock}");
+            assert_eq!(y420_modes(&marked, preferred), (0, 0), "clock {raw_clock}");
+            assert_preferred_with(&marked, gated, &[], 0);
+            assert_preferred_with(&marked, any_clock, &[], 0);
+            // The bit clear is never 4:2:0.
+            assert_eq!(y420_modes(&in_cta(raw_clock, 0), gated), (0, 0));
         }
     }
 
