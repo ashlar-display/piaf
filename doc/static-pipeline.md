@@ -197,9 +197,16 @@ implementations that need to share logic across build tiers.
 ```rust
 pub trait ModeSink {
     fn push_mode(&mut self, mode: VideoMode);
+    fn push_displayid_preferred(&mut self, source: ModeSource);
     fn push_warning(&mut self, w: EdidWarning);
 }
 ```
+
+`push_displayid_preferred` records the source of a DisplayID timing whose preferred bit is
+set. `StaticDisplayCapabilities` keeps them in its public `displayid_preferred` field, a
+display-types `SourceList` of capacity 8 in every build, in address order, with those that do
+not fit counted in `displayid_preferred.dropped()`; `DisplayCapabilities` keeps the same
+list. A source is recorded whether or not its timing is in the mode list.
 
 `StaticDisplayCapabilities` keeps every declaration, as `DisplayCapabilities` does (the
 architecture document's "Every declaration"): its `OrderedSink` stores each where the order

@@ -326,6 +326,30 @@ Types I and II), allowing higher precision up to ~4194 MHz.
 Null descriptors (pixel clock = 0) advance the cursor without emitting a mode. The descriptor
 size (14 or 17) is determined by byte 2 bit 22.
 
+## Preferred bits
+
+A DisplayID timing can declare itself preferred. The handler records the `ModeSource` of
+each timing whose preferred bit is set in `displayid_preferred` (display-types'
+`SourceList`, capacity 8, address order, overflow counted in `dropped()`): in
+`DisplayCapabilities` and in `StaticDisplayCapabilities`, in every build. A source is
+recorded whether or not the timing gave a mode (an undecodable descriptor, or one a full
+static mode list dropped), so a lookup of it in the mode list can find nothing. It records
+what the sink declares and does not choose a timing for `preferred_timing`.
+
+| Timing                         | Bit                                                   | Standard                    |
+|--------------------------------|-------------------------------------------------------|-----------------------------|
+| Type I                         | byte 3 bit 7                                          | DisplayID 1.3 §4.4.1        |
+| Type II                        | byte 3 bit 7                                          | DisplayID 1.3 §4.4.2        |
+| Type III, Type V (short)       | byte 0 bit 7                                          | DisplayID 1.3 §4.4.3, §4.4.5 |
+| Type VI                        | byte 2 bit 7, above the 22-bit pixel clock            | DisplayID 1.3 §4.4.6        |
+| Type VII, block revision 0, 1  | byte 3 bit 7                                          | DisplayID 2.1a §4.3.1       |
+
+Type VII from revision 2 has no preferred bit there: byte 3 bit 7 is "YCC 420 Support", which
+sets `y420`. The coded types (IV, VIII, IX, X and the 1.3 VESA and CEA timing blocks) have
+none. A descriptor the decoder skips as padding is not recorded: a Type I or VII clock of
+zero, a Type VI clock field of zero. A descriptor without an EDID block number has no source
+and is not recorded.
+
 ## Warnings
 
 | Variant                                               | Meaning                                                                                                                                                                                    |

@@ -575,6 +575,7 @@ mod tests {
         fn push_mode(&mut self, mode: VideoMode) {
             self.sources.push(mode.source);
         }
+        fn push_displayid_preferred(&mut self, _: ModeSource) {}
         fn push_warning(&mut self, w: EdidWarning) {
             self.warnings.push(w);
         }

@@ -720,6 +720,7 @@ struct Discard;
 
 impl ModeSink for Discard {
     fn push_mode(&mut self, _: VideoMode) {}
+    fn push_displayid_preferred(&mut self, _: ModeSource) {}
     fn push_warning(&mut self, _: EdidWarning) {}
 }
 
@@ -991,6 +992,7 @@ mod tests {
         fn push_mode(&mut self, mode: VideoMode) {
             self.1.push(mode);
         }
+        fn push_displayid_preferred(&mut self, _: ModeSource) {}
         fn push_warning(&mut self, w: EdidWarning) {
             self.0.push(w);
         }

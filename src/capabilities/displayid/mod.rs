@@ -246,6 +246,10 @@ impl ModeSink for AllocSink<'_> {
         ModeSink::push_mode(self.caps, mode);
     }
 
+    fn push_displayid_preferred(&mut self, source: crate::model::capabilities::ModeSource) {
+        ModeSink::push_displayid_preferred(self.caps, source);
+    }
+
     fn push_warning(&mut self, w: EdidWarning) {
         ModeSink::push_warning(self.caps, w);
     }

@@ -65,6 +65,7 @@ struct NullSink;
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 impl ModeSink for NullSink {
     fn push_mode(&mut self, _: crate::model::capabilities::VideoMode) {}
+    fn push_displayid_preferred(&mut self, _: crate::model::capabilities::ModeSource) {}
     fn push_warning(&mut self, _: crate::model::diagnostics::EdidWarning) {}
 }
 
@@ -947,10 +948,13 @@ mod tests {
 #[cfg(test)]
 mod static_tests {
     use super::*;
-    use crate::model::capabilities::{DtdArea, ModeSource, StaticContext, Vic, VideoMode};
+    use crate::model::capabilities::{
+        DisplayIdContainer, DisplayIdTiming, DtdArea, ModeSource, StaticContext, Vic, VideoMode,
+    };
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionTagRegistry;
     use crate::parser::parse_edid;
+    use display_types::DISPLAYID_PREFERRED_CAPACITY;
 
     // With the size mismatch, more parse warnings than `ParsedEdidRef` holds in bare no_std.
     const EXTENSIONS: usize = 10;
@@ -1515,6 +1519,251 @@ mod static_tests {
             .collect();
         assert_eq!(sources, expected);
         assert!(stat.warnings().contains(&unknown));
+    }
+
+    // -----------------------------------------------------------------------
+    // The DisplayID preferred bit, recorded in both pipelines
+    // -----------------------------------------------------------------------
+
+    /// The section header version bytes of DisplayID 1.3 (§4.1) and DisplayID 2.0.
+    const DISPLAYID_1_3: u8 = 0x13;
+    const DISPLAYID_2_0: u8 = 0x20;
+    /// Data block tags: DisplayID 1.3 Table 4-1 (Types I, II, III, V, VI) and 2.1a Table
+    /// 4-1 (Type VII).
+    const TAG_I: u8 = 0x03;
+    const TAG_II: u8 = 0x04;
+    const TAG_III: u8 = 0x05;
+    const TAG_V: u8 = 0x11;
+    const TAG_VI: u8 = 0x13;
+    const TAG_VII: u8 = 0x22;
+    /// The preferred bit of every type: bit 7 of its byte.
+    const PREFERRED: u8 = 0x80;
+
+    /// A DisplayID extension block (tag 70h) holding `blocks`, each `(tag, revision,
+    /// payload)`.
+    fn displayid_extension(version: u8, blocks: &[(u8, u8, &[u8])]) -> [u8; 128] {
+        let mut ext = [0u8; 128];
+        ext[0] = 0x70;
+        ext[1] = version;
+        let mut end = 5;
+        for &(tag, revision, payload) in blocks {
+            ext[end..end + 3].copy_from_slice(&[tag, revision, payload.len() as u8]);
+            ext[end + 3..end + 3 + payload.len()].copy_from_slice(payload);
+            end += 3 + payload.len();
+        }
+        ext[2] = (end - 5) as u8;
+        let sum = ext[1..end].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        ext[end] = 0u8.wrapping_sub(sum);
+        ext
+    }
+
+    /// An EDID 1.4 base block (all zero but the header, the version and the extension
+    /// count) followed by `extensions`, checksummed.
+    fn edid_with_extensions(extensions: &[[u8; 128]]) -> [u8; 512] {
+        let mut bytes = [0u8; 512];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = extensions.len() as u8;
+        for (i, ext) in extensions.iter().enumerate() {
+            bytes[128 * (i + 1)..128 * (i + 2)].copy_from_slice(ext);
+        }
+        for block in bytes[..128 * (extensions.len() + 1)].chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        bytes
+    }
+
+    /// A Type I or Type VII descriptor (DisplayID 1.3 Table 4-24, 2.1a Table 4-18): a raw
+    /// pixel clock, 1920×1080 with its blanking, and `options` in byte 3.
+    fn detailed_20(raw_clock: u32, options: u8) -> [u8; 20] {
+        let mut d = [0u8; 20];
+        d[0..3].copy_from_slice(&raw_clock.to_le_bytes()[..3]);
+        d[3] = options;
+        for (at, value) in [(4, 1920u16), (6, 280), (8, 88), (10, 44)] {
+            d[at..at + 2].copy_from_slice(&(value - 1).to_le_bytes());
+        }
+        for (at, value) in [(12, 1080u16), (14, 45), (16, 4), (18, 5)] {
+            d[at..at + 2].copy_from_slice(&(value - 1).to_le_bytes());
+        }
+        d
+    }
+
+    /// The source of the DisplayID timing at `index` among its type in the section of EDID
+    /// block `block`.
+    fn section_timing(block: u8, timing: DisplayIdTiming, index: u8) -> ModeSource {
+        ModeSource::DisplayId {
+            block,
+            container: DisplayIdContainer::Section,
+            timing,
+            index,
+            code: None,
+        }
+    }
+
+    /// What each pipeline recorded as preferred: the sources in order, and the number dropped.
+    fn recorded_preferred(
+        bytes: &[u8],
+    ) -> (
+        [Option<ModeSource>; DISPLAYID_PREFERRED_CAPACITY],
+        u16,
+        [Option<ModeSource>; DISPLAYID_PREFERRED_CAPACITY],
+        u16,
+    ) {
+        let parsed = parse_edid(bytes, STANDARD_HANDLERS).unwrap();
+        let stat = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
+        let list = |l: &display_types::SourceList<DISPLAYID_PREFERRED_CAPACITY>| {
+            let mut out = [None; DISPLAYID_PREFERRED_CAPACITY];
+            for (slot, source) in out.iter_mut().zip(l.iter()) {
+                *slot = Some(*source);
+            }
+            out
+        };
+        let (alloc, alloc_dropped);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let caps = capabilities_from_edid(&parsed, &library);
+            alloc = list(&caps.displayid_preferred);
+            alloc_dropped = caps.displayid_preferred.dropped();
+        }
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        {
+            alloc = list(&stat.displayid_preferred);
+            alloc_dropped = stat.displayid_preferred.dropped();
+        }
+        (
+            alloc,
+            alloc_dropped,
+            list(&stat.displayid_preferred),
+            stat.displayid_preferred.dropped(),
+        )
+    }
+
+    /// Asserts both pipelines recorded exactly `expected`, and dropped `dropped`.
+    fn assert_preferred(bytes: &[u8], expected: &[ModeSource], dropped: u16) {
+        let mut want = [None; DISPLAYID_PREFERRED_CAPACITY];
+        for (slot, source) in want.iter_mut().zip(expected) {
+            *slot = Some(*source);
+        }
+        let (alloc, alloc_dropped, stat, stat_dropped) = recorded_preferred(bytes);
+        assert_eq!((alloc, alloc_dropped), (want, dropped), "alloc pipeline");
+        assert_eq!((stat, stat_dropped), (want, dropped), "static pipeline");
+    }
+
+    /// Each DisplayID 1.3 type that carries a preferred bit records the timing that sets it,
+    /// and only that: a Type I with the bit clear, a null Type I with it set and a Type VI
+    /// with a zero clock are not recorded. A Type II is recorded though it decodes to nothing.
+    /// The DisplayID 2 Type VII is recorded in revision 0 and not in revision 2. Two blocks
+    /// come out in address order.
+    #[test]
+    fn displayid_preferred_bits_are_recorded_in_both_pipelines() {
+        let type_i = [
+            detailed_20(14_849, PREFERRED),
+            detailed_20(14_849, 0),
+            detailed_20(0, PREFERRED),
+        ]
+        .concat_20();
+        // Type II (11 bytes): only byte 3 matters here.
+        let mut type_ii = [0u8; 11];
+        type_ii[3] = PREFERRED;
+        // Type III (3 bytes): byte 0 bit 7; the second is the preferred one.
+        let type_iii = [0x00, 0x00, 0x00, PREFERRED | 0x12, 0x00, 0x00];
+        // Type V (7 bytes).
+        let type_v = [PREFERRED, 0, 0, 0, 0, 0, 0];
+        // Type VI (14 bytes): a clock of 148,500 kHz with bit 23 set, then a zero clock with
+        // bit 23 set.
+        let mut type_vi = [0u8; 28];
+        type_vi[0..2].copy_from_slice(&148_500u32.to_le_bytes()[..2]);
+        type_vi[2] = (148_500u32 >> 16) as u8 | PREFERRED;
+        type_vi[14 + 2] = PREFERRED;
+        let v1_first = displayid_extension(
+            DISPLAYID_1_3,
+            &[
+                (TAG_I, 0, &type_i),
+                (TAG_II, 0, &type_ii),
+                (TAG_III, 0, &type_iii),
+            ],
+        );
+        let v1_second =
+            displayid_extension(DISPLAYID_1_3, &[(TAG_V, 0, &type_v), (TAG_VI, 0, &type_vi)]);
+
+        // Preferred, not preferred, and a null descriptor (clock 0) with the bit set.
+        let type_vii = [
+            detailed_20(148_499, PREFERRED),
+            detailed_20(148_499, 0),
+            detailed_20(0, PREFERRED),
+        ]
+        .concat_20();
+        let type_vii_rev2 = detailed_20(148_499, PREFERRED);
+        // One section in two blocks: the handlers read the blocks as its fragments.
+        let bytes = edid_with_extensions(&[v1_first, v1_second]);
+        assert_preferred(
+            &bytes,
+            &[
+                section_timing(1, DisplayIdTiming::TypeI, 0),
+                section_timing(1, DisplayIdTiming::TypeII, 0),
+                section_timing(1, DisplayIdTiming::TypeIII, 1),
+                section_timing(2, DisplayIdTiming::TypeV, 0),
+                section_timing(2, DisplayIdTiming::TypeVI, 0),
+            ],
+            0,
+        );
+
+        // A DisplayID 2 section: Type VII is recorded in revision 0 and not in revision 2.
+        let v2 = displayid_extension(
+            DISPLAYID_2_0,
+            &[(TAG_VII, 0, &type_vii), (TAG_VII, 2, &type_vii_rev2)],
+        );
+        assert_preferred(
+            &edid_with_extensions(&[v2]),
+            &[section_timing(1, DisplayIdTiming::TypeVII, 0)],
+            0,
+        );
+    }
+
+    /// More timings marked preferred than the list holds: the first eight (in address order)
+    /// stay and the rest are counted, in both pipelines.
+    #[test]
+    fn displayid_preferred_overflow_is_counted_in_both_pipelines() {
+        // Ten Type III descriptors, every one with the bit set.
+        let mut type_iii = [0u8; 30];
+        for descriptor in type_iii.chunks_exact_mut(3) {
+            descriptor[0] = PREFERRED;
+        }
+        let ext = displayid_extension(DISPLAYID_1_3, &[(TAG_III, 0, &type_iii)]);
+        let bytes = edid_with_extensions(&[ext]);
+        let mut expected =
+            [section_timing(1, DisplayIdTiming::TypeIII, 0); DISPLAYID_PREFERRED_CAPACITY];
+        for (i, source) in expected.iter_mut().enumerate() {
+            *source = section_timing(1, DisplayIdTiming::TypeIII, i as u8);
+        }
+        assert_preferred(&bytes, &expected, 2);
+    }
+
+    /// Concatenation of equal-sized descriptors, without `alloc`.
+    trait Concat20<const N: usize> {
+        fn concat_20(self) -> [u8; N];
+    }
+
+    impl Concat20<40> for [[u8; 20]; 2] {
+        fn concat_20(self) -> [u8; 40] {
+            let mut out = [0u8; 40];
+            for (chunk, d) in out.chunks_exact_mut(20).zip(self) {
+                chunk.copy_from_slice(&d);
+            }
+            out
+        }
+    }
+
+    impl Concat20<60> for [[u8; 20]; 3] {
+        fn concat_20(self) -> [u8; 60] {
+            let mut out = [0u8; 60];
+            for (chunk, d) in out.chunks_exact_mut(20).zip(self) {
+                chunk.copy_from_slice(&d);
+            }
+            out
+        }
     }
 
     /// An EDID with a CTA-861 extension in block 1, its Video Data Block declaring VICs 16

@@ -270,7 +270,8 @@ fn decode_vertical(
 ///
 /// Null descriptors (pixel clock = 0 raw, i.e. encoded value 1) are silently skipped;
 /// degenerate total sizes (h_active = 0 after the −1 offset, etc.) are skipped.
-/// Stereo, aspect ratio, and preferred bits (byte 3) are not yet surfaced.
+/// Stereo and aspect ratio (byte 3) are not yet surfaced. The preferred bit is recorded by
+/// the dispatcher, from the descriptor's bytes.
 pub(super) fn decode_type_i_descriptor(d: &[u8; 20], sink: &mut dyn ModeSink, env: DecodeEnv) {
     let mode = decode_type_1_7_descriptor_body(d, 10, 1, env, &mut |w| sink.push_warning(w));
     if let Some(mode) = mode {
@@ -1061,6 +1062,7 @@ mod tests {
         fn push_mode(&mut self, mode: VideoMode) {
             self.modes.push(mode);
         }
+        fn push_displayid_preferred(&mut self, _: crate::model::capabilities::ModeSource) {}
         fn push_warning(&mut self, w: EdidWarning) {
             self.warnings.push(w);
         }

@@ -7,7 +7,7 @@ use core::cmp::Ordering;
 pub use display_types::{
     CvtAlgorithm, ModeSource, RefreshRate, StereoMode, SyncDefinition, TypeIxStereoMode, VideoMode,
 };
-use display_types::{ModeOrder, OrderKind};
+use display_types::{DISPLAYID_PREFERRED_CAPACITY, ModeOrder, OrderKind, SourceList};
 // `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
 pub use display_types::{
     BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
@@ -42,6 +42,10 @@ pub trait ModeSink {
     /// and counts it (`modes_dropped`). Which declarations are one mode is the caller's to
     /// decide (`mode_groups`).
     fn push_mode(&mut self, mode: VideoMode);
+    /// Record that the DisplayID timing at `source` has its preferred bit set: a fact the sink
+    /// declares, whether or not the timing gave a mode. Kept in `displayid_preferred`, in
+    /// address order, with those that did not fit counted.
+    fn push_displayid_preferred(&mut self, source: ModeSource);
     /// Push a non-fatal warning encountered while processing a block.
     fn push_warning(&mut self, w: EdidWarning);
 }
@@ -195,6 +199,10 @@ impl ModeSink for StaticContext<'_> {
         self.modes.push_mode(mode);
     }
 
+    fn push_displayid_preferred(&mut self, source: ModeSource) {
+        self.modes.push_displayid_preferred(source);
+    }
+
     fn push_warning(&mut self, w: EdidWarning) {
         self.modes.push_warning(w);
     }
@@ -209,6 +217,10 @@ impl ModeSink for StaticContext<'_> {
 impl ModeSink for DisplayCapabilities {
     fn push_mode(&mut self, mode: VideoMode) {
         self.supported_modes.push(mode);
+    }
+
+    fn push_displayid_preferred(&mut self, source: ModeSource) {
+        self.displayid_preferred.push(source);
     }
 
     fn push_warning(&mut self, w: EdidWarning) {
@@ -394,6 +406,12 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     pub supported_modes: [Option<VideoMode>; MAX_MODES],
     /// Number of valid entries in [`supported_modes`][Self::supported_modes].
     pub num_modes: usize,
+    /// The [`ModeSource`] of each DisplayID timing whose preferred bit is set, in address
+    /// order. As [`DisplayCapabilities::displayid_preferred`]; a source is recorded whether or
+    /// not its timing is in [`supported_modes`][Self::supported_modes] (undecodable, or
+    /// dropped from a full list), and those past the capacity are counted in
+    /// [`dropped`][SourceList::dropped].
+    pub displayid_preferred: SourceList<DISPLAYID_PREFERRED_CAPACITY>,
     // Non-fatal conditions collected from the parser and all handlers.
     warnings: InlineWarnings<MAX_STATIC_WARNINGS>,
     // Modes that did not fit in `supported_modes` (saturating).
@@ -461,6 +479,7 @@ impl<const MAX_MODES: usize> Default for StaticDisplayCapabilities<MAX_MODES> {
             // `core::array::from_fn` constructs each slot individually.
             supported_modes: core::array::from_fn(|_| None),
             num_modes: 0,
+            displayid_preferred: SourceList::new(),
             warnings: InlineWarnings::new(),
             modes_dropped: 0,
             modes_order: OrderKind::List,
@@ -721,6 +740,10 @@ impl<'a, const N: usize, O: ModeOrder + ?Sized> OrderedSink<'a, N, O> {
 impl<const N: usize, O: ModeOrder + ?Sized> ModeSink for OrderedSink<'_, N, O> {
     fn push_mode(&mut self, mode: VideoMode) {
         self.caps.insert_ordered(mode, self.order);
+    }
+
+    fn push_displayid_preferred(&mut self, source: ModeSource) {
+        self.caps.displayid_preferred.push(source);
     }
 
     fn push_warning(&mut self, w: EdidWarning) {

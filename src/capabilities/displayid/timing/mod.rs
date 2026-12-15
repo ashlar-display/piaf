@@ -65,6 +65,44 @@ pub(crate) fn displayid_source(
     })
 }
 
+/// The preferred bit of a DisplayID timing: bit 7 of the byte that holds it (below).
+const PREFERRED_BIT: u8 = 0x80;
+/// Type I and Type II descriptors: byte 3 bit 7, "Preferred 'Detailed' Timing" (DisplayID 1.3
+/// §4.4.1, §4.4.2).
+const TYPE_I_II_PREFERRED_BYTE: usize = 3;
+/// Type III and Type V descriptors: byte 0 bit 7, "Preferred Timing Flag" (DisplayID 1.3
+/// §4.4.3, §4.4.5).
+const SHORT_PREFERRED_BYTE: usize = 0;
+/// Type VI descriptors: byte 2 bit 7, above the 22-bit pixel clock (DisplayID 1.3 §4.4.6,
+/// Table 4-28).
+const TYPE_VI_PREFERRED_BYTE: usize = 2;
+/// DisplayID 2 Type VII descriptors: byte 3 bit 7 (DisplayID 2.1a §4.3.1, Table 4-18).
+const TYPE_VII_PREFERRED_BYTE: usize = 3;
+/// The last Type VII block revision whose byte 3 bit 7 is "Preferred Detailed Timing"; from
+/// revision 2 it is "YCC 420 Support" (DisplayID 2.1a §4.3.1, Table 4-18).
+const TYPE_VII_PREFERRED_MAX_REVISION: u8 = 1;
+/// The bytes of a Type I or Type VII descriptor's pixel clock: all zero is padding, which
+/// the decoder skips.
+const TYPE_I_VII_CLOCK_BYTES: usize = 3;
+/// The mask of a Type VI descriptor's pixel clock in its byte 2 (bits 21:16 of the clock):
+/// bit 6 is "aspect ratio and size present" and bit 7 the preferred bit.
+const TYPE_VI_CLOCK_BYTE2_MASK: u8 = 0x3F;
+
+/// Records `source` as preferred when `descriptor[byte]` has the preferred bit set. Nothing
+/// without a source (no EDID block number).
+fn record_preferred(
+    sink: &mut dyn ModeSink,
+    source: Option<ModeSource>,
+    descriptor: &[u8],
+    byte: usize,
+) {
+    if let Some(source) = source
+        && descriptor[byte] & PREFERRED_BIT != 0
+    {
+        sink.push_displayid_preferred(source);
+    }
+}
+
 /// [`displayid_source`] for a declaration in a DisplayID section.
 fn section_source(
     block: Option<u8>,
@@ -86,6 +124,10 @@ impl ModeSink for Sourced<'_> {
     fn push_mode(&mut self, mut mode: VideoMode) {
         mode.source = self.source;
         self.sink.push_mode(mode);
+    }
+
+    fn push_displayid_preferred(&mut self, source: ModeSource) {
+        self.sink.push_displayid_preferred(source);
     }
 
     fn push_warning(&mut self, w: EdidWarning) {
@@ -144,6 +186,11 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                             &mut positions.type_vii,
                             None,
                         );
+                        let padding =
+                            descriptor[..TYPE_I_VII_CLOCK_BYTES] == [0; TYPE_I_VII_CLOCK_BYTES];
+                        if revision <= TYPE_VII_PREFERRED_MAX_REVISION && !padding {
+                            record_preferred(sink, source, descriptor, TYPE_VII_PREFERRED_BYTE);
+                        }
                         let sink = &mut Sourced { sink, source };
                         decode_type_vii_descriptor(descriptor, revision, sink, env);
                         i += 20;
@@ -185,6 +232,9 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeI, &mut positions.type_i, None);
+                if descriptor[..TYPE_I_VII_CLOCK_BYTES] != [0; TYPE_I_VII_CLOCK_BYTES] {
+                    record_preferred(sink, source, descriptor, TYPE_I_II_PREFERRED_BYTE);
+                }
                 decode_type_i_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 20;
             }
@@ -196,6 +246,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeII, &mut positions.type_ii, None);
+                record_preferred(sink, source, descriptor, TYPE_I_II_PREFERRED_BYTE);
                 decode_type_ii_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 11;
             }
@@ -211,6 +262,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     &mut positions.type_iii,
                     None,
                 );
+                record_preferred(sink, source, descriptor, SHORT_PREFERRED_BYTE);
                 decode_type_iii_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 3;
             }
@@ -233,6 +285,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeV, &mut positions.type_v, None);
+                record_preferred(sink, source, descriptor, SHORT_PREFERRED_BYTE);
                 decode_type_v_descriptor(descriptor, &mut Sourced { sink, source });
                 i += 7;
             }
@@ -241,8 +294,18 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
             while i + 14 <= block_payload.len() {
                 let source =
                     section_source(block, DisplayIdTiming::TypeVI, &mut positions.type_vi, None);
+                let descriptor = &block_payload[i..];
+                let clock = u32::from_le_bytes([
+                    descriptor[0],
+                    descriptor[1],
+                    descriptor[TYPE_VI_PREFERRED_BYTE] & TYPE_VI_CLOCK_BYTE2_MASK,
+                    0,
+                ]);
+                if clock != 0 {
+                    record_preferred(sink, source, descriptor, TYPE_VI_PREFERRED_BYTE);
+                }
                 let sink = &mut Sourced { sink, source };
-                let consumed = decode_type_vi_descriptor(&block_payload[i..], sink, env);
+                let consumed = decode_type_vi_descriptor(descriptor, sink, env);
                 if consumed == 0 {
                     break;
                 }
@@ -800,6 +863,7 @@ mod tests {
         fn push_mode(&mut self, mode: VideoMode) {
             self.0.push(mode);
         }
+        fn push_displayid_preferred(&mut self, _: ModeSource) {}
         fn push_warning(&mut self, _: EdidWarning) {}
     }
 
