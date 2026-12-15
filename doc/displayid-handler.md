@@ -345,10 +345,22 @@ what the sink declares and does not choose a timing for `preferred_timing`.
 | Type VII, block revision 0, 1  | byte 3 bit 7                                          | DisplayID 2.1a §4.3.1       |
 
 Type VII from revision 2 has no preferred bit there: byte 3 bit 7 is "YCC 420 Support", which
-sets `y420`. The coded types (IV, VIII, IX, X and the 1.3 VESA and CEA timing blocks) have
-none. A descriptor the decoder skips as padding is not recorded: a Type I or VII clock of
-zero, a Type VI clock field of zero. A descriptor without an EDID block number has no source
-and is not recorded.
+sets `y420`. The coded types (IV, VIII, IX, X and the 1.3 VESA and CEA timing blocks) have none.
+A descriptor the decoder skips as padding is not recorded: a Type I or VII clock of zero, a
+Type VI clock field of zero. A descriptor without an EDID block number has no source and is not
+recorded.
+
+Four settings (`DecodeOptions`) give the other implementations' readings, each defaulting to
+the standard's or the majority's:
+- `displayid_type_i_bit_7` (`Ycbcr420FromRevision2`): edid-decode reads Type I's bit as 4:2:0
+  from block revision 2, which DisplayID 1.3 does not define.
+- `displayid_short_preferred` (`Ignore`): NVIDIA ignores the bit of Types III and V.
+- `displayid_type_vii_bit_7` (`AlwaysPreferred`): Linux reads a section's Type VII bit as
+  preferred in every revision, and then no `y420`.
+- `t7vtdb_bit_7` (`Preferred`): the Type VII descriptor of a CTA-861 T7VTDB, in a CTA extension
+  or a DisplayID CTA block (`81h`), whose bit edid-decode and NVIDIA read as 4:2:0 (the
+  default, and `y420` is set) and libdisplay-info as preferred (the source is then recorded,
+  with no `y420`). The T7VTDB's source is `DisplayId { container: CtaDataBlock, .. }`.
 
 ## Warnings
 

@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Twenty options choose between behaviours that are all legitimate; they never
+**Settings.** Twenty-four options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -225,6 +225,10 @@ warn.
 | `stereo_timing_codes` | `Read`: the timing-code lists are read, the standard | `Ignore`: as NVIDIA does |
 | `stereo_reserved_code_type` | `Keep`: a reserved code type's codes are kept as reserved | `Drop`: as edid-decode drops them |
 | `stereo_blocks` | `Every`: every block, in order, as the standard allows | `LastOnly`: the last of each tag, as NVIDIA keeps it |
+| `displayid_type_i_bit_7` | `Preferred`: a Type I timing's byte 3 bit 7 is preferred in every block revision, the standard (DisplayID 1.3 §4.4.1), as libdisplay-info, Linux and NVIDIA read it | `Ycbcr420FromRevision2`: from revision 2 it is 4:2:0 support (not recorded as preferred, `y420` set), as edid-decode reads it |
+| `displayid_short_preferred` | `Read`: Type III and Type V timings' preferred bit (byte 0 bit 7) is read, the standard | `Ignore`: neither is, as NVIDIA reads them |
+| `t7vtdb_bit_7` | `Ycbcr420`: the Type VII descriptor in a CTA-861 T7VTDB reads byte 3 bit 7 as 4:2:0 support (`y420`), as edid-decode and NVIDIA read it | `Preferred`: as libdisplay-info reads it; the source is recorded as preferred, no `y420` |
+| `displayid_type_vii_bit_7` | `ByRevision`: a DisplayID 2 Type VII timing's byte 3 bit 7 is preferred in revisions 0 and 1 and 4:2:0 support from revision 2, the standard (DisplayID 2.1a §4.3.1), edid-decode and NVIDIA | `AlwaysPreferred`: preferred in every revision, as Linux reads it |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no

@@ -132,6 +132,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Three DisplayID preferred-bit settings** on `DecodeOptions`: `displayid_type_i_bit_7`
+  (`DisplayIdTypeIBit7`: `Preferred`, the standard's, by default; edid-decode's
+  `Ycbcr420FromRevision2`, which reads Type I's bit as 4:2:0 support from block revision 2),
+  `displayid_short_preferred` (`DisplayIdShortPreferred`: `Read` by default; NVIDIA's `Ignore`
+  for Types III and V) and `displayid_type_vii_bit_7` (`DisplayIdTypeViiBit7`: `ByRevision`,
+  the standard's, by default; Linux's `AlwaysPreferred`). Each has a `with_` builder.
+- **`t7vtdb_bit_7` setting** on `DecodeOptions` (`T7vtdbBit7`): how byte 3 bit 7 of a
+  CTA-861 T7VTDB's descriptor is read, in a CTA extension and in a DisplayID CTA block alike.
+  `Ycbcr420` by default (edid-decode, NVIDIA); libdisplay-info's `Preferred` records the
+  block's source in `displayid_preferred` and sets no `y420`. It has a `with_t7vtdb_bit_7`
+  builder.
 - **The DisplayID preferred bit, recorded**: `DisplayCapabilities::displayid_preferred` and
   `StaticDisplayCapabilities::displayid_preferred`, in every build, hold the `ModeSource` of
   each DisplayID timing whose preferred bit is set, in address order (capacity 8, overflow
@@ -210,6 +221,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A T7VTDB's byte 3 bit 7 is read**: the descriptor was decoded as DisplayID revision 0, so
+  the bit was neither 4:2:0 support nor preferred. By default it is 4:2:0 support now (the
+  mode sets `y420`, as edid-decode and NVIDIA read it); see `t7vtdb_bit_7` under Added.
 - **CVT 3-byte codes are unused only as the standard pads them**: codes #2–#4 of `00 00 00`.
   A code whose byte 0 is `00h` was dropped without a warning, code #1 of `00 00 00`
   included, so `timing_bits` left out codes the descriptor holds; they are read now, with

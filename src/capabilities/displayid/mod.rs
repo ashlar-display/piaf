@@ -20,7 +20,10 @@ use crate::model::prelude::Vec;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use metadata::scan_all_metadata_blocks;
 use timing::{DataBlockSink, process_data_blocks};
-pub(crate) use timing::{decode_type_vii_descriptor_to_mode, displayid_source};
+pub(crate) use timing::{
+    TYPE_VII_YCC420_FIRST_REVISION, decode_type_vii_descriptor_to_mode, displayid_source,
+    type_vii_bit_7,
+};
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use display_types::{DisplayIdCapabilities, DisplayIdImageSize, ImageSizeUnit};

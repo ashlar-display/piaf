@@ -953,6 +953,9 @@ mod static_tests {
     };
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionTagRegistry;
+    use crate::model::options::{
+        DisplayIdShortPreferred, DisplayIdTypeIBit7, DisplayIdTypeViiBit7,
+    };
     use crate::parser::parse_edid;
     use display_types::DISPLAYID_PREFERRED_CAPACITY;
 
@@ -1604,6 +1607,7 @@ mod static_tests {
     /// What each pipeline recorded as preferred: the sources in order, and the number dropped.
     fn recorded_preferred(
         bytes: &[u8],
+        options: DecodeOptions,
     ) -> (
         [Option<ModeSource>; DISPLAYID_PREFERRED_CAPACITY],
         u16,
@@ -1611,7 +1615,12 @@ mod static_tests {
         u16,
     ) {
         let parsed = parse_edid(bytes, STANDARD_HANDLERS).unwrap();
-        let stat = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
+        let stat = capabilities_from_edid_static_with_options::<64, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+            &ListOrder,
+        );
         let list = |l: &display_types::SourceList<DISPLAYID_PREFERRED_CAPACITY>| {
             let mut out = [None; DISPLAYID_PREFERRED_CAPACITY];
             for (slot, source) in out.iter_mut().zip(l.iter()) {
@@ -1623,7 +1632,7 @@ mod static_tests {
         #[cfg(any(feature = "alloc", feature = "std"))]
         {
             let library = ExtensionLibrary::with_standard_handlers();
-            let caps = capabilities_from_edid(&parsed, &library);
+            let caps = capabilities_from_edid_with_options(&parsed, &library, options, &ListOrder);
             alloc = list(&caps.displayid_preferred);
             alloc_dropped = caps.displayid_preferred.dropped();
         }
@@ -1642,11 +1651,21 @@ mod static_tests {
 
     /// Asserts both pipelines recorded exactly `expected`, and dropped `dropped`.
     fn assert_preferred(bytes: &[u8], expected: &[ModeSource], dropped: u16) {
+        assert_preferred_with(bytes, DecodeOptions::new(), expected, dropped);
+    }
+
+    /// [`assert_preferred`] under `options`.
+    fn assert_preferred_with(
+        bytes: &[u8],
+        options: DecodeOptions,
+        expected: &[ModeSource],
+        dropped: u16,
+    ) {
         let mut want = [None; DISPLAYID_PREFERRED_CAPACITY];
         for (slot, source) in want.iter_mut().zip(expected) {
             *slot = Some(*source);
         }
-        let (alloc, alloc_dropped, stat, stat_dropped) = recorded_preferred(bytes);
+        let (alloc, alloc_dropped, stat, stat_dropped) = recorded_preferred(bytes, options);
         assert_eq!((alloc, alloc_dropped), (want, dropped), "alloc pipeline");
         assert_eq!((stat, stat_dropped), (want, dropped), "static pipeline");
     }
@@ -1739,6 +1758,177 @@ mod static_tests {
             *source = section_timing(1, DisplayIdTiming::TypeIII, i as u8);
         }
         assert_preferred(&bytes, &expected, 2);
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    /// A CTA-861 extension block (revision 3) holding the data block collection `collection`.
+    fn cta_extension(collection: &[u8]) -> [u8; 128] {
+        let mut ext = [0u8; 128];
+        ext[..4].copy_from_slice(&[0x02, 0x03, 4 + collection.len() as u8, 0]);
+        ext[4..4 + collection.len()].copy_from_slice(collection);
+        ext
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    /// A T7VTDB (extended tag 22h, DisplayID 2.1a §4.3.1 packed in a CTA data block): the
+    /// revision byte, then one 20-byte descriptor with `options` in its byte 3.
+    fn t7vtdb(options: u8) -> [u8; 23] {
+        let mut block = [0u8; 23];
+        // The extended tag data block header: tag 7, length 22 (extended tag, revision,
+        // 20 bytes).
+        block[..3].copy_from_slice(&[(7 << 5) | 22, 0x22, 0x00]);
+        block[3..].copy_from_slice(&detailed_20(148_499, options));
+        block
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    /// The source of a T7VTDB's timing, carried in a CTA data block of EDID block `block`.
+    fn t7vtdb_source(block: u8) -> ModeSource {
+        ModeSource::DisplayId {
+            block,
+            container: DisplayIdContainer::CtaDataBlock,
+            timing: DisplayIdTiming::TypeVII,
+            index: 0,
+            code: None,
+        }
+    }
+
+    /// A T7VTDB's descriptor byte 3 bit 7: 4:2:0 support by default (edid-decode, NVIDIA),
+    /// preferred under `Preferred` (libdisplay-info), with no `y420` then. A T7VTDB with the
+    /// bit clear is neither, under both. The same in a CTA extension and in a DisplayID CTA
+    /// block (`81h`).
+    /// Alloc builds only: the static pipeline decodes extended-tag timing blocks with `alloc`.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn t7vtdb_bit_7_setting() {
+        use crate::model::options::T7vtdbBit7;
+        // DisplayID 2 CTA DisplayID block (tag 81h), in a 2.0 section.
+        const TAG_CTA_DISPLAYID: u8 = 0x81;
+        let in_cta = |options| edid_with_extensions(&[cta_extension(&t7vtdb(options))]);
+        let in_displayid = |options| {
+            edid_with_extensions(&[displayid_extension(
+                DISPLAYID_2_0,
+                &[(TAG_CTA_DISPLAYID, 0, &t7vtdb(options))],
+            )])
+        };
+        let as_preferred = DecodeOptions::new().with_t7vtdb_bit_7(T7vtdbBit7::Preferred);
+        let default = DecodeOptions::new();
+
+        for edid in [in_cta as fn(u8) -> [u8; 512], in_displayid] {
+            let marked = edid(PREFERRED);
+            assert_preferred_with(&marked, default, &[], 0);
+            assert_eq!(y420_modes(&marked, default), (1, 1));
+            assert_preferred_with(&marked, as_preferred, &[t7vtdb_source(1)], 0);
+            assert_eq!(y420_modes(&marked, as_preferred), (0, 0));
+
+            let unmarked = edid(0);
+            for options in [default, as_preferred] {
+                assert_preferred_with(&unmarked, options, &[], 0);
+                assert_eq!(y420_modes(&unmarked, options), (0, 0));
+            }
+        }
+    }
+
+    /// How many modes of each pipeline's list set `y420`, under `options`.
+    fn y420_modes(bytes: &[u8], options: DecodeOptions) -> (usize, usize) {
+        let parsed = parse_edid(bytes, STANDARD_HANDLERS).unwrap();
+        let stat = capabilities_from_edid_static_with_options::<64, _, _>(
+            &parsed,
+            STANDARD_HANDLERS,
+            options,
+            &ListOrder,
+        );
+        let stat_count = stat.iter_modes().filter(|m| m.y420).count();
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        let alloc_count = {
+            let library = ExtensionLibrary::with_standard_handlers();
+            capabilities_from_edid_with_options(&parsed, &library, options, &ListOrder)
+                .supported_modes
+                .iter()
+                .filter(|m| m.y420)
+                .count()
+        };
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        let alloc_count = stat_count;
+        (alloc_count, stat_count)
+    }
+
+    /// DisplayID 1.3 Type I byte 3 bit 7 from block revision 2: preferred by default, as the
+    /// standard and three implementations read it; `Ycbcr420FromRevision2` reads it as 4:2:0
+    /// support (edid-decode), recording nothing and setting `y420`. Revisions 0 and 1 are
+    /// preferred under both.
+    #[test]
+    fn displayid_type_i_bit_7_setting() {
+        // The second timing does not set the bit, and takes no `y420` from any revision.
+        let descriptor = [detailed_20(14_849, PREFERRED), detailed_20(22_199, 0)].concat_20();
+        let ext = |revision| {
+            edid_with_extensions(&[displayid_extension(
+                DISPLAYID_1_3,
+                &[(TAG_I, revision, &descriptor)],
+            )])
+        };
+        let source = [section_timing(1, DisplayIdTiming::TypeI, 0)];
+        let as_420 = DecodeOptions::new()
+            .with_displayid_type_i_bit_7(DisplayIdTypeIBit7::Ycbcr420FromRevision2);
+
+        let default = DecodeOptions::new();
+        assert_preferred_with(&ext(2), default, &source, 0);
+        assert_eq!(y420_modes(&ext(2), default), (0, 0));
+        assert_preferred_with(&ext(2), as_420, &[], 0);
+        assert_eq!(y420_modes(&ext(2), as_420), (1, 1));
+        for revision in [0, 1] {
+            assert_preferred_with(&ext(revision), as_420, &source, 0);
+            assert_eq!(y420_modes(&ext(revision), as_420), (0, 0));
+        }
+    }
+
+    /// DisplayID 1.3 Type III and Type V: the preferred bit is read by default and, under
+    /// `Ignore`, not (NVIDIA's reading) for both types.
+    #[test]
+    fn displayid_short_preferred_setting() {
+        let type_iii = [PREFERRED | 0x12, 0, 0];
+        let type_v = [PREFERRED, 0, 0, 0, 0, 0, 0];
+        let bytes = edid_with_extensions(&[displayid_extension(
+            DISPLAYID_1_3,
+            &[(TAG_III, 0, &type_iii), (TAG_V, 0, &type_v)],
+        )]);
+        assert_preferred_with(
+            &bytes,
+            DecodeOptions::new(),
+            &[
+                section_timing(1, DisplayIdTiming::TypeIII, 0),
+                section_timing(1, DisplayIdTiming::TypeV, 0),
+            ],
+            0,
+        );
+        let ignore =
+            DecodeOptions::new().with_displayid_short_preferred(DisplayIdShortPreferred::Ignore);
+        assert_preferred_with(&bytes, ignore, &[], 0);
+    }
+
+    /// DisplayID 2 Type VII byte 3 bit 7 in revision 2: 4:2:0 by default (the standard,
+    /// edid-decode, NVIDIA), preferred under `AlwaysPreferred` (Linux), with no `y420`.
+    /// Revision 0 is preferred under both.
+    #[test]
+    fn displayid_type_vii_bit_7_setting() {
+        let descriptor = detailed_20(148_499, PREFERRED);
+        let ext = |revision| {
+            edid_with_extensions(&[displayid_extension(
+                DISPLAYID_2_0,
+                &[(TAG_VII, revision, &descriptor)],
+            )])
+        };
+        let source = [section_timing(1, DisplayIdTiming::TypeVII, 0)];
+        let always = DecodeOptions::new()
+            .with_displayid_type_vii_bit_7(DisplayIdTypeViiBit7::AlwaysPreferred);
+
+        let default = DecodeOptions::new();
+        assert_preferred_with(&ext(2), default, &[], 0);
+        assert_eq!(y420_modes(&ext(2), default), (1, 1));
+        assert_preferred_with(&ext(2), always, &source, 0);
+        assert_eq!(y420_modes(&ext(2), always), (0, 0));
+        assert_preferred_with(&ext(0), default, &source, 0);
+        assert_preferred_with(&ext(0), always, &source, 0);
     }
 
     /// Concatenation of equal-sized descriptors, without `alloc`.

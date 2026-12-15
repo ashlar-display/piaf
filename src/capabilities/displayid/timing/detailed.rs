@@ -1,8 +1,8 @@
 use crate::model::capabilities::{ModeSink, RefreshRate, StereoMode, SyncDefinition, VideoMode};
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
-    DecodeEnv, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, FieldRule, InterlaceDecoding,
-    InterlaceReading, InterlacedRateHalfLine, Scan,
+    DecodeEnv, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DisplayIdTypeIBit7, FieldRule,
+    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan,
 };
 
 /// An interlaced DisplayID detailed timing's vertical values, as one reading of the stored
@@ -272,11 +272,39 @@ fn decode_vertical(
 /// degenerate total sizes (h_active = 0 after the −1 offset, etc.) are skipped.
 /// Stereo and aspect ratio (byte 3) are not yet surfaced. The preferred bit is recorded by
 /// the dispatcher, from the descriptor's bytes.
-pub(super) fn decode_type_i_descriptor(d: &[u8; 20], sink: &mut dyn ModeSink, env: DecodeEnv) {
+///
+/// `revision` is the data block's revision byte: under
+/// [`DisplayIdTypeIBit7::Ycbcr420FromRevision2`] a bit 7 set from revision 2 sets `y420`.
+pub(super) fn decode_type_i_descriptor(
+    d: &[u8; 20],
+    revision: u8,
+    sink: &mut dyn ModeSink,
+    env: DecodeEnv,
+) {
     let mode = decode_type_1_7_descriptor_body(d, 10, 1, env, &mut |w| sink.push_warning(w));
     if let Some(mode) = mode {
-        sink.push_mode(mode);
+        if type_i_bit_7_is_ycbcr420(revision, env) && d[TYPE_I_OPTIONS_BYTE] & TYPE_I_BIT_7 != 0 {
+            sink.push_mode(mode.with_y420(true));
+        } else {
+            sink.push_mode(mode);
+        }
     }
+}
+
+/// Type I's options byte (DisplayID 1.3 §4.4.1, Table 4-24).
+const TYPE_I_OPTIONS_BYTE: usize = 3;
+/// Bit 7 of Type I's options byte: "Preferred 'Detailed' Timing".
+const TYPE_I_BIT_7: u8 = 0x80;
+/// The first Type I block revision DisplayID 1.3 does not define (it defines 0 and 1), from
+/// which edid-decode reads bit 7 as YCbCr 4:2:0 support, as in Type VII's revision 2.
+const TYPE_I_FIRST_UNDEFINED_REVISION: u8 = 2;
+
+/// Whether a Type I descriptor's byte 3 bit 7 is read as YCbCr 4:2:0 support, not as
+/// preferred: under [`DisplayIdTypeIBit7::Ycbcr420FromRevision2`], in a block of revision 2
+/// or later.
+pub(super) fn type_i_bit_7_is_ycbcr420(revision: u8, env: DecodeEnv) -> bool {
+    env.options.displayid_type_i_bit_7 == DisplayIdTypeIBit7::Ycbcr420FromRevision2
+        && revision >= TYPE_I_FIRST_UNDEFINED_REVISION
 }
 
 /// Shared body decoder for Type I (10 kHz pixel-clock unit) and Type VII (1 kHz).
@@ -471,11 +499,25 @@ pub(crate) fn decode_type_vii_descriptor_to_mode(
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<VideoMode> {
     let mode = decode_type_1_7_descriptor_body(d, 1, 7, env, warn)?;
-    if revision >= 2 && (d[3] & 0x80) != 0 {
+    if revision >= TYPE_VII_YCC420_FIRST_REVISION && type_vii_bit_7(d) {
         Some(mode.with_y420(true))
     } else {
         Some(mode)
     }
+}
+
+/// Type VII's options byte (DisplayID 2.1a §4.3.1, Table 4-18).
+const TYPE_VII_OPTIONS_BYTE: usize = 3;
+/// Bit 7 of Type VII's options byte: "Preferred Detailed Timing" in block revisions 0 and 1,
+/// "YCC 420 Support" from revision 2 (Table 4-18).
+const TYPE_VII_BIT_7: u8 = 0x80;
+/// The block revision from which Type VII's bit 7 is "YCC 420 Support" (Table 4-18).
+pub(crate) const TYPE_VII_YCC420_FIRST_REVISION: u8 = 2;
+
+/// Whether bit 7 of a Type VII descriptor's options byte is set, whatever it means in the
+/// block's revision.
+pub(crate) fn type_vii_bit_7(d: &[u8; 20]) -> bool {
+    d[TYPE_VII_OPTIONS_BYTE] & TYPE_VII_BIT_7 != 0
 }
 
 /// Decodes one Type VII descriptor and pushes the resulting mode to `sink`.
@@ -674,7 +716,7 @@ mod tests {
         // h_total = 2200, v_total = 1125 → 148500000 / (2200 * 1125) ≈ 60 Hz
         let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
@@ -688,7 +730,7 @@ mod tests {
     fn test_type_i_null_descriptor_skipped() {
         let null_descriptor = [0u8; 20];
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&null_descriptor, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&null_descriptor, 0, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -700,7 +742,7 @@ mod tests {
         d[9] |= 0x80; // HSP = positive (H FP word bit 15)
         d[17] |= 0x80; // VSP = positive (V FP word bit 15)
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(
             caps.supported_modes[0].sync,
@@ -719,7 +761,7 @@ mod tests {
         // Polarity bits clear → both negative.
         let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(
             caps.supported_modes[0].sync,
             Some(SyncDefinition::DigitalSeparate {
@@ -1096,7 +1138,7 @@ mod tests {
 
     fn type_i(d: &[u8; 20], env: DecodeEnv) -> (VideoMode, Vec<EdidWarning>) {
         let mut sink = Collect::default();
-        decode_type_i_descriptor(d, &mut sink, env);
+        decode_type_i_descriptor(d, 0, &mut sink, env);
         (sink.modes.remove(0), sink.warnings)
     }
 

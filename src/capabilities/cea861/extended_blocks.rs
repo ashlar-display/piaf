@@ -1,11 +1,14 @@
 use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
-use crate::capabilities::displayid::{decode_type_vii_descriptor_to_mode, displayid_source};
+use crate::capabilities::displayid::{
+    TYPE_VII_YCC420_FIRST_REVISION, decode_type_vii_descriptor_to_mode, displayid_source,
+    type_vii_bit_7,
+};
 use crate::model::capabilities::{
     CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea, ModeSource,
     TimingCode, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
-use crate::model::options::DecodeEnv;
+use crate::model::options::{DecodeEnv, T7vtdbBit7};
 use crate::model::prelude::Vec;
 pub use display_types::cea861::colorimetry::{ColorimetryBlock, ColorimetryFlags};
 pub use display_types::cea861::hdmi_forum::{
@@ -473,10 +476,28 @@ pub(super) fn parse_t7vtdb(
     let descriptor: &[u8; T7_DESCRIPTOR_LEN] = block_data[1..=T7_DESCRIPTOR_LEN]
         .try_into()
         .expect("slice length checked above");
-    let mut mode = decode_type_vii_descriptor_to_mode(descriptor, 0, env, warn)?;
+    // The block has no DisplayID revision: `Ycbcr420` decodes the descriptor as revision 2,
+    // where bit 7 is 4:2:0 support, as edid-decode does; `Preferred` as revision 0, where it
+    // is not.
+    let descriptor_revision = match env.options.t7vtdb_bit_7 {
+        T7vtdbBit7::Ycbcr420 => TYPE_VII_YCC420_FIRST_REVISION,
+        T7vtdbBit7::Preferred => 0,
+    };
+    let mut mode = decode_type_vii_descriptor_to_mode(descriptor, descriptor_revision, env, warn)?;
     mode.source = source;
 
     Some(T7VtdbBlock::new(revision & 0x07, mode))
+}
+
+/// Whether the T7VTDB payload `block_data` (as [`parse_t7vtdb`] reads it) marks its timing
+/// preferred: under [`T7vtdbBit7::Preferred`], the descriptor's byte 3 bit 7 is set. Call it
+/// for a payload `parse_t7vtdb` decoded, so the descriptor is not null.
+pub(super) fn t7vtdb_is_preferred(block_data: &[u8], env: DecodeEnv) -> bool {
+    env.options.t7vtdb_bit_7 == T7vtdbBit7::Preferred
+        && block_data
+            .get(1..=T7_DESCRIPTOR_LEN)
+            .and_then(|d| <&[u8; T7_DESCRIPTOR_LEN]>::try_from(d).ok())
+            .is_some_and(type_vii_bit_7)
 }
 
 // ---------------------------------------------------------------------------

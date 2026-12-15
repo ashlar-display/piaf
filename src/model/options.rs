@@ -67,6 +67,14 @@ pub struct DecodeOptions {
     pub cvt_3_byte_unused: Cvt3ByteUnused,
     /// Whether a CVT 3 Byte Code descriptor's codes are decoded into modes.
     pub cvt_3_byte_codes: Cvt3ByteCodes,
+    /// How byte 3 bit 7 of a DisplayID Type I timing is read in block revision 2 and later.
+    pub displayid_type_i_bit_7: DisplayIdTypeIBit7,
+    /// Whether the preferred bit of DisplayID Type III and Type V timings is read.
+    pub displayid_short_preferred: DisplayIdShortPreferred,
+    /// How byte 3 bit 7 of a DisplayID 2 Type VII timing is read by block revision.
+    pub displayid_type_vii_bit_7: DisplayIdTypeViiBit7,
+    /// How byte 3 bit 7 of a CTA-861 Type VII Video Timing Data Block's descriptor is read.
+    pub t7vtdb_bit_7: T7vtdbBit7,
 }
 
 impl DecodeOptions {
@@ -95,6 +103,10 @@ impl DecodeOptions {
             stereo_timing_codes: StereoTimingCodes::Read,
             cvt_3_byte_unused: Cvt3ByteUnused::AllZeroAfterFirst,
             cvt_3_byte_codes: Cvt3ByteCodes::Read,
+            displayid_type_i_bit_7: DisplayIdTypeIBit7::Preferred,
+            displayid_short_preferred: DisplayIdShortPreferred::Read,
+            displayid_type_vii_bit_7: DisplayIdTypeViiBit7::ByRevision,
+            t7vtdb_bit_7: T7vtdbBit7::Ycbcr420,
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
         }
@@ -133,6 +145,37 @@ impl DecodeOptions {
     /// updated options.
     pub const fn with_cvt_3_byte_codes(mut self, setting: Cvt3ByteCodes) -> Self {
         self.cvt_3_byte_codes = setting;
+        self
+    }
+
+    /// Sets how a DisplayID Type I timing's byte 3 bit 7 is read from block revision 2,
+    /// returning the updated options.
+    pub const fn with_displayid_type_i_bit_7(mut self, setting: DisplayIdTypeIBit7) -> Self {
+        self.displayid_type_i_bit_7 = setting;
+        self
+    }
+
+    /// Sets whether the preferred bit of DisplayID Type III and Type V timings is read,
+    /// returning the updated options.
+    pub const fn with_displayid_short_preferred(
+        mut self,
+        setting: DisplayIdShortPreferred,
+    ) -> Self {
+        self.displayid_short_preferred = setting;
+        self
+    }
+
+    /// Sets how a DisplayID 2 Type VII timing's byte 3 bit 7 is read by block revision,
+    /// returning the updated options.
+    pub const fn with_displayid_type_vii_bit_7(mut self, setting: DisplayIdTypeViiBit7) -> Self {
+        self.displayid_type_vii_bit_7 = setting;
+        self
+    }
+
+    /// Sets how a CTA-861 T7VTDB descriptor's byte 3 bit 7 is read, returning the updated
+    /// options.
+    pub const fn with_t7vtdb_bit_7(mut self, setting: T7vtdbBit7) -> Self {
+        self.t7vtdb_bit_7 = setting;
         self
     }
 
@@ -744,6 +787,83 @@ pub enum Cvt3ByteCodes {
     Ignore,
 }
 
+/// How byte 3 bit 7 of a DisplayID Type I timing (tag `03h`) is read in a block of revision 2
+/// or later. DisplayID 1.3 defines the bit as "Preferred 'Detailed' Timing" (§4.4.1) and
+/// defines revisions 0 and 1 only, which every implementation reads that way.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayIdTypeIBit7 {
+    /// Preferred in every revision, as the standard defines the bit and libdisplay-info,
+    /// Linux and NVIDIA read it.
+    #[default]
+    Preferred,
+    /// Preferred below revision 2; from revision 2, YCbCr 4:2:0 support, as edid-decode reads
+    /// it, because it decodes Type I with the Type VII decoder (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:339`–`:342` and `:365`, called with the
+    /// block's revision at `:2591`). The timing is then not recorded as preferred and its
+    /// mode sets `y420`.
+    Ycbcr420FromRevision2,
+}
+
+/// Whether the preferred bit of DisplayID Type III and Type V timings (byte 0 bit 7; DisplayID
+/// 1.3 §4.4.3, §4.4.5) is read.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayIdShortPreferred {
+    /// Read, as the standard defines the bit.
+    #[default]
+    Read,
+    /// Not read, as NVIDIA open-gpu-kernel-modules decodes both types and ignores the bit
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_displayid.c:700`–`:702`, where
+    /// Type III's read is commented out, and `:818`–`:835` for Type V). No Type III or Type V
+    /// timing is recorded as preferred.
+    Ignore,
+}
+
+/// How byte 3 bit 7 of a DisplayID 2 Type VII timing (tag `22h`) is read by block revision.
+///
+/// A setting: it never warns. It applies to Type VII in a DisplayID section; the Type VII
+/// timing of a CTA-861 T7VTDB has its own reading.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayIdTypeViiBit7 {
+    /// Preferred in revisions 0 and 1, YCbCr 4:2:0 support from revision 2, as DisplayID 2.1a
+    /// §4.3.1 (Table 4-18), edid-decode and NVIDIA read it.
+    #[default]
+    ByRevision,
+    /// Preferred in every revision, as Linux reads it: its decoder takes no revision
+    /// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:7094`–`:7095`, decoder at `:7054`–`:7056`).
+    /// A revision 2 timing is then recorded as preferred and its mode sets no `y420`.
+    AlwaysPreferred,
+}
+
+/// How byte 3 bit 7 of the Type VII descriptor in a CTA-861 Type VII Video Timing Data Block
+/// (extended tag `22h`) is read. The descriptor is DisplayID 2.1a §4.3.1's, where the bit is
+/// "YCC 420 Support" from block revision 2 (Table 4-18); a CTA data block carries no
+/// DisplayID revision of its own for it.
+///
+/// A setting: it never warns. It applies to the block in a CTA-861 extension and in a
+/// DisplayID CTA block (`81h`) alike; a DisplayID section's Type VII has
+/// [`DisplayIdTypeViiBit7`].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum T7vtdbBit7 {
+    /// YCbCr 4:2:0 support: the mode sets `y420`, as edid-decode, which decodes the
+    /// descriptor with revision 2 (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-cta-block.cpp:2662`), and NVIDIA read it
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_861.c:4006`).
+    #[default]
+    Ycbcr420,
+    /// Preferred: the block's source is recorded as preferred and the mode sets no `y420`,
+    /// as libdisplay-info reads it (`548330bca9bd`, `lib/cta.c:1956` and `:1975`, with
+    /// `lib/displayid.c:166`).
+    Preferred,
+}
+
 /// Whether a Stereo Display Interface block's timing-code lists are read (DisplayID 1.3
 /// Table 4-63: present when bit 6 of the revision byte is set).
 ///
@@ -876,6 +996,18 @@ mod tests {
         assert_eq!(options.standard_ascii_spaces, StandardAsciiSpaces::Decode);
         assert_eq!(options.standard_aspect_00, StandardAspect00::ByVersion);
         assert_eq!(options.standard_dmt_match, StandardDmtMatch::ByCode);
+        assert_eq!(
+            options.displayid_type_i_bit_7,
+            DisplayIdTypeIBit7::Preferred
+        );
+        assert_eq!(
+            options.displayid_short_preferred,
+            DisplayIdShortPreferred::Read
+        );
+        assert_eq!(
+            options.displayid_type_vii_bit_7,
+            DisplayIdTypeViiBit7::ByRevision
+        );
     }
 
     #[test]

@@ -12,18 +12,20 @@ use crate::model::capabilities::{
     DisplayIdContainer, DisplayIdTiming, ModeSink, ModeSource, TimingCode, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
-use crate::model::options::DecodeEnv;
+use crate::model::options::{DecodeEnv, DisplayIdShortPreferred, DisplayIdTypeViiBit7};
 use coded::{
     decode_cta_video_timing_block, decode_type_iv_block, decode_type_viii_block,
     decode_vesa_video_timing_block,
 };
 use detailed::{
     decode_type_i_descriptor, decode_type_ii_descriptor, decode_type_vi_descriptor,
-    decode_type_vii_descriptor,
+    decode_type_vii_descriptor, type_i_bit_7_is_ycbcr420,
 };
 use short::{decode_type_iii_descriptor, decode_type_ix_descriptor, decode_type_v_descriptor};
 
-pub(crate) use detailed::decode_type_vii_descriptor_to_mode;
+pub(crate) use detailed::{
+    TYPE_VII_YCC420_FIRST_REVISION, decode_type_vii_descriptor_to_mode, type_vii_bit_7,
+};
 
 /// Where the next declaration of each DisplayID timing type sits in one EDID block: the
 /// `index` of its source, counted across the block's data blocks of that type (two Type I
@@ -170,6 +172,8 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
     env: DecodeEnv,
 ) {
     let is_v2 = version == DISPLAYID_V2;
+    let short_preferred_read =
+        env.options.displayid_short_preferred == DisplayIdShortPreferred::Read;
     let mut positions = Positions::default();
     for_each_data_block(payload, |tag, revision, block_payload| {
         if is_v2 {
@@ -188,11 +192,17 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                         );
                         let padding =
                             descriptor[..TYPE_I_VII_CLOCK_BYTES] == [0; TYPE_I_VII_CLOCK_BYTES];
-                        if revision <= TYPE_VII_PREFERRED_MAX_REVISION && !padding {
+                        // Under `AlwaysPreferred` the bit is preferred in every revision, and
+                        // the decoder reads no 4:2:0 from it (revision 0).
+                        let by_revision = env.options.displayid_type_vii_bit_7
+                            == DisplayIdTypeViiBit7::ByRevision;
+                        if (!by_revision || revision <= TYPE_VII_PREFERRED_MAX_REVISION) && !padding
+                        {
                             record_preferred(sink, source, descriptor, TYPE_VII_PREFERRED_BYTE);
                         }
+                        let decoded_revision = if by_revision { revision } else { 0 };
                         let sink = &mut Sourced { sink, source };
-                        decode_type_vii_descriptor(descriptor, revision, sink, env);
+                        decode_type_vii_descriptor(descriptor, decoded_revision, sink, env);
                         i += 20;
                     }
                 }
@@ -232,10 +242,12 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeI, &mut positions.type_i, None);
-                if descriptor[..TYPE_I_VII_CLOCK_BYTES] != [0; TYPE_I_VII_CLOCK_BYTES] {
+                if descriptor[..TYPE_I_VII_CLOCK_BYTES] != [0; TYPE_I_VII_CLOCK_BYTES]
+                    && !type_i_bit_7_is_ycbcr420(revision, env)
+                {
                     record_preferred(sink, source, descriptor, TYPE_I_II_PREFERRED_BYTE);
                 }
-                decode_type_i_descriptor(descriptor, &mut Sourced { sink, source }, env);
+                decode_type_i_descriptor(descriptor, revision, &mut Sourced { sink, source }, env);
                 i += 20;
             }
         } else if tag == TAG_TYPE_II_TIMING {
@@ -262,7 +274,9 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     &mut positions.type_iii,
                     None,
                 );
-                record_preferred(sink, source, descriptor, SHORT_PREFERRED_BYTE);
+                if short_preferred_read {
+                    record_preferred(sink, source, descriptor, SHORT_PREFERRED_BYTE);
+                }
                 decode_type_iii_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 3;
             }
@@ -285,7 +299,9 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeV, &mut positions.type_v, None);
-                record_preferred(sink, source, descriptor, SHORT_PREFERRED_BYTE);
+                if short_preferred_read {
+                    record_preferred(sink, source, descriptor, SHORT_PREFERRED_BYTE);
+                }
                 decode_type_v_descriptor(descriptor, &mut Sourced { sink, source });
                 i += 7;
             }
