@@ -98,6 +98,12 @@ const TYPE_VII_PREFERRED_MAX_REVISION: u8 = 1;
 /// The bytes of a Type I or Type VII descriptor's pixel clock: all zero is padding, which
 /// the decoder skips.
 const TYPE_I_VII_CLOCK_BYTES: usize = 3;
+
+/// Whether a Type I or Type VII descriptor is padding: its pixel clock is all zero. The
+/// decoder skips it, and its preferred bit is not read.
+pub(crate) fn type_i_vii_is_padding(descriptor: &[u8; 20]) -> bool {
+    descriptor[..TYPE_I_VII_CLOCK_BYTES] == [0; TYPE_I_VII_CLOCK_BYTES]
+}
 /// The mask of a Type VI descriptor's pixel clock in its byte 2 (bits 21:16 of the clock):
 /// bit 6 is "aspect ratio and size present" and bit 7 the preferred bit.
 const TYPE_VI_CLOCK_BYTE2_MASK: u8 = 0x3F;
@@ -203,8 +209,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                             &mut positions.type_vii,
                             None,
                         );
-                        let padding =
-                            descriptor[..TYPE_I_VII_CLOCK_BYTES] == [0; TYPE_I_VII_CLOCK_BYTES];
+                        let padding = type_i_vii_is_padding(descriptor);
                         // Under `AlwaysPreferred` the bit is preferred in every revision, and
                         // the decoder reads no 4:2:0 from it (revision 0).
                         let by_revision = env.options.displayid_type_vii_bit_7
@@ -256,9 +261,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeI, &mut positions.type_i, None);
-                if descriptor[..TYPE_I_VII_CLOCK_BYTES] != [0; TYPE_I_VII_CLOCK_BYTES]
-                    && !type_i_bit_7_is_ycbcr420(revision, env)
-                {
+                if !type_i_vii_is_padding(descriptor) && !type_i_bit_7_is_ycbcr420(revision, env) {
                     record_preferred(sink, source, descriptor, TYPE_I_II_PREFERRED_BYTE);
                 }
                 decode_type_i_descriptor(descriptor, revision, &mut Sourced { sink, source }, env);

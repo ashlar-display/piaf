@@ -1829,6 +1829,34 @@ mod static_tests {
         }
     }
 
+    /// A T7VTDB's preferred bit is recorded whether or not its timing decodes, as in a
+    /// DisplayID section: a descriptor whose h_active is `FFFFh` decodes to no mode and is
+    /// recorded; a null descriptor (zero pixel clock) with the bit set is padding and is not;
+    /// nor is a payload of the wrong length.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn t7vtdb_preferred_does_not_depend_on_the_timing_decoding() {
+        use crate::model::options::T7vtdbBit7;
+        let as_preferred = DecodeOptions::new().with_t7vtdb_bit_7(T7vtdbBit7::Preferred);
+        let in_cta = |block: &[u8]| edid_with_extensions(&[cta_extension(block)]);
+
+        // The block's bytes 3..23 are the descriptor; its h_active is bytes 4..6 of that.
+        let mut undecodable = t7vtdb(PREFERRED);
+        undecodable[7..9].copy_from_slice(&[0xFF, 0xFF]);
+        let bytes = in_cta(&undecodable);
+        assert_preferred_with(&bytes, as_preferred, &[t7vtdb_source(1)], 0);
+
+        let mut null = t7vtdb(PREFERRED);
+        null[3..6].fill(0);
+        assert_preferred_with(&in_cta(&null), as_preferred, &[], 0);
+
+        // One byte too many for M = 0: the payload is not a T7VTDB.
+        let mut long = [0u8; 24];
+        long[..23].copy_from_slice(&t7vtdb(PREFERRED));
+        long[0] += 1;
+        assert_preferred_with(&in_cta(&long), as_preferred, &[], 0);
+    }
+
     /// How many modes of each pipeline's list set `y420`, under `options`.
     fn y420_modes(bytes: &[u8], options: DecodeOptions) -> (usize, usize) {
         let parsed = parse_edid(bytes, STANDARD_HANDLERS).unwrap();

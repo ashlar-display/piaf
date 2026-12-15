@@ -508,12 +508,11 @@ fn handle_extended_tag_block(
         Some(EXT_TAG_T7VTDB) => {
             let source =
                 cta_displayid_source(block, DisplayIdTiming::TypeVII, &mut positions.type_vii);
+            if let Some(source) = source.filter(|_| t7vtdb_is_preferred(&block_data[1..], env)) {
+                caps.displayid_preferred.push(source);
+            }
             let warn = &mut |w| caps.push_warning(w);
             if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
-                if let Some(source) = source.filter(|_| t7vtdb_is_preferred(&block_data[1..], env))
-                {
-                    caps.displayid_preferred.push(source);
-                }
                 caps.supported_modes.push(t7.mode.clone());
                 cea_caps.t7_vtdb.push(t7);
             }
@@ -659,13 +658,13 @@ pub(crate) fn cea861_collection_into_sink(
                 Some(EXT_TAG_T7VTDB) => {
                     let position = &mut positions.type_vii;
                     let source = cta_displayid_source(block, DisplayIdTiming::TypeVII, position);
+                    if let Some(source) =
+                        source.filter(|_| t7vtdb_is_preferred(&block_data[1..], env))
+                    {
+                        sink.push_displayid_preferred(source);
+                    }
                     let warn = &mut |w| sink.push_warning(w);
                     if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
-                        if let Some(source) =
-                            source.filter(|_| t7vtdb_is_preferred(&block_data[1..], env))
-                        {
-                            sink.push_displayid_preferred(source);
-                        }
                         sink.push_mode(t7.mode);
                     }
                 }

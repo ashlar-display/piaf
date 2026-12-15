@@ -1,7 +1,7 @@
 use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
 use crate::capabilities::displayid::{
     TYPE_VII_YCC420_FIRST_REVISION, block_revision, decode_type_vii_descriptor_to_mode,
-    displayid_source, type_vii_bit_7,
+    displayid_source, type_i_vii_is_padding, type_vii_bit_7,
 };
 use crate::model::capabilities::{
     CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea, ModeSource,
@@ -467,15 +467,7 @@ pub(super) fn parse_t7vtdb(
     env: DecodeEnv,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<T7VtdbBlock> {
-    let revision = *block_data.first()?;
-    let extra = usize::from((revision >> 4) & 0x07);
-    if block_data.len() != 1 + T7_DESCRIPTOR_LEN + extra {
-        return None;
-    }
-
-    let descriptor: &[u8; T7_DESCRIPTOR_LEN] = block_data[1..=T7_DESCRIPTOR_LEN]
-        .try_into()
-        .expect("slice length checked above");
+    let (revision, descriptor) = t7vtdb_descriptor(block_data)?;
     // The block has no DisplayID revision: `Ycbcr420` decodes the descriptor as revision 2,
     // where bit 7 is 4:2:0 support, as edid-decode does; `Preferred` as revision 0, where it
     // is not.
@@ -489,15 +481,29 @@ pub(super) fn parse_t7vtdb(
     Some(T7VtdbBlock::new(block_revision(revision), mode))
 }
 
+/// The revision byte and the descriptor of a T7VTDB payload (`block_data` as
+/// [`parse_t7vtdb`] reads it), or `None` for a payload that is not 21 + M bytes long.
+fn t7vtdb_descriptor(block_data: &[u8]) -> Option<(u8, &[u8; T7_DESCRIPTOR_LEN])> {
+    let revision = *block_data.first()?;
+    let extra = usize::from((revision >> 4) & 0x07);
+    if block_data.len() != 1 + T7_DESCRIPTOR_LEN + extra {
+        return None;
+    }
+    let descriptor = block_data[1..=T7_DESCRIPTOR_LEN]
+        .try_into()
+        .expect("slice length checked above");
+    Some((revision, descriptor))
+}
+
 /// Whether the T7VTDB payload `block_data` (as [`parse_t7vtdb`] reads it) marks its timing
-/// preferred: under [`T7vtdbBit7::Preferred`], the descriptor's byte 3 bit 7 is set. Call it
-/// for a payload `parse_t7vtdb` decoded, so the descriptor is not null.
+/// preferred: under [`T7vtdbBit7::Preferred`], the payload has the length `parse_t7vtdb`
+/// requires, the descriptor is not padding (a zero pixel clock) and its byte 3 bit 7 is set.
+/// It does not depend on the descriptor decoding to a mode: a timing the decoder rejects is
+/// still the one the sink marked, as in a DisplayID section.
 pub(super) fn t7vtdb_is_preferred(block_data: &[u8], env: DecodeEnv) -> bool {
     env.options.t7vtdb_bit_7 == T7vtdbBit7::Preferred
-        && block_data
-            .get(1..=T7_DESCRIPTOR_LEN)
-            .and_then(|d| <&[u8; T7_DESCRIPTOR_LEN]>::try_from(d).ok())
-            .is_some_and(type_vii_bit_7)
+        && t7vtdb_descriptor(block_data)
+            .is_some_and(|(_, d)| !type_i_vii_is_padding(d) && type_vii_bit_7(d))
 }
 
 // ---------------------------------------------------------------------------
