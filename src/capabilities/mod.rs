@@ -1931,6 +1931,60 @@ mod static_tests {
         assert_preferred_with(&ext(0), always, &source, 0);
     }
 
+    /// The block revision is bits 2:0 of a data block's second byte; the bits above are other
+    /// fields (DisplayID 2.1a Table 4-17: bit 3 is Type VII's DSC pass-through flag from
+    /// revision 1; DisplayID 1.3 Table 4-17: bits 7:3 of Type I's are reserved). A Type VII in
+    /// revision 1, with or without DSC pass-through, is preferred with no `y420`; in revision 2
+    /// with it, 4:2:0. A Type I with reserved bits set is revision 0 under
+    /// `Ycbcr420FromRevision2`.
+    #[test]
+    fn displayid_block_revision_is_bits_2_0() {
+        /// Type VII byte 1 bit 3, DSC pass-through (DisplayID 2.1a Table 4-17).
+        const DSC_PASS_THROUGH: u8 = 0x08;
+        let type_vii = detailed_20(148_499, PREFERRED);
+        let vii = |byte_1| {
+            edid_with_extensions(&[displayid_extension(
+                DISPLAYID_2_0,
+                &[(TAG_VII, byte_1, &type_vii)],
+            )])
+        };
+        let vii_source = [section_timing(1, DisplayIdTiming::TypeVII, 0)];
+        let default = DecodeOptions::new();
+        for byte_1 in [1, 1 | DSC_PASS_THROUGH] {
+            assert_preferred_with(&vii(byte_1), default, &vii_source, 0);
+            assert_eq!(
+                y420_modes(&vii(byte_1), default),
+                (0, 0),
+                "byte 1 {byte_1:#04x}"
+            );
+        }
+        assert_preferred_with(&vii(2 | DSC_PASS_THROUGH), default, &[], 0);
+        assert_eq!(y420_modes(&vii(2 | DSC_PASS_THROUGH), default), (1, 1));
+
+        let type_i = detailed_20(14_849, PREFERRED);
+        let i = |byte_1| {
+            edid_with_extensions(&[displayid_extension(
+                DISPLAYID_1_3,
+                &[(TAG_I, byte_1, &type_i)],
+            )])
+        };
+        let as_420 = DecodeOptions::new()
+            .with_displayid_type_i_bit_7(DisplayIdTypeIBit7::Ycbcr420FromRevision2);
+        for byte_1 in [0x08, 0x40] {
+            assert_preferred_with(
+                &i(byte_1),
+                as_420,
+                &[section_timing(1, DisplayIdTiming::TypeI, 0)],
+                0,
+            );
+            assert_eq!(
+                y420_modes(&i(byte_1), as_420),
+                (0, 0),
+                "byte 1 {byte_1:#04x}"
+            );
+        }
+    }
+
     /// Concatenation of equal-sized descriptors, without `alloc`.
     trait Concat20<const N: usize> {
         fn concat_20(self) -> [u8; N];

@@ -1,7 +1,7 @@
 use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
 use crate::capabilities::displayid::{
-    TYPE_VII_YCC420_FIRST_REVISION, decode_type_vii_descriptor_to_mode, displayid_source,
-    type_vii_bit_7,
+    TYPE_VII_YCC420_FIRST_REVISION, block_revision, decode_type_vii_descriptor_to_mode,
+    displayid_source, type_vii_bit_7,
 };
 use crate::model::capabilities::{
     CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId, DtdArea, ModeSource,
@@ -486,7 +486,7 @@ pub(super) fn parse_t7vtdb(
     let mut mode = decode_type_vii_descriptor_to_mode(descriptor, descriptor_revision, env, warn)?;
     mode.source = source;
 
-    Some(T7VtdbBlock::new(revision & 0x07, mode))
+    Some(T7VtdbBlock::new(block_revision(revision), mode))
 }
 
 /// Whether the T7VTDB payload `block_data` (as [`parse_t7vtdb`] reads it) marks its timing

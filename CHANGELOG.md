@@ -224,6 +224,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A T7VTDB's byte 3 bit 7 is read**: the descriptor was decoded as DisplayID revision 0, so
   the bit was neither 4:2:0 support nor preferred. By default it is 4:2:0 support now (the
   mode sets `y420`, as edid-decode and NVIDIA read it); see `t7vtdb_bit_7` under Added.
+- **A DisplayID Type I or Type VII block's revision is bits 2:0 of its second byte**: the
+  whole byte was compared, so a Type VII block in revision 1 with its DSC pass-through flag
+  (bit 3) set read as revision 9, and its byte 3 bit 7 as 4:2:0 support (`y420`) instead of
+  preferred; under `Ycbcr420FromRevision2` a Type I block with a reserved bit set read the
+  same way. DisplayID 1.3 and 2.1a Table 4-17; edid-decode masks the byte too.
 - **CVT 3-byte codes are unused only as the standard pads them**: codes #2–#4 of `00 00 00`.
   A code whose byte 0 is `00h` was dropped without a warning, code #1 of `00 00 00`
   included, so `timing_bits` left out codes the descriptor holds; they are read now, with

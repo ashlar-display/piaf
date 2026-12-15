@@ -27,6 +27,18 @@ pub(crate) use detailed::{
     TYPE_VII_YCC420_FIRST_REVISION, decode_type_vii_descriptor_to_mode, type_vii_bit_7,
 };
 
+/// The block revision's bits in a DisplayID data block's second byte, "Block Revision and
+/// Other Data": bits 2:0 (VESA DisplayID 1.3 Table 4-17 for Type I; DisplayID 2.1a
+/// Table 4-17 for Type VII, whose bit 3 is the DSC pass-through flag from revision 1). The
+/// bits above belong to other fields, so a revision is compared only after masking.
+const BLOCK_REVISION_MASK: u8 = 0x07;
+
+/// The block revision in a DisplayID data block's second byte, without the other fields
+/// that byte carries ([`BLOCK_REVISION_MASK`]).
+pub(crate) const fn block_revision(byte: u8) -> u8 {
+    byte & BLOCK_REVISION_MASK
+}
+
 /// Where the next declaration of each DisplayID timing type sits in one EDID block: the
 /// `index` of its source, counted across the block's data blocks of that type (two Type I
 /// blocks in one section continue the count). Every descriptor counts, whether or not it
@@ -179,6 +191,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
         if is_v2 {
             match tag {
                 TAG_V2_TYPE_VII_TIMING => {
+                    let revision = block_revision(revision);
                     let mut i = 0;
                     while i + 20 <= block_payload.len() {
                         let descriptor: &[u8; 20] = block_payload[i..i + 20]
@@ -235,6 +248,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
             return;
         }
         if tag == TAG_TYPE_I_TIMING {
+            let revision = block_revision(revision);
             let mut i = 0;
             while i + 20 <= block_payload.len() {
                 let descriptor: &[u8; 20] = block_payload[i..i + 20]
