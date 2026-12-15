@@ -489,9 +489,11 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink, e
 /// Returns `None` for null descriptors (raw pixel clock = 0), zero-sized active/blank
 /// fields, or geometry whose reduced refresh rate doesn't fit in [`RefreshRate`].
 ///
-/// `revision` is the DisplayID block revision byte. When `revision >= 2`, byte 3 bit 7
-/// is decoded as `y420` (YCbCr 4:2:0 only). Pass `0` for CTA T7VTDB contexts where
-/// Y420 is carried at the block level rather than in the descriptor.
+/// `revision` is the block revision, bits 2:0 of the block's second byte. When
+/// `revision >= 2`, byte 3 bit 7 is decoded as `y420`: explicit YCbCr 4:2:0 support for the
+/// timing, in addition to its other encodings, not 4:2:0 only. Below that, the bit is the
+/// preferred bit and the caller reads it. A T7VTDB, which has no DisplayID revision of its
+/// own, passes the revision its `t7vtdb_bit_7` setting names.
 pub(crate) fn decode_type_vii_descriptor_to_mode(
     d: &[u8; 20],
     revision: u8,
