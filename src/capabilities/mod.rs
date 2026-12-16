@@ -3708,7 +3708,7 @@ mod merge_tests {
         let mut bytes = base_block_with_dtd(&[0u8; 18]);
         bytes[0x24] = 0x10; // established: 1024 × 768 @ 87 Hz interlaced
         seal(&mut bytes);
-        let expected = display_types::cea861::dmt_to_mode(0x0F)
+        let expected = display_types::dmt::dmt_to_mode(display_types::DmtId::new(0x0F))
             .map(|mode| mode.with_source(established(EstablishedTiming::M1024x768At87I)));
         for_each_pipeline(&bytes, |modes| {
             let (count, mode) = matching(modes, |m| m.width == 1024);
@@ -3909,13 +3909,14 @@ mod merge_tests {
         // DMT 0x10 without a source (a mode built by hand) and as a coded DMT ID, VIC 16 and
         // DMT 0x52 (one mode, two sources), and DMT 0x10 again, equal in every field: the
         // sinks keep each push, nothing merged or discarded.
-        let unsourced = display_types::cea861::dmt_to_mode(0x10).map(|mut m| {
-            m.source = None;
-            m
-        });
-        let coded = display_types::cea861::dmt_to_mode(0x10).unwrap();
+        let unsourced =
+            display_types::dmt::dmt_to_mode(display_types::DmtId::new(0x10)).map(|mut m| {
+                m.source = None;
+                m
+            });
+        let coded = display_types::dmt::dmt_to_mode(display_types::DmtId::new(0x10)).unwrap();
         let vic = display_types::cea861::vic_to_mode(16).unwrap();
-        let dmt = display_types::cea861::dmt_to_mode(0x52).unwrap();
+        let dmt = display_types::dmt::dmt_to_mode(display_types::DmtId::new(0x52)).unwrap();
         let pushed = [unsourced.unwrap(), coded.clone(), vic, dmt, coded];
 
         let mut static_caps = StaticDisplayCapabilities::<8>::default();

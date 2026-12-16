@@ -15,7 +15,7 @@ use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
     TimingFormula,
 };
-use display_types::cea861::dmt_to_mode;
+use display_types::dmt::dmt_to_mode;
 
 fn decode_timing_formula(bytes: &[u8]) -> Option<TimingFormula> {
     match bytes[10] {
@@ -334,7 +334,7 @@ pub(super) fn decode_descriptor_modes(
             .expect("an 18-byte descriptor holds bytes 6–11");
         for timing in EstablishedIiiTimings::from_bytes(bytes).timings() {
             // Every Table 3.36 timing is in the DMT table (`every_et3_bit_is_a_dmt_entry`).
-            if let Some(mode) = dmt_to_mode(timing.dmt_id().get()) {
+            if let Some(mode) = dmt_to_mode(timing.dmt_id()) {
                 let slot = slot as u8; // 0–3
                 sink.push_mode(mode.with_source(ModeSource::EstablishedIii { slot, timing }));
             }
@@ -417,7 +417,8 @@ mod tests {
     use crate::capabilities::base::BaseBlockHandler;
     use crate::capabilities::base::timings::dmt_mode_without_source;
     use crate::model::capabilities::{
-        BaseTimingBits, CvtRate, DisplayCapabilities, EstablishedIiiTiming, ModeSource, VideoMode,
+        BaseTimingBits, CvtRate, DisplayCapabilities, DmtId, EstablishedIiiTiming, ModeSource,
+        VideoMode,
     };
     use alloc::vec;
 
@@ -429,7 +430,7 @@ mod tests {
             .into_iter()
             .find(|t| t.dmt_id().get() == id)
             .expect("a Table 3.36 DMT ID");
-        dmt_mode_without_source(id)
+        dmt_mode_without_source(DmtId::new(id))
             .unwrap()
             .with_source(ModeSource::EstablishedIii { slot, timing })
     }
@@ -839,7 +840,7 @@ mod tests {
         // Both codes are DMT's (0x52 and 0x55), so both carry its timing; each is sourced by
         // the descriptor's slot and its position, with the code's DMT ID.
         for (index, id) in [(0, 0x52), (1, 0x55)] {
-            let expected = dmt_mode_without_source(id)
+            let expected = dmt_mode_without_source(DmtId::new(id))
                 .unwrap()
                 .with_source(standard_in_slot_0(index, Some(id)));
             assert!(caps.supported_modes.contains(&expected), "DMT ID {id:#04x}");
@@ -860,7 +861,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        let dmt_0x1c = dmt_mode_without_source(0x1C)
+        let dmt_0x1c = dmt_mode_without_source(DmtId::new(0x1C))
             .unwrap()
             .with_source(standard_in_slot_0(0, Some(0x1C)));
         // 81 0A is no DMT code: no DMT ID on the source.

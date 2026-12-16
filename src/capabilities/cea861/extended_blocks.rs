@@ -498,7 +498,7 @@ pub(super) fn parse_t7vtdb(
 // DisplayID Type VIII Video Timing Data Block (extended tag 0x23)
 // ---------------------------------------------------------------------------
 
-use display_types::cea861::dmt_to_mode;
+use display_types::dmt::dmt_to_mode;
 
 /// Parse a T8VTDB payload (`block_data` starts after the extended tag byte).
 ///
@@ -530,7 +530,8 @@ pub(super) fn parse_t8vtdb(
     let mut timings: Vec<VideoMode> = Vec::new();
     let mut read = |code: u16| {
         codes.push(code);
-        let timing_code = TimingCode::Dmt(DmtId::new(code));
+        let id = DmtId::new(code);
+        let timing_code = TimingCode::Dmt(id);
         let source = displayid_source(
             block,
             DisplayIdContainer::CtaDataBlock,
@@ -538,7 +539,7 @@ pub(super) fn parse_t8vtdb(
             position,
             Some(timing_code),
         );
-        match dmt_to_mode(code) {
+        match dmt_to_mode(id) {
             Some(mut mode) => {
                 mode.source = source;
                 timings.push(mode);
@@ -1931,18 +1932,18 @@ mod tests {
 
     #[test]
     fn test_dmt_to_mode_spot_checks() {
-        let m = dmt_to_mode(0x55).unwrap();
+        let m = dmt_to_mode(DmtId::new(0x55)).unwrap();
         assert_eq!(m.width, 1280);
         assert_eq!(m.height, 720);
         assert_eq!(m.refresh_rate, Some(RefreshRate::integral(60)));
         assert!(!m.is_interlaced());
 
-        let m = dmt_to_mode(0x0F).unwrap();
+        let m = dmt_to_mode(DmtId::new(0x0F)).unwrap();
         assert!(m.is_interlaced());
         assert_eq!(m.refresh_rate, Some(RefreshRate::integral(87)));
 
-        assert!(dmt_to_mode(0x00).is_none());
-        assert!(dmt_to_mode(0x59).is_none());
+        assert!(dmt_to_mode(DmtId::new(0x00)).is_none());
+        assert!(dmt_to_mode(DmtId::new(0x59)).is_none());
     }
 
     // T10VTDB tests

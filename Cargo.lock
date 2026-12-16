@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "display-types"
 version = "0.7.1"
-source = "git+https://github.com/ashlar-display/display-types?branch=feat%2Fmode-provenance#15f66ed0063cb89593e568e63204413b13c92684"
+source = "git+https://github.com/ashlar-display/display-types?branch=feat%2Fmode-provenance#aaeceed3cb51b664f5b60d47a66a5ea178f20e37"
 dependencies = [
  "bitflags",
  "serde",

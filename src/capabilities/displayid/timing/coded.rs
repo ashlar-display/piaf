@@ -1,9 +1,10 @@
 use super::section_source;
-use crate::capabilities::cea861::{dmt_to_mode, vic_to_mode};
+use crate::capabilities::cea861::vic_to_mode;
 use crate::model::capabilities::{
     DisplayIdTiming, DmtId, HdmiVic, ModeSink, TimingCode, Vic, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
+use display_types::dmt::dmt_to_mode;
 
 /// The code types of a Type IV block (VESA DisplayID 1.3 §4.4.4) and a Type VIII block
 /// (DisplayID 2.1a §4.3.2), bits 7:6 of the block's revision byte; 3 is reserved.
@@ -25,7 +26,7 @@ fn timing_code(code_type: u8, code: u16) -> Option<TimingCode> {
 /// names none.
 fn coded_mode(code: TimingCode) -> Option<VideoMode> {
     match code {
-        TimingCode::Dmt(id) => dmt_to_mode(id.get()),
+        TimingCode::Dmt(id) => dmt_to_mode(id),
         TimingCode::Vic(vic) => u8::try_from(vic.get()).ok().and_then(vic_to_mode),
         TimingCode::HdmiVic(vic) => u8::try_from(vic.get()).ok().and_then(hdmi_vic_to_mode),
         _ => None,

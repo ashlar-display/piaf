@@ -9,7 +9,7 @@ use crate::model::options::{
     InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, Standard248Pixels,
     Standard256Pixels, StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, Vic39Dtd,
 };
-use display_types::cea861::{dmt_id_from_std_code, dmt_to_mode};
+use display_types::dmt::{dmt_id_from_std_code, dmt_to_mode};
 
 /// The base block's Established Timings I & II, bytes 23h–25h (VESA E-EDID A.2 §3.8,
 /// Table 3.18).
@@ -17,7 +17,7 @@ const ESTABLISHED_TIMINGS: usize = 0x23;
 
 /// VESA DMT 1.13's ID for 1152 × 864 @ 75 Hz, which
 /// [`Established1152x870::Dmt1152x864`] reads the 1152 × 870 @ 75 Hz bit as.
-const DMT_1152X864_AT75: u16 = 0x15;
+const DMT_1152X864_AT75: DmtId = DmtId::new(0x15);
 
 /// The established timings bytes, 23h–25h, as read: every bit, the manufacturer bits
 /// included.
@@ -75,7 +75,7 @@ fn established_mode(timing: EstablishedTiming, env: DecodeEnv) -> Option<VideoMo
         {
             Some(DMT_1152X864_AT75)
         }
-        _ => timing.dmt_id().map(|id| id.get()),
+        _ => timing.dmt_id(),
     };
     let progressive_87 = timing == EstablishedTiming::M1024x768At87I
         && options.established_interlaced == EstablishedInterlaced::Progressive;
@@ -208,7 +208,7 @@ fn linux_non_dmt_mode(timing: EstablishedTiming) -> Option<VideoMode> {
 
 /// The DMT mode a standard timing stands for, without a source; its caller gives it the
 /// timing's ([`standard_source`]).
-pub(super) fn dmt_mode_without_source(id: u16) -> Option<VideoMode> {
+pub(super) fn dmt_mode_without_source(id: DmtId) -> Option<VideoMode> {
     dmt_to_mode(id).map(|mut mode| {
         mode.source = None;
         mode
@@ -302,12 +302,12 @@ fn dmt_by_size_and_rate(
     rate: u16,
     matching: StandardDmtMatch,
     reduced_blanking: bool,
-) -> Option<u16> {
+) -> Option<DmtId> {
     // DMT IDs run from 0x01 to 0x58 (DMT 1.13 Table 2-1). No two entries share a size, a
     // rate and a blanking class among the sizes a standard timing can code, so the order of
     // the search does not matter.
     let find = |keep: &dyn Fn(&VideoMode) -> bool| {
-        (0x01..=0x58).find(|&id| {
+        (0x01..=0x58).map(DmtId::new).find(|&id| {
             dmt_to_mode(id).is_some_and(|m| m.width == width && m.height == height && keep(&m))
         })
     };
@@ -377,7 +377,7 @@ pub(crate) fn standard_source(
     ModeSource::Standard {
         place,
         index,
-        dmt_id: dmt_id_from_std_code(code).map(DmtId::new),
+        dmt_id: dmt_id_from_std_code(code),
     }
 }
 
@@ -1022,7 +1022,7 @@ mod tests {
     use crate::capabilities::base::BaseBlockHandler;
     use crate::model::capabilities::SyncDefinition;
     use crate::model::capabilities::{
-        DisplayCapabilities, DtdArea, EstablishedTiming, ModeSource, RefreshRate, VideoMode,
+        DisplayCapabilities, DmtId, DtdArea, EstablishedTiming, ModeSource, RefreshRate, VideoMode,
     };
     use crate::model::diagnostics::EdidWarning;
     use crate::model::extension::ExtensionHandler;
@@ -1058,7 +1058,12 @@ mod tests {
             (EstablishedTiming::M1280x1024At75, 0x24),
         ]
         .into_iter()
-        .map(|(timing, id)| established(timing, super::dmt_mode_without_source(id).unwrap()))
+        .map(|(timing, id)| {
+            established(
+                timing,
+                super::dmt_mode_without_source(DmtId::new(id)).unwrap(),
+            )
+        })
         .collect();
         assert_eq!(caps.supported_modes, expected);
         for mode in &caps.supported_modes {
@@ -1090,7 +1095,10 @@ mod tests {
             base[byte] = mask;
             let mut caps = DisplayCapabilities::default();
             BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-            let expected = established(timing, super::dmt_mode_without_source(id).unwrap());
+            let expected = established(
+                timing,
+                super::dmt_mode_without_source(DmtId::new(id)).unwrap(),
+            );
             assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
         }
     }
@@ -1231,7 +1239,7 @@ mod tests {
     fn the_1152x870_bit_can_be_read_as_dmt_0x15() {
         let mut base = [0u8; 128];
         base[0x25] = 0x80; // 1152x870@75
-        let dmt_0x15 = super::dmt_mode_without_source(0x15).unwrap();
+        let dmt_0x15 = super::dmt_mode_without_source(DmtId::new(0x15)).unwrap();
         assert_eq!((dmt_0x15.width, dmt_0x15.height), (1152, 864));
         // Read as DMT 0x15, its source is still the 1152x870 bit.
         let dmt_0x15 = established(EstablishedTiming::M1152x870At75, dmt_0x15);
@@ -1269,7 +1277,7 @@ mod tests {
         let omit = DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::Omit);
         let at_60 = established(
             EstablishedTiming::M640x480At60,
-            super::dmt_mode_without_source(0x04).unwrap(),
+            super::dmt_mode_without_source(DmtId::new(0x04)).unwrap(),
         );
         // Only the DMT entry, 640x480@60, is left.
         let caps = established_with(&base, omit);
@@ -1285,7 +1293,7 @@ mod tests {
                 at_60,
                 established(
                     EstablishedTiming::M1152x870At75,
-                    super::dmt_mode_without_source(0x15).unwrap()
+                    super::dmt_mode_without_source(DmtId::new(0x15)).unwrap()
                 )
             ]
         );
@@ -1302,7 +1310,7 @@ mod tests {
             caps.supported_modes,
             [established(
                 EstablishedTiming::M640x480At60,
-                super::dmt_mode_without_source(0x04).unwrap()
+                super::dmt_mode_without_source(DmtId::new(0x04)).unwrap()
             )]
         );
     }
@@ -2081,14 +2089,18 @@ mod tests {
                 &DecodeOptions::new(),
             )
             .unwrap();
-            assert_eq!(mode, dmt_mode_without_source(id).unwrap(), "{code:02x?}");
+            assert_eq!(
+                mode,
+                dmt_mode_without_source(DmtId::new(id)).unwrap(),
+                "{code:02x?}"
+            );
             assert!(mode.pixel_clock_khz.is_some());
             assert_eq!(mode.source, None);
         }
         // (81, 00)h is 1280 x 800 @ 60 Hz's code: DMT 0x1C, not the reduced-blanking 0x1B.
         let mode =
             decode_standard_timing_entry(0x81, 0x00, (1, 4), false, &DecodeOptions::new()).unwrap();
-        assert_eq!(mode, dmt_mode_without_source(0x1C).unwrap());
+        assert_eq!(mode, dmt_mode_without_source(DmtId::new(0x1C)).unwrap());
     }
 
     #[test]
@@ -2097,7 +2109,7 @@ mod tests {
         // Aspect bits 00, which mean 1:1 before EDID 1.3; the code is DMT 0x1C's all the same.
         let mode =
             decode_standard_timing_entry(0x81, 0x00, (1, 2), false, &DecodeOptions::new()).unwrap();
-        assert_eq!(mode, dmt_mode_without_source(0x1C).unwrap());
+        assert_eq!(mode, dmt_mode_without_source(DmtId::new(0x1C)).unwrap());
     }
 
     #[test]
@@ -2176,7 +2188,7 @@ mod tests {
             .with_standard_aspect_00(StandardAspect00::SixteenTen);
         assert_eq!(
             decode(0x81, 0x00, (1, 2), &all),
-            dmt_mode_without_source(0x1C)
+            dmt_mode_without_source(DmtId::new(0x1C))
         );
         assert_eq!(
             decode(0x81, 0x80 | 10, (1, 4), &all),
@@ -2194,7 +2206,7 @@ mod tests {
         let nvidia =
             DecodeOptions::new().with_standard_dmt_match(StandardDmtMatch::SizeAndRateNormalFirst);
         let d = |b1, b2, rb, o: &DecodeOptions| decode_standard_timing_entry(b1, b2, (1, 4), rb, o);
-        let dmt = dmt_mode_without_source;
+        let dmt = |id: u16| dmt_mode_without_source(DmtId::new(id));
         // 1280 x 800 @ 60 (81 00): 0x1C by code; 0x1B (RB) under Linux when supported.
         assert_eq!(d(0x81, 0x00, true, &by_code), dmt(0x1C));
         assert_eq!(d(0x81, 0x00, true, &linux), dmt(0x1B));
@@ -2228,7 +2240,6 @@ mod tests {
     #[test]
     fn standard_timing_sources_are_positions_and_table_2_1_ids() {
         use super::{DecodeOptions, StandardDmtMatch, decode_standard_timings};
-        use crate::model::capabilities::DmtId;
         let mut base = [0u8; 128];
         (base[0x12], base[0x13]) = (1, 4); // EDID 1.4: aspect 00 is 16:10
         base[0x26..0x36].fill(0x01);
@@ -2246,7 +2257,7 @@ mod tests {
             index,
             dmt_id: id.map(DmtId::new),
         };
-        let dmt = |id| super::dmt_mode_without_source(id).unwrap();
+        let dmt = |id| super::dmt_mode_without_source(DmtId::new(id)).unwrap();
         assert_eq!(
             caps.supported_modes,
             [
