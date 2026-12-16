@@ -101,9 +101,7 @@ fn record_preferred(
     descriptor: &[u8],
     byte: usize,
 ) {
-    if let Some(source) = source
-        && descriptor[byte] & PREFERRED_BIT != 0
-    {
+    if let Some(source) = source.filter(|_| descriptor[byte] & PREFERRED_BIT != 0) {
         sink.push_displayid_preferred(source);
     }
 }
@@ -115,9 +113,8 @@ fn record_preferred_type_i_vii(
     source: Option<ModeSource>,
     descriptor: &[u8; 20],
 ) {
-    if let Some(source) = source
-        && !type_i_vii_is_padding(descriptor)
-        && type_i_vii_bit_7(descriptor)
+    if let Some(source) =
+        source.filter(|_| !type_i_vii_is_padding(descriptor) && type_i_vii_bit_7(descriptor))
     {
         sink.push_displayid_preferred(source);
     }
