@@ -14,15 +14,15 @@ include = ["src/**", "doc/**", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [features]
 default = ["std"]
-std = ["alloc", "display-types/std"]
-alloc = ["display-types/alloc"]
+std = ["alloc", "display-types/std", "serde?/std"]
+alloc = ["display-types/alloc", "serde?/alloc"]
 serde = ["dep:serde", "bitflags/serde", "display-types/serde"]
 
 [dependencies]
 # Until display-types 0.8.0 is released: its `feat/mode-provenance` branch (the new
 # `ModeSource`); the requirement becomes "0.8" with the release.
 display-types = { default-features = false, version = ">=0.7.1, <0.8", git = "https://github.com/ashlar-display/display-types", branch = "feat/mode-provenance" }
-serde = { version = "1.0", optional = true, features = ["derive"] }
+serde = { version = "1.0", optional = true, default-features = false, features = ["derive"] }
 bitflags = "2.4"
 thiserror = { version = "2.0", default-features = false }
 

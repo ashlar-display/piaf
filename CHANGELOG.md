@@ -224,6 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`serde` builds without `std`**: the `serde` feature pulled in `serde`'s standard
+  library support, so `alloc,serde` and `serde` did not build for a target without one.
 - **A Capability Map Data Block with no bitmap is recorded** (`y420_capability_map` is
   `Some` of no bytes; display-types): it was stored as an EDID without the block is, losing
   that every Short Video Descriptor also takes YCbCr 4:2:0.
