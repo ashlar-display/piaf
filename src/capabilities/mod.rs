@@ -3134,17 +3134,26 @@ mod facts_tests {
 
     /// Under `SvdZeroByte::Skipped` a 00h byte takes no position, in the CTA-861
     /// extensions and in the numbering of the DisplayID CTA block's SVDs after them, and is
-    /// reported without a source; in both pipelines. The EDID is that of the pre-count test.
+    /// reported without a source; in both pipelines. No other reserved byte is affected. Block 1
+    /// holds two Video Data Blocks, 16 00h 80h 4 and 00h, then padding followed by bytes
+    /// that would be a third; block 2 is DisplayID with a CTA block holding VIC 1; block 3
+    /// is a CTA extension with VIC 2.
     #[test]
     fn a_skipped_svd_zero_byte_takes_no_position() {
-        use crate::model::capabilities::{ModeSource, Vic};
+        use crate::model::capabilities::{ModeSource, TimingCode, Vic};
         use crate::model::diagnostics::EdidWarning;
         use crate::model::options::{DecodeOptions, SvdZeroByte};
         let mut bytes = [0u8; 512];
         bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
         bytes[0x12] = 1;
         bytes[126] = 3;
-        bytes[128..136].copy_from_slice(&[0x02, 0x03, 8, 0, 0x43, 16, 0x00, 4]);
+        bytes[128..142].copy_from_slice(&[
+            0x02, 0x03, 14, 0, // DTDs from byte 14
+            0x44, 16, 0x00, 0x80, 4, // Video Data Block
+            0x41, 0x00, // Video Data Block
+            0x00, // padding: the collection ends here
+            0x41, 0x00,
+        ]);
         let did = &mut bytes[256..384];
         did[..10].copy_from_slice(&[0x70, 0x20, 5, 0, 0, 0x81, 0x00, 2, 0x41, 1]);
         let sum = did[1..10].iter().fold(0u8, |a, &b| a.wrapping_add(b));
@@ -3156,13 +3165,17 @@ mod facts_tests {
         }
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
 
+        let facts = edid_facts(&parsed);
+        assert_eq!(facts.cta_extension_svds, 6);
+        assert_eq!(facts.cta_extension_svd_zero_bytes, 2);
+
         // (VIC, index) of each SVD's mode: VICs 16, 4 and 2 in blocks 1 and 3, then 1.
         for (setting, expected) in [
             (
                 SvdZeroByte::KeepsPosition,
-                [(16, 0), (4, 2), (2, 3), (1, 4)],
+                [(16, 0), (4, 3), (2, 5), (1, 6)],
             ),
-            (SvdZeroByte::Skipped, [(16, 0), (4, 1), (2, 2), (1, 3)]),
+            (SvdZeroByte::Skipped, [(16, 0), (4, 2), (2, 3), (1, 4)]),
         ] {
             let options = DecodeOptions::new().with_svd_zero_byte(setting);
             let declared = |source: Option<ModeSource>| match source {
@@ -3170,13 +3183,21 @@ mod facts_tests {
                 _ => None,
             };
             let expected = expected.map(|(vic, index)| (Vic::new(vic), index));
-            let zero_warning = |source_is_some: bool| {
-                move |w: &EdidWarning| {
-                    matches!(w, EdidWarning::UnknownTimingCode { mode_source, .. }
-                        if mode_source.is_some() == source_is_some)
-                }
+            // Each warning's code, and whether it has a source: the two 00h bytes have one
+            // only when they keep their positions, the 80h byte always.
+            let warned = |w: &EdidWarning| match w {
+                EdidWarning::UnknownTimingCode {
+                    code, mode_source, ..
+                } => Some((*code, mode_source.is_some())),
+                _ => None,
             };
-            let with_source = setting == SvdZeroByte::KeepsPosition;
+            let zero = TimingCode::Vic(Vic::new(0));
+            let kept = setting == SvdZeroByte::KeepsPosition;
+            let warnings = [
+                (zero, kept),
+                (TimingCode::Vic(Vic::new(128)), true),
+                (zero, kept),
+            ];
 
             let caps = capabilities_from_edid_static_with_options::<16, _, _>(
                 &parsed,
@@ -3187,7 +3208,7 @@ mod facts_tests {
             let found = || caps.iter_modes().filter_map(|m| declared(m.source));
             assert_eq!(found().count(), expected.len());
             assert!(expected.iter().all(|&svd| found().any(|f| f == svd)));
-            assert!(caps.warnings().iter().any(zero_warning(with_source)));
+            assert!(caps.warnings().iter().filter_map(warned).eq(warnings));
 
             #[cfg(any(feature = "alloc", feature = "std"))]
             {
@@ -3201,11 +3222,12 @@ mod facts_tests {
                 let found = || modes.iter().filter_map(|m| declared(m.source));
                 assert_eq!(found().count(), expected.len());
                 assert!(expected.iter().all(|&svd| found().any(|f| f == svd)));
-                assert!(caps.iter_warnings().any(|w| {
-                    (**w)
-                        .downcast_ref::<EdidWarning>()
-                        .is_some_and(zero_warning(with_source))
-                }));
+                assert!(
+                    caps.iter_warnings()
+                        .filter_map(|w| (**w).downcast_ref::<EdidWarning>())
+                        .filter_map(warned)
+                        .eq(warnings)
+                );
             }
         }
     }
