@@ -30,8 +30,8 @@ pub use options::{
     FieldRule, InterfaceContentProtectionField, InterlaceDecoding, InterlaceReading,
     InterlacedRateHalfLine, Scan, Standard248Pixels, Standard256Pixels, StandardAsciiSpaces,
     StandardAspect00, StandardDmtMatch, StereoBlocks, StereoDualInterfaceEye,
-    StereoReservedCodeType, StereoStackedFrame, StereoTimingCodes, T7vtdbBit7, TypeIiiInterlace,
-    TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
+    StereoReservedCodeType, StereoStackedFrame, StereoTimingCodes, Svd221To235, T7vtdbBit7,
+    TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
 };
 
 /// Private warning storage.

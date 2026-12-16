@@ -27,6 +27,8 @@ pub use hdmi_vsdb::{HdmiVsdb, HdmiVsdbFlags};
 
 pub(crate) use display_types::cea861::{SvdByte, vic_to_mode};
 
+use core::ops::RangeInclusive;
+
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::capabilities::base::timings::decode_dtd_slot;
 use crate::capabilities::base::timings::{decode_dtd_slot_into_sink, is_timing_descriptor};
@@ -43,7 +45,7 @@ use crate::model::diagnostics::ParseWarning;
 use crate::model::extension::StaticExtensionHandler;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
-use crate::model::options::DecodeEnv;
+use crate::model::options::{DecodeEnv, Svd221To235};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::Vec;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -213,7 +215,13 @@ pub(crate) fn parse_cea861_data_block_collection(
                     .audio_descriptors
                     .extend(parse_audio_data_block(block_data));
             }
-            0x02 => handle_video_data_block(block_data, place.block(), start, vics, caps, cea_caps),
+            0x02 => handle_video_data_block(
+                block_data,
+                place.block(),
+                (start, vics),
+                (caps, cea_caps),
+                env,
+            ),
             0x03 => {
                 // Vendor-Specific Data Block: dispatch by OUI.
                 if cea_caps.hdmi_vsdb.is_none() {
@@ -354,11 +362,20 @@ fn t7vtdb_sources(
     )
 }
 
+/// The bytes [`Svd221To235::LowSevenBits`] reads by their low seven bits.
+const LOW_SEVEN_BITS_BYTES: RangeInclusive<u8> = 221..=235;
+
+/// Bits 6:0 of a Short Video Descriptor byte.
+const SVD_LOW_SEVEN_BITS: u8 = 0x7F;
+
 /// The VIC and native flag one Short Video Descriptor declares, read as [`SvdByte`] does.
 ///
 /// A reserved byte is kept as itself, not native: no VIC table lists it, so it holds its
 /// place in the list and is reported as a code that names no timing.
-fn read_svd(byte: u8) -> (u8, bool) {
+fn read_svd(byte: u8, setting: Svd221To235) -> (u8, bool) {
+    if setting == Svd221To235::LowSevenBits && LOW_SEVEN_BITS_BYTES.contains(&byte) {
+        return (byte & SVD_LOW_SEVEN_BITS, false);
+    }
     match SvdByte::from_byte(byte) {
         SvdByte::Vic { vic, native } => (vic, native),
         SvdByte::Reserved(byte) => (byte, false),
@@ -374,13 +391,12 @@ fn read_svd(byte: u8) -> (u8, bool) {
 fn handle_video_data_block(
     block_data: &[u8],
     block: Option<u8>,
-    start: CtaVicCounts,
-    vics: &mut CtaVicCounts,
-    caps: &mut DisplayCapabilities,
-    cea_caps: &mut Cea861Capabilities,
+    (start, vics): (CtaVicCounts, &mut CtaVicCounts),
+    (caps, cea_caps): (&mut DisplayCapabilities, &mut Cea861Capabilities),
+    env: DecodeEnv,
 ) {
     for &byte in block_data {
-        let (vic, native) = read_svd(byte);
+        let (vic, native) = read_svd(byte, env.options.svd_221_to_235);
         let index = start.svds + vics.svds;
         let source = cta_vic_source(block, index, vic, |block, index, vic| ModeSource::Svd {
             block,
@@ -480,7 +496,7 @@ fn handle_extended_tag_block(
         }
         Some(EXT_TAG_Y420_VIDEO) => {
             // Each VIC's index is its position in `y420_vics`, as for an SVD in `vics`.
-            for vic in parse_y420_vdb(block_data) {
+            for vic in parse_y420_vdb(block_data, env.options.svd_221_to_235) {
                 let index = start.y420_vics + vics.y420_vics;
                 let source = cta_vic_source(block, index, vic, |block, index, vic| {
                     ModeSource::Y420Vdb { block, index, vic }
@@ -597,7 +613,7 @@ pub(crate) fn cea861_collection_into_sink(
         if tag == 0x02 {
             // Video Data Block: Short Video Descriptors.
             for &byte in block_data {
-                let (vic, _) = read_svd(byte);
+                let (vic, _) = read_svd(byte, env.options.svd_221_to_235);
                 let index = start.svds + counts.svds;
                 let source = cta_vic_source(block, index, vic, |block, index, vic| {
                     ModeSource::Svd { block, index, vic }
@@ -634,7 +650,7 @@ pub(crate) fn cea861_collection_into_sink(
                     }
                 }
                 Some(EXT_TAG_Y420_VIDEO) => {
-                    for &vic in &parse_y420_vdb(block_data) {
+                    for &vic in &parse_y420_vdb(block_data, env.options.svd_221_to_235) {
                         let index = start.y420_vics + counts.y420_vics;
                         let source = cta_vic_source(block, index, vic, |block, index, vic| {
                             ModeSource::Y420Vdb { block, index, vic }
@@ -1149,6 +1165,52 @@ mod tests {
             .map(|m| (m.width, m.height))
             .collect();
         assert_eq!(sizes, vec![(5120, 2160), (4096, 2160), (640, 480)]);
+    }
+
+    /// `svd_221_to_235` changes bytes 221–235 and no other, in the Video Data Block and the
+    /// YCbCr 4:2:0 Video Data Block, in both pipelines.
+    #[test]
+    fn test_svd_221_to_235_setting() {
+        use crate::model::options::DecodeOptions;
+        let mut ext = [0u8; 128];
+        ext[0] = 0x02;
+        ext[1] = 3;
+        ext[2] = 15;
+        ext[4] = (2 << 5) | 4;
+        ext[5..9].copy_from_slice(&[220, 221, 235, 236]);
+        ext[9] = (7 << 5) | 5;
+        ext[10..15].copy_from_slice(&[0x0E, 220, 221, 235, 236]);
+
+        for (setting, vics) in [
+            (Svd221To235::AsByte, [220, 221, 235, 236]),
+            (Svd221To235::LowSevenBits, [220, 93, 107, 236]),
+        ] {
+            let options = DecodeOptions::new().with_svd_221_to_235(setting);
+            let listed: Vec<_> = vics.iter().filter_map(|&vic| vic_to_mode(vic)).collect();
+            // Each block's modes: none as the byte, VICs 93 and 107 by the low seven bits.
+            let expected = listed.len() * 2;
+            assert_eq!(
+                listed.len(),
+                if setting == Svd221To235::AsByte { 0 } else { 2 }
+            );
+
+            let mut caps = DisplayCapabilities::default();
+            let ctx = HandlerContext::new(options, &[1]);
+            Cea861Handler.process_in_context(&[&ext], &mut caps, &mut Vec::new(), &ctx);
+            let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+            assert_eq!(cea.vics, vics.map(|vic| (vic, false)));
+            assert_eq!(cea.y420_vics, vics);
+            assert_eq!(caps.supported_modes.len(), expected);
+
+            let mut sink = Collect::default();
+            let mut counts = CtaVicCounts::default();
+            let env = DecodeEnv {
+                options,
+                ..DecodeEnv::default()
+            };
+            cea861_process_into_sink(&ext, &mut sink, Some(1), &mut counts, env);
+            assert_eq!(sink.1.len(), expected);
+        }
     }
 
     /// A VIC the table does not list gives no mode and an `UnknownTimingCode` warning with

@@ -75,7 +75,7 @@ pub use model::{
     StaticContext, StaticDisplayCapabilities, StaticExtensionHandler, StereoBlocks,
     StereoDualInterfaceEye, StereoEye, StereoMode, StereoReservedCodeType, StereoStackedFrame,
     StereoTimingCode, StereoTimingCodeType, StereoTimingCodes, StereoTimingScope,
-    StereoViewingMethod, SubpixelLayout, SyncDefinition, T7vtdbBit7, TileBezelInfo,
+    StereoViewingMethod, SubpixelLayout, Svd221To235, SyncDefinition, T7vtdbBit7, TileBezelInfo,
     TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIiiInterlace, TypeIiiRate,
     TypeIiiRatePolicy, TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface, VideoMode,
     WhitePoint, ZeroPixelLocation,

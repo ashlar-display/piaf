@@ -430,6 +430,8 @@ pub enum EdidWarning {
     /// An SVD byte is read as
     /// [`SvdByte`](display_types::cea861::SvdByte) reads it; a reserved one (0, 128, 254,
     /// 255) is reported as the byte itself.
+    /// [`DecodeOptions::svd_221_to_235`](crate::DecodeOptions::svd_221_to_235) can read bytes
+    /// 221–235 as VICs 93–107 instead.
     ///
     /// No mode for such a code is what Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:6092`–
     /// `:6099`, and `:4666`–`:4671` for the 4:2:0 block), NVIDIA's driver (open-gpu-kernel-modules

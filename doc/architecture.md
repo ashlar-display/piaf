@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Twenty-four options choose between behaviours that are all legitimate; they never
+**Settings.** Twenty-five options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -229,6 +229,7 @@ warn.
 | `displayid_short_preferred` | `Read`: Type III and Type V timings' preferred bit (byte 0 bit 7) is read, the standard | `Ignore`: neither is, as NVIDIA reads them |
 | `t7vtdb_bit_7` | `Ycbcr420`: the Type VII descriptor in a CTA-861 T7VTDB reads byte 3 bit 7 as 4:2:0 support (`y420`), as edid-decode reads it, at any pixel clock | `Preferred`: as libdisplay-info reads it; the source is recorded as preferred, no `y420`. `Ycbcr420AboveMinimumPixelClock`: as NVIDIA reads it, 4:2:0 only above 590,000 kHz, otherwise neither |
 | `displayid_type_vii_bit_7` | `ByRevision`: a DisplayID 2 Type VII timing's byte 3 bit 7 is preferred in revisions 0 and 1 and 4:2:0 support from revision 2, the standard (DisplayID 2.1a §4.3.1), edid-decode and NVIDIA | `AlwaysPreferred`: preferred in every revision, as Linux reads it |
+| `svd_221_to_235` | `AsByte`: a Short Video Descriptor byte from 221 to 235 is that VIC, which names no timing (Linux, NVIDIA, libdisplay-info, edid-decode) | `LowSevenBits`: VICs 93–107, as Qualcomm's msm8998 driver reads them |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no

@@ -138,6 +138,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`DecodeOptions::svd_221_to_235` (`Svd221To235`)**: `LowSevenBits` reads the Short
+  Video Descriptor bytes 221–235 as VICs 93–107, as Qualcomm's msm8998 driver does, for a
+  caller that replaces it. The default reads each as itself, a VIC that names no timing.
 - **Three DisplayID preferred-bit settings** on `DecodeOptions`: `displayid_type_i_bit_7`
   (`DisplayIdTypeIBit7`: `Preferred`, the standard's, by default; edid-decode's
   `Ycbcr420FromRevision2`, which reads Type I's bit as 4:2:0 support from block revision 2),

@@ -10,7 +10,7 @@ use crate::model::capabilities::{
     TimingCode, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
-use crate::model::options::{DecodeEnv, T7vtdbBit7};
+use crate::model::options::{DecodeEnv, Svd221To235, T7vtdbBit7};
 use crate::model::prelude::Vec;
 pub use display_types::cea861::colorimetry::{ColorimetryBlock, ColorimetryFlags};
 pub use display_types::cea861::hdmi_forum::{
@@ -313,11 +313,11 @@ pub(super) fn parse_video_format_preferences(block_data: &[u8]) -> Vec<u8> {
 /// These VICs are **only** supported in the YCbCr 4:2:0 colour format.
 /// Each descriptor is one byte, read as in the Video Data Block; one entry is returned per
 /// byte, a reserved byte as itself.
-pub(super) fn parse_y420_vdb(block_data: &[u8]) -> Vec<u8> {
+pub(super) fn parse_y420_vdb(block_data: &[u8], setting: Svd221To235) -> Vec<u8> {
     // block_data[0] = extended tag; SVDs start at [1].
     block_data[1..]
         .iter()
-        .map(|&byte| read_svd(byte).0)
+        .map(|&byte| read_svd(byte, setting).0)
         .collect()
 }
 
@@ -1162,7 +1162,7 @@ mod tests {
     fn test_y420_vdb_reads_one_vic_per_byte() {
         // Native VIC 1, the reserved byte 128, VIC 93, VIC 219.
         let data = [EXT_TAG_Y420_VIDEO, 129, 128, 93, 219];
-        let vics = parse_y420_vdb(&data);
+        let vics = parse_y420_vdb(&data, Svd221To235::AsByte);
         assert_eq!(vics, vec![1, 128, 93, 219]);
     }
 

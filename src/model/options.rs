@@ -75,6 +75,8 @@ pub struct DecodeOptions {
     pub displayid_type_vii_bit_7: DisplayIdTypeViiBit7,
     /// How byte 3 bit 7 of a CTA-861 Type VII Video Timing Data Block's descriptor is read.
     pub t7vtdb_bit_7: T7vtdbBit7,
+    /// How the Short Video Descriptor bytes 221–235 are read.
+    pub svd_221_to_235: Svd221To235,
 }
 
 impl DecodeOptions {
@@ -107,6 +109,7 @@ impl DecodeOptions {
             displayid_short_preferred: DisplayIdShortPreferred::Read,
             displayid_type_vii_bit_7: DisplayIdTypeViiBit7::ByRevision,
             t7vtdb_bit_7: T7vtdbBit7::Ycbcr420,
+            svd_221_to_235: Svd221To235::AsByte,
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
         }
@@ -195,6 +198,12 @@ impl DecodeOptions {
     /// Sets which Stereo Display Interface blocks are kept, returning the updated options.
     pub const fn with_stereo_blocks(mut self, setting: StereoBlocks) -> Self {
         self.stereo_blocks = setting;
+        self
+    }
+
+    /// Sets the reading of the SVD bytes 221–235, returning the updated options.
+    pub const fn with_svd_221_to_235(mut self, setting: Svd221To235) -> Self {
+        self.svd_221_to_235 = setting;
         self
     }
 
@@ -408,6 +417,27 @@ pub enum Vic39Dtd {
     /// open-gpu-kernel-modules `a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:596`–
     /// `:600`).
     Never,
+}
+
+/// How a Short Video Descriptor byte from 221 to 235 is read, in Video Data Blocks and
+/// YCbCr 4:2:0 Video Data Blocks. No timing is listed for VICs 221–235.
+///
+/// A setting: it never warns for its own sake.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Svd221To235 {
+    /// The byte is the VIC, which names no timing, as
+    /// [`SvdByte`](display_types::cea861::SvdByte) reads it (Linux, NVIDIA,
+    /// libdisplay-info, edid-decode).
+    #[default]
+    AsByte,
+    /// Bits 6:0 are the VIC, so the bytes are VICs 93–107, not native: what Qualcomm's
+    /// msm8998 display driver does (`android_kernel_qcom_msm8998` `d152ec623891`,
+    /// `drivers/video/fbdev/msm/mdss_hdmi_edid.c:2333`, and `:1050`, `:1150` for 4:2:0).
+    /// It masks every byte, but its timing lookup (`mdss_hdmi_util.c:398`) lists no VIC
+    /// that the other bytes from 193 mask to, so only these give it a mode it would not
+    /// otherwise have.
+    LowSevenBits,
 }
 
 /// Whether the established timing 1024 × 768 @ 87 Hz (byte `0x24`, bit 4) is interlaced.
@@ -987,6 +1017,7 @@ mod tests {
         );
         assert_eq!(options.type_iii_rate_policy, TypeIiiRatePolicy::Unsettled);
         assert_eq!(options.vic39_dtd, Vic39Dtd::Recognise);
+        assert_eq!(options.svd_221_to_235, Svd221To235::AsByte);
         assert_eq!(
             options.established_interlaced,
             EstablishedInterlaced::Interlaced
@@ -1033,6 +1064,7 @@ mod tests {
             ))
             .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame))
             .with_vic39_dtd(Vic39Dtd::Never)
+            .with_svd_221_to_235(Svd221To235::LowSevenBits)
             .with_established_interlaced(EstablishedInterlaced::Progressive)
             .with_established_non_dmt(EstablishedNonDmt::LinuxTimings)
             .with_established_1152x870(Established1152x870::Dmt1152x864)
@@ -1057,6 +1089,7 @@ mod tests {
             TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame)
         );
         assert_eq!(options.vic39_dtd, Vic39Dtd::Never);
+        assert_eq!(options.svd_221_to_235, Svd221To235::LowSevenBits);
         assert_eq!(
             options.established_interlaced,
             EstablishedInterlaced::Progressive
