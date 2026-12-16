@@ -19,7 +19,7 @@ use coded::{
 };
 use detailed::{
     decode_type_i_descriptor, decode_type_ii_descriptor, decode_type_vi_descriptor,
-    decode_type_vii_descriptor, type_i_bit_7_is_ycbcr420,
+    decode_type_vii_descriptor, type_i_bit_7_is_ycbcr420, type_vi_is_padding,
 };
 use short::{decode_type_iii_descriptor, decode_type_ix_descriptor, decode_type_v_descriptor};
 
@@ -92,9 +92,6 @@ const SHORT_PREFERRED_BYTE: usize = 0;
 /// Type VI descriptors: byte 2 bit 7, above the 22-bit pixel clock (DisplayID 1.3 §4.4.6,
 /// Table 4-28).
 const TYPE_VI_PREFERRED_BYTE: usize = 2;
-/// The mask of a Type VI descriptor's pixel clock in its byte 2 (bits 21:16 of the clock):
-/// bit 6 is "aspect ratio and size present" and bit 7 the preferred bit.
-const TYPE_VI_CLOCK_BYTE2_MASK: u8 = 0x3F;
 
 /// Records `source` as preferred when `descriptor[byte]` has the preferred bit set. Nothing
 /// without a source (no EDID block number).
@@ -329,13 +326,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                 let source =
                     section_source(block, DisplayIdTiming::TypeVI, &mut positions.type_vi, None);
                 let descriptor = &block_payload[i..];
-                let clock = u32::from_le_bytes([
-                    descriptor[0],
-                    descriptor[1],
-                    descriptor[TYPE_VI_PREFERRED_BYTE] & TYPE_VI_CLOCK_BYTE2_MASK,
-                    0,
-                ]);
-                if clock != 0 {
+                if !type_vi_is_padding(descriptor) {
                     record_preferred(sink, source, descriptor, TYPE_VI_PREFERRED_BYTE);
                 }
                 let sink = &mut Sourced { sink, source };

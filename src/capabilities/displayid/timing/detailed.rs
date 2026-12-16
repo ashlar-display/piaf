@@ -556,6 +556,25 @@ pub(super) fn decode_type_vii_descriptor(
     }
 }
 
+/// A Type VI descriptor's first three bytes, little-endian: its pixel clock and two flags
+/// (DisplayID 1.3 §4.4.6, the Type VI Detailed Timing Descriptor, Table 4-28).
+fn type_vi_first_three_bytes(d: &[u8]) -> u32 {
+    (d[0] as u32) | ((d[1] as u32) << 8) | ((d[2] as u32) << 16)
+}
+
+/// The pixel clock of a Type VI descriptor, in kHz: bits 21:0 of its first three bytes.
+const TYPE_VI_CLOCK_MASK: u32 = 0x003F_FFFF;
+/// Bit 22 of a Type VI descriptor's first three bytes: "aspect ratio and size present", three
+/// more bytes (17 in all, not 14). Bit 23 is the preferred bit.
+const TYPE_VI_ASPECT_PRESENT_BIT: u32 = 1 << 22;
+
+/// Whether a Type VI descriptor (at least 14 bytes) is padding: its pixel clock, the 22 bits
+/// of its first three bytes without the two flags above them, is zero. The decoder skips it,
+/// and its preferred bit is not read.
+pub(super) fn type_vi_is_padding(d: &[u8]) -> bool {
+    type_vi_first_three_bytes(d) & TYPE_VI_CLOCK_MASK == 0
+}
+
 /// Decodes one Type VI Video Timing descriptor from `d` and pushes a mode to `sink`.
 ///
 /// Descriptor layout (DisplayID 1.3 §4.4.6):
@@ -583,9 +602,9 @@ pub(super) fn decode_type_vi_descriptor(
         return 0;
     }
 
-    let raw = (d[0] as u32) | ((d[1] as u32) << 8) | ((d[2] as u32) << 16);
-    let pixel_clock_khz = raw & 0x003F_FFFF; // bits 21:0
-    let has_aspect = (raw >> 22) & 1 != 0;
+    let raw = type_vi_first_three_bytes(d);
+    let pixel_clock_khz = raw & TYPE_VI_CLOCK_MASK;
+    let has_aspect = raw & TYPE_VI_ASPECT_PRESENT_BIT != 0;
     let descriptor_size = if has_aspect { 17 } else { 14 };
 
     if pixel_clock_khz == 0 {

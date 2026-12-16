@@ -1019,6 +1019,7 @@ mod tests {
             options.displayid_type_vii_bit_7,
             DisplayIdTypeViiBit7::ByRevision
         );
+        assert_eq!(options.t7vtdb_bit_7, T7vtdbBit7::Ycbcr420);
     }
 
     #[test]

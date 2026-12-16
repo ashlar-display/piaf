@@ -1741,6 +1741,27 @@ mod static_tests {
         );
     }
 
+    /// A Type VI descriptor is padding when its 22-bit pixel clock is zero, whatever the two
+    /// flags above it say: here bit 22 (an aspect ratio and size follow: 17 bytes) and bit 23
+    /// (preferred) are both set. It is skipped whole, the descriptor after it is read from the
+    /// right byte, and only that one is recorded, at index 1 (a descriptor counts whether or
+    /// not it is padding).
+    #[test]
+    fn displayid_type_vi_padding_is_judged_by_the_clock_alone() {
+        /// Byte 2 bit 6, bit 22 of the first three bytes (DisplayID 1.3 Table 4-28).
+        const ASPECT_PRESENT: u8 = 0x40;
+        let mut type_vi = [0u8; 17 + 14];
+        type_vi[2] = ASPECT_PRESENT | PREFERRED;
+        type_vi[17..19].copy_from_slice(&148_500u32.to_le_bytes()[..2]);
+        type_vi[17 + 2] = (148_500u32 >> 16) as u8 | PREFERRED;
+        let ext = displayid_extension(DISPLAYID_1_3, &[(TAG_VI, 0, &type_vi)]);
+        assert_preferred(
+            &edid_with_extensions(&[ext]),
+            &[section_timing(1, DisplayIdTiming::TypeVI, 1)],
+            0,
+        );
+    }
+
     /// More timings marked preferred than the list holds: the first eight (in address order)
     /// stay and the rest are counted, in both pipelines.
     #[test]
