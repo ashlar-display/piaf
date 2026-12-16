@@ -77,6 +77,8 @@ pub struct DecodeOptions {
     pub t7vtdb_bit_7: T7vtdbBit7,
     /// How the Short Video Descriptor bytes 221–235 are read.
     pub svd_221_to_235: Svd221To235,
+    /// Whether a YCbCr 4:2:0 Video Data Block's bytes 129–192 name their VICs.
+    pub y420_vdb_native_svd: Y420VdbNativeSvd,
 }
 
 impl DecodeOptions {
@@ -110,6 +112,7 @@ impl DecodeOptions {
             displayid_type_vii_bit_7: DisplayIdTypeViiBit7::ByRevision,
             t7vtdb_bit_7: T7vtdbBit7::Ycbcr420,
             svd_221_to_235: Svd221To235::AsByte,
+            y420_vdb_native_svd: Y420VdbNativeSvd::Read,
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
         }
@@ -204,6 +207,13 @@ impl DecodeOptions {
     /// Sets the reading of the SVD bytes 221–235, returning the updated options.
     pub const fn with_svd_221_to_235(mut self, setting: Svd221To235) -> Self {
         self.svd_221_to_235 = setting;
+        self
+    }
+
+    /// Sets the reading of bytes 129–192 in a YCbCr 4:2:0 Video Data Block, returning the
+    /// updated options.
+    pub const fn with_y420_vdb_native_svd(mut self, setting: Y420VdbNativeSvd) -> Self {
+        self.y420_vdb_native_svd = setting;
         self
     }
 
@@ -438,6 +448,25 @@ pub enum Svd221To235 {
     /// that the other bytes from 193 mask to, so only these give it a mode it would not
     /// otherwise have.
     LowSevenBits,
+}
+
+/// Whether a YCbCr 4:2:0 Video Data Block's bytes 129–192, native VICs 1–64 in a Video Data
+/// Block, name those VICs.
+///
+/// A setting: it never warns for its own sake.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Y420VdbNativeSvd {
+    /// They do, as [`SvdByte`](display_types::cea861::SvdByte) reads them (Linux
+    /// `4dce97c6c265` `drivers/gpu/drm/drm_edid.c:4667`, NVIDIA open-gpu-kernel-modules
+    /// `a4b95f6a2db0` `src/common/modeset/timing/nvt_edidext_861.c:866`, libdisplay-info
+    /// `548330bca9bd` `cta.c:503`).
+    #[default]
+    Read,
+    /// They name no timing, as HiSilicon's HDMI driver reads them (`device_soc_hisilicon`
+    /// `1ee91262fff0`, `hi3516dv300/sdk_linux/drv/mpp/component/hdmi/src/mkp/drv_hdmi_edid.c:1278`):
+    /// each is kept as itself, as a reserved byte is.
+    Invalid,
 }
 
 /// Whether the established timing 1024 × 768 @ 87 Hz (byte `0x24`, bit 4) is interlaced.
@@ -1018,6 +1047,7 @@ mod tests {
         assert_eq!(options.type_iii_rate_policy, TypeIiiRatePolicy::Unsettled);
         assert_eq!(options.vic39_dtd, Vic39Dtd::Recognise);
         assert_eq!(options.svd_221_to_235, Svd221To235::AsByte);
+        assert_eq!(options.y420_vdb_native_svd, Y420VdbNativeSvd::Read);
         assert_eq!(
             options.established_interlaced,
             EstablishedInterlaced::Interlaced
@@ -1065,6 +1095,7 @@ mod tests {
             .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame))
             .with_vic39_dtd(Vic39Dtd::Never)
             .with_svd_221_to_235(Svd221To235::LowSevenBits)
+            .with_y420_vdb_native_svd(Y420VdbNativeSvd::Invalid)
             .with_established_interlaced(EstablishedInterlaced::Progressive)
             .with_established_non_dmt(EstablishedNonDmt::LinuxTimings)
             .with_established_1152x870(Established1152x870::Dmt1152x864)
@@ -1090,6 +1121,7 @@ mod tests {
         );
         assert_eq!(options.vic39_dtd, Vic39Dtd::Never);
         assert_eq!(options.svd_221_to_235, Svd221To235::LowSevenBits);
+        assert_eq!(options.y420_vdb_native_svd, Y420VdbNativeSvd::Invalid);
         assert_eq!(
             options.established_interlaced,
             EstablishedInterlaced::Progressive

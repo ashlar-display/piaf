@@ -496,7 +496,7 @@ fn handle_extended_tag_block(
         }
         Some(EXT_TAG_Y420_VIDEO) => {
             // Each VIC's index is its position in `y420_vics`, as for an SVD in `vics`.
-            for vic in parse_y420_vdb(block_data, env.options.svd_221_to_235) {
+            for vic in parse_y420_vdb(block_data, env.options) {
                 let index = start.y420_vics + vics.y420_vics;
                 let source = cta_vic_source(block, index, vic, |block, index, vic| {
                     ModeSource::Y420Vdb { block, index, vic }
@@ -650,7 +650,7 @@ pub(crate) fn cea861_collection_into_sink(
                     }
                 }
                 Some(EXT_TAG_Y420_VIDEO) => {
-                    for &vic in &parse_y420_vdb(block_data, env.options.svd_221_to_235) {
+                    for &vic in &parse_y420_vdb(block_data, env.options) {
                         let index = start.y420_vics + counts.y420_vics;
                         let source = cta_vic_source(block, index, vic, |block, index, vic| {
                             ModeSource::Y420Vdb { block, index, vic }
@@ -1200,6 +1200,55 @@ mod tests {
             let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
             assert_eq!(cea.vics, vics.map(|vic| (vic, false)));
             assert_eq!(cea.y420_vics, vics);
+            assert_eq!(caps.supported_modes.len(), expected);
+
+            let mut sink = Collect::default();
+            let mut counts = CtaVicCounts::default();
+            let env = DecodeEnv {
+                options,
+                ..DecodeEnv::default()
+            };
+            cea861_process_into_sink(&ext, &mut sink, Some(1), &mut counts, env);
+            assert_eq!(sink.1.len(), expected);
+        }
+    }
+
+    /// `y420_vdb_native_svd` changes bytes 129–192 of the YCbCr 4:2:0 Video Data Block and
+    /// no other, in both pipelines; the Video Data Block reads them natively either way.
+    #[test]
+    fn test_y420_vdb_native_svd_setting() {
+        use crate::model::options::{DecodeOptions, Y420VdbNativeSvd};
+        let mut ext = [0u8; 128];
+        ext[0] = 0x02;
+        ext[1] = 3;
+        ext[2] = 13;
+        ext[4] = (2 << 5) | 1;
+        ext[5] = 129;
+        ext[6] = (7 << 5) | 5;
+        ext[7..12].copy_from_slice(&[0x0E, 129, 192, 96, 193]);
+
+        for (setting, y420_vics) in [
+            (Y420VdbNativeSvd::Read, [1, 64, 96, 193]),
+            (Y420VdbNativeSvd::Invalid, [129, 192, 96, 193]),
+        ] {
+            let options = DecodeOptions::new().with_y420_vdb_native_svd(setting);
+            // The VDB's one mode, and one for each 4:2:0 VIC the table lists.
+            let expected = 1 + y420_vics.iter().filter_map(|&v| vic_to_mode(v)).count();
+            assert_eq!(
+                expected,
+                if setting == Y420VdbNativeSvd::Read {
+                    5
+                } else {
+                    3
+                }
+            );
+
+            let mut caps = DisplayCapabilities::default();
+            let ctx = HandlerContext::new(options, &[1]);
+            Cea861Handler.process_in_context(&[&ext], &mut caps, &mut Vec::new(), &ctx);
+            let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+            assert_eq!(cea.vics, vec![(1, true)]);
+            assert_eq!(cea.y420_vics, y420_vics);
             assert_eq!(caps.supported_modes.len(), expected);
 
             let mut sink = Collect::default();

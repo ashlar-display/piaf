@@ -1,5 +1,5 @@
-use super::read_svd;
 use super::t7vtdb::t7vtdb_descriptor;
+use super::{SvdByte, read_svd};
 use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
 use crate::capabilities::displayid::{
     TYPE_VII_YCC420_FIRST_REVISION, block_revision, decode_type_vii_descriptor_to_mode,
@@ -10,7 +10,7 @@ use crate::model::capabilities::{
     TimingCode, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
-use crate::model::options::{DecodeEnv, Svd221To235, T7vtdbBit7};
+use crate::model::options::{DecodeEnv, DecodeOptions, T7vtdbBit7, Y420VdbNativeSvd};
 use crate::model::prelude::Vec;
 pub use display_types::cea861::colorimetry::{ColorimetryBlock, ColorimetryFlags};
 pub use display_types::cea861::hdmi_forum::{
@@ -313,11 +313,18 @@ pub(super) fn parse_video_format_preferences(block_data: &[u8]) -> Vec<u8> {
 /// These VICs are **only** supported in the YCbCr 4:2:0 colour format.
 /// Each descriptor is one byte, read as in the Video Data Block; one entry is returned per
 /// byte, a reserved byte as itself.
-pub(super) fn parse_y420_vdb(block_data: &[u8], setting: Svd221To235) -> Vec<u8> {
+pub(super) fn parse_y420_vdb(block_data: &[u8], options: DecodeOptions) -> Vec<u8> {
     // block_data[0] = extended tag; SVDs start at [1].
     block_data[1..]
         .iter()
-        .map(|&byte| read_svd(byte, setting).0)
+        .map(|&byte| {
+            let native = matches!(SvdByte::from_byte(byte), SvdByte::Vic { native: true, .. });
+            if native && options.y420_vdb_native_svd == Y420VdbNativeSvd::Invalid {
+                byte
+            } else {
+                read_svd(byte, options.svd_221_to_235).0
+            }
+        })
         .collect()
 }
 
@@ -1162,7 +1169,7 @@ mod tests {
     fn test_y420_vdb_reads_one_vic_per_byte() {
         // Native VIC 1, the reserved byte 128, VIC 93, VIC 219.
         let data = [EXT_TAG_Y420_VIDEO, 129, 128, 93, 219];
-        let vics = parse_y420_vdb(&data, Svd221To235::AsByte);
+        let vics = parse_y420_vdb(&data, DecodeOptions::new());
         assert_eq!(vics, vec![1, 128, 93, 219]);
     }
 

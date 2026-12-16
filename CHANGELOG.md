@@ -138,6 +138,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`DecodeOptions::y420_vdb_native_svd` (`Y420VdbNativeSvd`)**: `Invalid` gives the bytes
+  129–192 of a YCbCr 4:2:0 Video Data Block no timing, as HiSilicon's HDMI driver does, for a
+  caller that replaces it. The default reads them as VICs 1–64.
 - **`DecodeOptions::svd_221_to_235` (`Svd221To235`)**: `LowSevenBits` reads the Short
   Video Descriptor bytes 221–235 as VICs 93–107, as Qualcomm's msm8998 driver does, for a
   caller that replaces it. The default reads each as itself, a VIC that names no timing.
