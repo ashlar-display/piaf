@@ -23,12 +23,15 @@ pub use diagnostics::{EdidError, EdidWarning};
 /// Decoding options.
 pub mod options;
 pub use options::{
-    DecodeOptions, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DtdBorderPolicy,
-    DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts, Established1152x870,
-    EstablishedIiiVersion, EstablishedInterlaced, EstablishedNonDmt, FieldRule, InterlaceDecoding,
-    InterlaceReading, InterlacedRateHalfLine, Scan, Standard248Pixels, Standard256Pixels,
-    StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, TypeIiiInterlace, TypeIiiRate,
-    TypeIiiRatePolicy, Vic39Dtd,
+    Cvt3ByteCodes, Cvt3ByteUnused, DecodeOptions, DisplayIdInterlacePolicy,
+    DisplayIdInterlaceReading, DisplayIdShortPreferred, DisplayIdTypeIBit7, DisplayIdTypeViiBit7,
+    DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts,
+    Established1152x870, EstablishedIiiVersion, EstablishedInterlaced, EstablishedNonDmt,
+    FieldRule, InterfaceContentProtectionField, InterlaceDecoding, InterlaceReading,
+    InterlacedRateHalfLine, Scan, Standard248Pixels, Standard256Pixels, StandardAsciiSpaces,
+    StandardAspect00, StandardDmtMatch, StereoBlocks, StereoDualInterfaceEye,
+    StereoReservedCodeType, StereoStackedFrame, StereoTimingCodes, T7vtdbBit7, TypeIiiInterlace,
+    TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd,
 };
 
 /// Private warning storage.
@@ -76,10 +79,11 @@ pub mod panel;
 /// Luminance transfer characteristic types (from DisplayID 0x0E Transfer Characteristics Block).
 pub mod transfer;
 pub use panel::{
-    BacklightType, DisplayIdInterface, DisplayIdStereoInterface, DisplayIdTiledTopology,
-    DisplayInterfaceType, DisplayTechnology, InterfaceContentProtection, OperatingMode,
-    PhysicalOrientation, PowerSequencing, RotationCapability, ScanDirection, StereoSyncInterface,
-    StereoViewingMode, SubpixelLayout, TileBezelInfo, TileTopologyBehavior, ZeroPixelLocation,
+    AnalogInterfaceSubtype, BacklightType, DataEnableSettings, DisplayIdInterface,
+    DisplayIdTiledTopology, DisplayInterfaceType, DisplayTechnology, InterfaceColorDepths,
+    InterfaceContentProtection, LvdsAttributes, OperatingMode, PhysicalOrientation,
+    PowerSequencing, RotationCapability, ScanDirection, SpreadSpectrumType, SubpixelLayout,
+    TileBezelInfo, TileTopologyBehavior, ZeroPixelLocation,
 };
 pub use transfer::TransferPointEncoding;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -90,11 +94,17 @@ pub mod capabilities;
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use capabilities::ExtensionData;
 pub use capabilities::{
-    CvtAlgorithm, DisplayCapabilities, MAX_STATIC_WARNINGS, ModeSink, ModeSource, RefreshRate,
-    StaticContext, StaticDisplayCapabilities, StereoMode, SyncDefinition, TypeIxStereoMode,
-    VideoMode,
+    BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
+    DtdArea, EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings,
+    HdmiVic, TimingCode, Vic,
+};
+pub use capabilities::{
+    CvtAlgorithm, DisplayCapabilities, MAX_STATIC_WARNINGS, ModeSink, ModeSource, OrderMismatch,
+    OrderedSink, RefreshRate, StaticContext, StaticDisplayCapabilities, StereoMode, SyncDefinition,
+    TypeIxStereoMode, VideoMode,
 };
 pub use display_types::{
-    CustomColorSpaceEotfCombo, DisplayIdStereoInterfaceV2, DisplayInterfaceFeatures,
-    StereoTimingCode, StereoTimingCodeType, StereoTimingScopeV2,
+    CustomColorSpaceEotfCombo, DisplayIdStereoInterface, DisplayInterfaceFeatures,
+    DualInterfaceMirroring, StackedFrameViews, StereoEye, StereoTimingCode, StereoTimingCodeType,
+    StereoTimingScope, StereoViewingMethod,
 };

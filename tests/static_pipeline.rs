@@ -1,7 +1,7 @@
 use piaf::{
     EdidWarning, ExtensionLibrary, ExtensionTagRegistry, KnownExtensions, MAX_STATIC_WARNINGS,
-    ModeSink, ParsedEdid, RefreshRate, STANDARD_HANDLERS, StaticDisplayCapabilities,
-    capabilities_from_edid, capabilities_from_edid_static, parse_edid,
+    ParsedEdid, RefreshRate, STANDARD_HANDLERS, StaticDisplayCapabilities, capabilities_from_edid,
+    capabilities_from_edid_static, parse_edid,
 };
 
 fn load(path: &str) -> Vec<u8> {
@@ -121,23 +121,39 @@ fn test_static_mode_cap_exceeded() {
         caps.num_modes
     );
 
-    // At least every distinct mode a roomy run keeps beyond 4 is counted. VICs 2/3, 4/5, …
-    // repeat each other: a repeat of a dropped mode cannot be recognised and counts again.
+    // Every declaration a roomy run keeps beyond 4 is counted.
     let roomy: StaticDisplayCapabilities<64> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
     assert_eq!(roomy.modes_dropped(), 0);
-    assert!(usize::from(caps.modes_dropped()) >= roomy.num_modes - 4);
+    assert_eq!(usize::from(caps.modes_dropped()), roomy.num_modes - 4);
 }
 
 #[test]
-fn static_modes_dropped_counts_overflow_not_duplicates() {
+fn static_modes_dropped_counts_every_declaration_that_does_not_fit() {
     let mut caps = StaticDisplayCapabilities::<1>::default();
-    caps.push_mode(piaf::VideoMode::new(640, 480, 60u32, false));
-    caps.push_mode(piaf::VideoMode::new(640, 480, 60u32, false)); // duplicate: deduplicated
-    assert_eq!(caps.modes_dropped(), 0);
-    caps.push_mode(piaf::VideoMode::new(800, 600, 60u32, false)); // no room
-    caps.push_mode(piaf::VideoMode::new(1024, 768, 60u32, false));
-    assert_eq!((caps.num_modes, caps.modes_dropped()), (1, 2));
+    caps.insert_mode(
+        piaf::VideoMode::new(640, 480, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
+    // The same mode again is a declaration of its own: no room for it.
+    caps.insert_mode(
+        piaf::VideoMode::new(640, 480, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
+    assert_eq!(caps.modes_dropped(), 1);
+    caps.insert_mode(
+        piaf::VideoMode::new(800, 600, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
+    caps.insert_mode(
+        piaf::VideoMode::new(1024, 768, 60u32, false),
+        &piaf::ListOrder,
+    )
+    .unwrap();
+    assert_eq!((caps.num_modes, caps.modes_dropped()), (1, 3));
 }
 
 // ---------------------------------------------------------------------------
@@ -386,7 +402,7 @@ fn static_pipeline_keeps_parse_warnings() {
     assert_eq!(caps.warnings(), PARSE_THEN_BASE_WARNINGS);
 }
 
-// --- A DTD takes over a matching identity-only entry, as in the alloc pipeline ---
+// --- A DTD is kept beside other declarations of its mode, as in the alloc pipeline ---
 
 /// A 1920×1080 @ 60 Hz Detailed Timing Descriptor (148.5 MHz, CTA VIC 16 timing).
 const DTD_1080P60: [u8; 18] = [
@@ -413,11 +429,12 @@ fn static_1080p60_entries(bytes: &[u8]) -> Vec<piaf::VideoMode> {
         .collect()
 }
 
-/// The same mode list from both pipelines, compared in full (sorted by identity).
+/// The same mode list from both pipelines, compared in full and in order.
 #[test]
 fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
     // Its established and standard timings name the same modes (640×480, 800×600 and
-    // 1024×768 @ 60 Hz): each must be one mode, with its DMT timing, in both pipelines.
+    // 1024×768 @ 60 Hz): each is two declarations, each with its DMT timing, in both
+    // pipelines.
     let bytes = load("testdata/edge/lg_tv_sscr2_gsm.bin");
     let library = ExtensionLibrary::with_standard_handlers();
     let alloc_caps = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
@@ -425,11 +442,8 @@ fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
     let static_caps: StaticDisplayCapabilities<64> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
     assert_eq!(static_caps.modes_dropped(), 0);
-    let key = |m: &&piaf::VideoMode| (m.width, m.height, m.refresh_rate, m.is_interlaced());
-    let mut alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
-    let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
-    alloc_modes.sort_by_key(key);
-    static_modes.sort_by_key(key);
+    let alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let static_modes: Vec<_> = static_caps.iter_modes().collect();
     assert_eq!(alloc_modes, static_modes);
     for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
         let at_60: Vec<_> = alloc_modes
@@ -437,8 +451,8 @@ fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
             .filter(|m| (m.width, m.height) == (w, h))
             .filter(|m| m.refresh_rate.map(|r| r.rounded_hz()) == Some(60))
             .collect();
-        assert_eq!(at_60.len(), 1, "{w}x{h}");
-        assert!(at_60[0].pixel_clock_khz.is_some(), "{w}x{h}");
+        assert_eq!(at_60.len(), 2, "{w}x{h}");
+        assert!(at_60.iter().all(|m| m.pixel_clock_khz.is_some()), "{w}x{h}");
     }
 }
 
@@ -448,62 +462,80 @@ fn assert_same_modes_as_alloc(bytes: &[u8]) {
     let parsed = parse_edid(bytes, &ExtensionTagRegistry::new()).unwrap();
     let static_caps: StaticDisplayCapabilities<16> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
-    let key = |m: &&piaf::VideoMode| (m.width, m.height, m.refresh_rate, m.is_interlaced());
-    let mut alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
-    let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
-    alloc_modes.sort_by_key(key);
-    static_modes.sort_by_key(key);
+    assert_eq!(static_caps.modes_dropped(), 0);
+    let alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let static_modes: Vec<_> = static_caps.iter_modes().collect();
     assert_eq!(alloc_modes, static_modes);
 }
 
 #[test]
-fn static_base_dtd_takes_over_a_standard_timing() {
+fn static_keeps_a_base_dtd_beside_its_standard_timing() {
     let mut bytes = minimal_base_edid();
     bytes[0x26..0x28].copy_from_slice(&[209, 0xC0]); // standard timing 1920×1080 @ 60 Hz
     bytes[0x36..0x48].copy_from_slice(&DTD_1080P60);
     fix_checksums(&mut bytes);
 
     let entries = static_1080p60_entries(&bytes);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].pixel_clock_khz, Some(148_500));
-    assert_eq!(entries[0].h_front_porch, 88);
-    assert_eq!(
+    assert_eq!(entries.len(), 2);
+    assert!(matches!(
         entries[0].source,
-        Some(piaf::ModeSource::Dtd { block: 0, index: 0 })
+        Some(piaf::ModeSource::Standard { index: 0, .. })
+    ));
+    assert_eq!(entries[1].pixel_clock_khz, Some(148_500));
+    assert_eq!(entries[1].h_front_porch, 88);
+    assert_eq!(
+        entries[1].source,
+        Some(piaf::ModeSource::Dtd {
+            block: 0,
+            area: piaf::DtdArea::Descriptors,
+            index: 0
+        })
     );
     assert_same_modes_as_alloc(&bytes);
 }
 
 #[test]
-fn static_cta_dtd_takes_over_its_svd() {
+fn static_keeps_a_cta_dtd_beside_its_svd() {
     let mut bytes = edid_with_cea_vdb(&[16]); // VIC 16: 1920×1080 @ 60 Hz
     let dtd_offset = usize::from(bytes[130]);
     bytes[128 + dtd_offset..128 + dtd_offset + 18].copy_from_slice(&DTD_1080P60);
     fix_checksums(&mut bytes);
 
     let entries = static_1080p60_entries(&bytes);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].pixel_clock_khz, Some(148_500));
+    assert_eq!(entries.len(), 2);
     assert_eq!(
-        entries[0].source,
-        Some(piaf::ModeSource::Dtd { block: 1, index: 0 })
+        entries[0].source.and_then(|s| s.vic()).map(piaf::Vic::get),
+        Some(16)
+    );
+    assert_eq!(entries[1].pixel_clock_khz, Some(148_500));
+    assert_eq!(
+        entries[1].source,
+        Some(piaf::ModeSource::Dtd {
+            block: 1,
+            area: piaf::DtdArea::Descriptors,
+            index: 0
+        })
     );
     assert_same_modes_as_alloc(&bytes);
 }
 
 #[test]
-fn static_keeps_the_first_of_two_matching_dtds() {
+fn static_keeps_both_of_two_matching_dtds() {
     let mut bytes = minimal_base_edid();
     bytes[0x36..0x48].copy_from_slice(&DTD_1080P60);
     bytes[0x48..0x5A].copy_from_slice(&DTD_1080P60);
     fix_checksums(&mut bytes);
 
     let entries = static_1080p60_entries(&bytes);
-    assert_eq!(entries.len(), 1);
-    assert_eq!(
-        entries[0].source,
-        Some(piaf::ModeSource::Dtd { block: 0, index: 0 })
-    );
+    let dtd = |index| {
+        Some(piaf::ModeSource::Dtd {
+            block: 0,
+            area: piaf::DtdArea::Descriptors,
+            index,
+        })
+    };
+    let sources: Vec<_> = entries.iter().map(|m| m.source).collect();
+    assert_eq!(sources, [dtd(0), dtd(1)]);
 }
 
 #[test]
@@ -519,7 +551,11 @@ fn cta_dtd_index_counts_timing_descriptors_only() {
     assert_eq!(entries.len(), 1);
     assert_eq!(
         entries[0].source,
-        Some(piaf::ModeSource::Dtd { block: 1, index: 0 })
+        Some(piaf::ModeSource::Dtd {
+            block: 1,
+            area: piaf::DtdArea::Descriptors,
+            index: 0
+        })
     );
     assert_same_modes_as_alloc(&bytes);
 }
@@ -545,4 +581,109 @@ fn edid_warning_struct_variants_are_constructible_outside_piaf() {
         expected_height_mm: 323,
     });
     assert_eq!(caps.warnings().len(), 3);
+}
+
+/// Both pipelines keep the same list in every order and record its kind, on every test EDID:
+/// the presets and a caller's closure. Each order's list is also the address-ordered list
+/// sorted by it, so any order can be derived from `ListOrder`'s.
+#[test]
+fn both_pipelines_keep_the_same_list_in_every_order() {
+    use piaf::{
+        DecodeOptions, DetailOrder, EEdidOrder, ListOrder, ModeOrder,
+        capabilities_from_edid_static_with_options, capabilities_from_edid_with_options,
+        sort_modes,
+    };
+    let widest_first = |a: &piaf::VideoMode, b: &piaf::VideoMode| b.width.cmp(&a.width);
+    let orders: [&dyn ModeOrder; 4] = [&ListOrder, &EEdidOrder, &DetailOrder, &widest_first];
+    let paths = test_edids();
+
+    let library = ExtensionLibrary::with_standard_handlers();
+    let registry = ExtensionTagRegistry::new();
+    // How many EDIDs each order reorders: a check that the comparisons are not vacuous.
+    let mut reordered = [0usize; 4];
+    for path in &paths {
+        let bytes = std::fs::read(path).unwrap();
+        let parsed = parse_edid(&bytes, &library).unwrap();
+        let parsed_static = parse_edid(&bytes, &registry).unwrap();
+        let address = capabilities_from_edid(&parsed, &library).supported_modes;
+        for (i, &order) in orders.iter().enumerate() {
+            let options = DecodeOptions::new();
+            let alloc = capabilities_from_edid_with_options(&parsed, &library, options, order);
+            let fixed: StaticDisplayCapabilities<64> = capabilities_from_edid_static_with_options(
+                &parsed_static,
+                STANDARD_HANDLERS,
+                options,
+                order,
+            );
+            let kind = order.kind();
+            assert_eq!(fixed.modes_dropped(), 0, "{path:?}");
+            assert!(
+                fixed.iter_modes().eq(alloc.supported_modes.iter()),
+                "{path:?} {kind:?}"
+            );
+            assert_eq!((alloc.modes_order, fixed.modes_order()), (kind, kind));
+            let mut derived = address.clone();
+            sort_modes(&mut derived, order);
+            assert_eq!(derived, alloc.supported_modes, "{path:?} {kind:?}");
+            reordered[i] += usize::from(alloc.supported_modes != address);
+        }
+    }
+    assert_eq!(reordered[0], 0, "ListOrder keeps address order");
+    assert!(reordered[1..].iter().all(|&n| n > 0), "{reordered:?}");
+}
+
+/// Every EDID in `testdata/`, sorted by path.
+fn test_edids() -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = ["testdata/valid", "testdata/edge"]
+        .iter()
+        .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "bin"))
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 8, "{paths:?}");
+    paths
+}
+
+/// Both outputs group the same declarations into the same modes, on every test EDID: the
+/// same leaders, each with the same members, by `ExactTiming` and by a caller's closure. At
+/// least one EDID declares a mode twice, so the groups are not all of one.
+#[test]
+fn both_outputs_group_their_modes_alike() {
+    use piaf::{ExactTiming, ModeGroups, VideoMode};
+    // Each group as its leader and its members' sources, the declarations it holds.
+    fn summary<'a, I, S>(
+        groups: &ModeGroups<I, S>,
+    ) -> Vec<(VideoMode, Vec<Option<piaf::ModeSource>>)>
+    where
+        I: Iterator<Item = &'a VideoMode> + Clone,
+        S: AsRef<[piaf::GroupSlot]>,
+    {
+        groups
+            .iter()
+            .map(|g| (g.leader().clone(), g.members().map(|m| m.source).collect()))
+            .collect()
+    }
+    let same_size =
+        |a: &VideoMode, b: &VideoMode| ((a.width, a.height) != (b.width, b.height)).then_some(());
+    let library = ExtensionLibrary::with_standard_handlers();
+    let registry = ExtensionTagRegistry::new();
+    let mut shared = 0;
+    for path in test_edids() {
+        let bytes = std::fs::read(&path).unwrap();
+        let alloc = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
+        let parsed = parse_edid(&bytes, &registry).unwrap();
+        let fixed: StaticDisplayCapabilities<64> =
+            capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
+        let (a, f) = (
+            alloc.mode_groups(&ExactTiming),
+            fixed.mode_groups(&ExactTiming),
+        );
+        assert_eq!(summary(&a), summary(&f), "{path:?}");
+        assert_eq!((a.ungrouped(), f.ungrouped()), (0, 0));
+        shared += usize::from(a.len() < alloc.supported_modes.len());
+        let (a, f) = (alloc.mode_groups(&same_size), fixed.mode_groups(&same_size));
+        assert_eq!(summary(&a), summary(&f), "{path:?}");
+    }
+    assert!(shared > 0, "no test EDID declares a mode twice");
 }

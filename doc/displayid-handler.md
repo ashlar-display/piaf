@@ -159,7 +159,7 @@ are silently dropped.
 
 | `DisplayCapabilities` field | Source                                                                                                                     |
 |-----------------------------|----------------------------------------------------------------------------------------------------------------------------|
-| `power_sequencing`          | All 6 timing fields (T1–T6) decoded into a `PowerSequencing` struct; raw counts in 2 ms units; `None` if payload < 6 bytes |
+| `power_sequencing`          | T1 range, T2–T3 maximums and T4–T6 minimums decoded into a `PowerSequencing` (DisplayID 1.3 §4.10); `None` unless the payload is 6 bytes |
 
 **Transfer Characteristics Block** (tag `0x0E`) is decoded into the following
 `DisplayCapabilities` field (dynamic pipeline only):
@@ -178,14 +178,13 @@ be split evenly are silently skipped.
 
 | `DisplayCapabilities` field | Source                                                                                                                                                                                       |
 |-----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `display_id_interface`      | Interface type, spread-spectrum flag, lane count, min/max pixel clock (in 10 kHz units), and content protection type decoded into a `DisplayIdInterface` struct; `None` if payload < 7 bytes |
+| `display_id_interface`      | DisplayID 1.3 §4.12: interface type and links, version, colour depths per encoding, content protection, spread spectrum and the type dependent attributes, decoded into a `DisplayIdInterface`; `None` unless the payload is 10 bytes |
 
 **Stereo Display Interface Data Block** (tag `0x10`) is decoded into the following
 `DisplayCapabilities` field:
 
 | `DisplayCapabilities` field | Source                                                                                                                                                 |
 |-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `stereo_interface`          | Stereo viewing mode, 3D sync signal polarity, and glasses sync interface decoded into a `DisplayIdStereoInterface` struct; `None` if payload < 2 bytes |
 
 **Tiled Display Topology Data Block** (tag `0x12`) is decoded into the following
 `DisplayCapabilities` field:
@@ -327,6 +326,44 @@ Types I and II), allowing higher precision up to ~4194 MHz.
 Null descriptors (pixel clock = 0) advance the cursor without emitting a mode. The descriptor
 size (14 or 17) is determined by byte 2 bit 22.
 
+## Preferred bits
+
+A DisplayID timing can declare itself preferred. The handler records the `ModeSource` of
+each timing whose preferred bit is set in `displayid_preferred` (display-types'
+`SourceList`, capacity 8, address order, overflow counted in `dropped()`): in
+`DisplayCapabilities` and in `StaticDisplayCapabilities`, in every build. A source is
+recorded whether or not the timing gave a mode (an undecodable descriptor, or one a full
+static mode list dropped), so a lookup of it in the mode list can find nothing. It records
+what the sink declares and does not choose a timing for `preferred_timing`.
+
+| Timing                         | Bit                                                   | Standard                    |
+|--------------------------------|-------------------------------------------------------|-----------------------------|
+| Type I                         | byte 3 bit 7                                          | DisplayID 1.3 §4.4.1        |
+| Type II                        | byte 3 bit 7                                          | DisplayID 1.3 §4.4.2        |
+| Type III, Type V (short)       | byte 0 bit 7                                          | DisplayID 1.3 §4.4.3, §4.4.5 |
+| Type VI                        | byte 2 bit 7, above the 22-bit pixel clock            | DisplayID 1.3 §4.4.6        |
+| Type VII, block revision 0, 1  | byte 3 bit 7                                          | DisplayID 2.1a §4.3.1       |
+
+Type VII from revision 2 has no preferred bit there: byte 3 bit 7 is "YCC 420 Support", which
+sets `y420`. The coded types (IV, VIII, IX, X and the 1.3 VESA and CEA timing blocks) have none.
+A descriptor the decoder skips as padding is not recorded: a Type I or VII clock of zero, a
+Type VI clock field of zero. A descriptor without an EDID block number has no source and is not
+recorded.
+
+Four settings (`DecodeOptions`) give the other implementations' readings, each defaulting to
+the standard's or the majority's:
+- `displayid_type_i_bit_7` (`Ycbcr420FromRevision2`): edid-decode reads Type I's bit as 4:2:0
+  from block revision 2, which DisplayID 1.3 does not define.
+- `displayid_short_preferred` (`Ignore`): NVIDIA ignores the bit of Types III and V.
+- `displayid_type_vii_bit_7` (`AlwaysPreferred`): Linux reads a section's Type VII bit as
+  preferred in every revision, and then no `y420`.
+- `t7vtdb_bit_7` (`Preferred`, `Ycbcr420AboveMinimumPixelClock`): the Type VII descriptor of a
+  CTA-861 T7VTDB, in a CTA extension or a DisplayID CTA block (`81h`), whose bit edid-decode
+  reads as 4:2:0 (the default, and `y420` is set), NVIDIA as 4:2:0 only above a pixel clock of
+  590,000 kHz (`Ycbcr420AboveMinimumPixelClock`; at or below it, neither 4:2:0 nor preferred),
+  and libdisplay-info as preferred (the source is then recorded, with no `y420`). The T7VTDB's
+  source is `DisplayId { container: CtaDataBlock, .. }`.
+
 ## Warnings
 
 | Variant                                               | Meaning                                                                                                                                                                                    |
@@ -335,6 +372,8 @@ size (14 or 17) is determined by byte 2 bit 22.
 | `DisplayIdExtensionCountMismatch { declared, found }` | The extension count in the first fragment's header does not match the number of continuation blocks actually present. Processing continues with whatever fragments are available.          |
 | `DisplayIdChecksumMismatch`                           | The DisplayID section checksum byte does not make `block[1..=5+N]` sum to zero mod 256. Processing continues with whatever data is present in the fragment.                                |
 | `DisplayIdSectionBytesOutOfRange(u8)`                 | The `section_byte_count` field (byte 2) is larger than 121, placing the checksum byte outside the 128-byte extension block. The section is still parsed using the clamped available bytes. |
+| `DisplayIdBlockLength { tag, length, expected }` | A data block's payload is not the length its contents need. A fixed-length block (Interface Power Sequencing `0x0D`: 6 bytes; Display Interface `0x0F`: 10 bytes) or a Stereo Display Interface block too short for its method's parameters is skipped; a Stereo Display Interface block whose timing-code lists run past its end keeps the codes before that. |
+| `DisplayIdBlockRevision { tag, revision, expected }` | A Stereo Display Interface block's revision (bits 2:0) is not 1 (`0x10`) or 0 (`0x27`). The block is decoded anyway. |
 
 ## Fragment layout reference
 

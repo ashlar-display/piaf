@@ -1,8 +1,8 @@
 use crate::model::capabilities::{ModeSink, RefreshRate, StereoMode, SyncDefinition, VideoMode};
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
-    DecodeEnv, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, FieldRule, InterlaceDecoding,
-    InterlaceReading, InterlacedRateHalfLine, Scan,
+    DecodeEnv, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DisplayIdTypeIBit7, FieldRule,
+    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan,
 };
 
 /// An interlaced DisplayID detailed timing's vertical values, as one reading of the stored
@@ -244,9 +244,9 @@ fn decode_vertical(
 
 /// Decodes one 20-byte Type I Video Timing descriptor and pushes a mode to `sink`.
 ///
-/// Type I is "superseded by Type VII" (DisplayID 1.x §4.4.2 / 2.x §4.5.7) and shares
-/// Type VII's wire layout exactly except for the pixel-clock unit: Type I uses 10 kHz
-/// steps, Type VII uses 1 kHz. Every multi-byte field stores `value − 1` (the wire
+/// Type I (DisplayID 1.3 §4.4.1) shares Type VII's wire layout except for the pixel
+/// clock bytes, as DisplayID 2.1a §4.3.1 says of Type VII: Type I uses 10 kHz steps,
+/// Type VII 1 kHz. Every multi-byte field stores `value − 1` (the wire
 /// encoding can't represent the all-zero descriptor as a valid mode, so DisplayID
 /// reserves the all-zero state and shifts everything else down by one).
 ///
@@ -270,12 +270,37 @@ fn decode_vertical(
 ///
 /// Null descriptors (pixel clock = 0 raw, i.e. encoded value 1) are silently skipped;
 /// degenerate total sizes (h_active = 0 after the −1 offset, etc.) are skipped.
-/// Stereo, aspect ratio, and preferred bits (byte 3) are not yet surfaced.
-pub(super) fn decode_type_i_descriptor(d: &[u8; 20], sink: &mut dyn ModeSink, env: DecodeEnv) {
+/// Stereo and aspect ratio (byte 3) are not yet surfaced. The preferred bit is recorded by
+/// the dispatcher, from the descriptor's bytes.
+///
+/// `revision` is the data block's revision byte: under
+/// [`DisplayIdTypeIBit7::Ycbcr420FromRevision2`] a bit 7 set from revision 2 sets `y420`.
+pub(super) fn decode_type_i_descriptor(
+    d: &[u8; 20],
+    revision: u8,
+    sink: &mut dyn ModeSink,
+    env: DecodeEnv,
+) {
     let mode = decode_type_1_7_descriptor_body(d, 10, 1, env, &mut |w| sink.push_warning(w));
     if let Some(mode) = mode {
-        sink.push_mode(mode);
+        if type_i_bit_7_is_ycbcr420(revision, env) && type_i_vii_bit_7(d) {
+            sink.push_mode(mode.with_y420(true));
+        } else {
+            sink.push_mode(mode);
+        }
     }
+}
+
+/// The first Type I block revision DisplayID 1.3 does not define (it defines 0 and 1), from
+/// which edid-decode reads bit 7 as YCbCr 4:2:0 support, as in Type VII's revision 2.
+const TYPE_I_FIRST_UNDEFINED_REVISION: u8 = 2;
+
+/// Whether a Type I descriptor's byte 3 bit 7 is read as YCbCr 4:2:0 support, not as
+/// preferred: under [`DisplayIdTypeIBit7::Ycbcr420FromRevision2`], in a block of revision 2
+/// or later.
+pub(super) fn type_i_bit_7_is_ycbcr420(revision: u8, env: DecodeEnv) -> bool {
+    env.options.displayid_type_i_bit_7 == DisplayIdTypeIBit7::Ycbcr420FromRevision2
+        && revision >= TYPE_I_FIRST_UNDEFINED_REVISION
 }
 
 /// Shared body decoder for Type I (10 kHz pixel-clock unit) and Type VII (1 kHz).
@@ -359,7 +384,7 @@ fn decode_type_1_7_descriptor_body(
 
 /// Decodes one 11-byte Type II Video Timing descriptor and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 1.x §4.4.2):
+/// Descriptor layout (DisplayID 1.3 §4.4.2):
 /// - Bytes 0–2: Pixel clock in 10 kHz units (little-endian 24-bit; `actual = (raw + 1) × 10 000 Hz`)
 /// - Byte 3:    Flags: [7]=preferred, [6:5]=stereo, [4]=interlaced, [3]=HS polarity (+), [2]=VS polarity (+)
 /// - Byte 4:    H-active bits 7:0  (9-bit mantissa, 8-pixel granule; `h = 8 + 8 × mantissa`)
@@ -447,9 +472,9 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink, e
 
 /// Decodes one 20-byte Type VII Detailed Timing descriptor body and returns the mode.
 ///
-/// `d` is the bare descriptor — the 2-byte CTA wrapper that prefixes a T7VTDB
-/// (`Block_Rev` / `T7Y420` / `T7HSP` / `T7VSP`) is **not** included; callers operating on
-/// a CTA T7VTDB must pass `&block_data[2..22]`.
+/// `d` is the bare descriptor: a T7VTDB's revision byte is **not** included; callers
+/// operating on a CTA T7VTDB pass the 20 bytes after it (`&block_data[1..=20]`, the
+/// extended tag stripped).
 ///
 /// Type VII shares its byte layout with Type I (DisplayID 1.x `0x03`); the only
 /// difference is the pixel-clock unit (Type VII = 1 kHz, Type I = 10 kHz). Decoding
@@ -460,9 +485,11 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink, e
 /// Returns `None` for null descriptors (raw pixel clock = 0), zero-sized active/blank
 /// fields, or geometry whose reduced refresh rate doesn't fit in [`RefreshRate`].
 ///
-/// `revision` is the DisplayID block revision byte. When `revision >= 2`, byte 3 bit 7
-/// is decoded as `y420` (YCbCr 4:2:0 only). Pass `0` for CTA T7VTDB contexts where
-/// Y420 is carried at the block level rather than in the descriptor.
+/// `revision` is the block revision, bits 2:0 of the block's second byte. When
+/// `revision >= 2`, byte 3 bit 7 is decoded as `y420`: explicit YCbCr 4:2:0 support for the
+/// timing, in addition to its other encodings, not 4:2:0 only. Below that, the bit is the
+/// preferred bit and the caller reads it. A T7VTDB's own revision does not pick the reading,
+/// so it passes the revision its `t7vtdb_bit_7` setting names.
 pub(crate) fn decode_type_vii_descriptor_to_mode(
     d: &[u8; 20],
     revision: u8,
@@ -470,11 +497,45 @@ pub(crate) fn decode_type_vii_descriptor_to_mode(
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<VideoMode> {
     let mode = decode_type_1_7_descriptor_body(d, 1, 7, env, warn)?;
-    if revision >= 2 && (d[3] & 0x80) != 0 {
+    if type_vii_bit_7_is_ycbcr420(revision) && type_i_vii_bit_7(d) {
         Some(mode.with_y420(true))
     } else {
         Some(mode)
     }
+}
+
+// The layout both descriptors share, and the one decoder reads (DisplayID 1.3 §4.4.1, the
+// Type I Detailed Timing Descriptor, Table 4-18 as the document's body numbers it; DisplayID
+// 2.1a §4.3.1, Table 4-18).
+
+/// The bytes of a Type I or Type VII descriptor's pixel clock: all zero is padding, which
+/// the decoder skips.
+const TYPE_I_VII_CLOCK_BYTES: usize = 3;
+/// The options byte of a Type I or Type VII descriptor.
+const TYPE_I_VII_OPTIONS_BYTE: usize = 3;
+/// Bit 7 of the options byte: "Preferred 'Detailed' Timing" in Type I and in Type VII block
+/// revisions 0 and 1, "YCC 420 Support" from Type VII revision 2.
+const TYPE_I_VII_BIT_7: u8 = 0x80;
+/// The block revision from which Type VII's bit 7 is "YCC 420 Support", where before it is
+/// "Preferred Detailed Timing" (DisplayID 2.1a §4.3.1, Table 4-18).
+pub(crate) const TYPE_VII_YCC420_FIRST_REVISION: u8 = 2;
+
+/// Whether a Type I or Type VII descriptor is padding: its pixel clock is all zero. The
+/// decoder skips it, and its bit 7 is not read.
+pub(crate) fn type_i_vii_is_padding(d: &[u8; 20]) -> bool {
+    d[..TYPE_I_VII_CLOCK_BYTES] == [0; TYPE_I_VII_CLOCK_BYTES]
+}
+
+/// Whether bit 7 of a Type I or Type VII descriptor's options byte is set, whatever it means
+/// in the block's revision.
+pub(crate) fn type_i_vii_bit_7(d: &[u8; 20]) -> bool {
+    d[TYPE_I_VII_OPTIONS_BYTE] & TYPE_I_VII_BIT_7 != 0
+}
+
+/// Whether a Type VII block of `revision` reads bit 7 as YCbCr 4:2:0 support and not as
+/// preferred.
+pub(crate) const fn type_vii_bit_7_is_ycbcr420(revision: u8) -> bool {
+    revision >= TYPE_VII_YCC420_FIRST_REVISION
 }
 
 /// Decodes one Type VII descriptor and pushes the resulting mode to `sink`.
@@ -495,9 +556,28 @@ pub(super) fn decode_type_vii_descriptor(
     }
 }
 
+/// A Type VI descriptor's first three bytes, little-endian: its pixel clock and two flags
+/// (DisplayID 1.3 §4.4.6, the Type VI Detailed Timing Descriptor, Table 4-28).
+fn type_vi_first_three_bytes(d: &[u8]) -> u32 {
+    (d[0] as u32) | ((d[1] as u32) << 8) | ((d[2] as u32) << 16)
+}
+
+/// The pixel clock of a Type VI descriptor, in kHz: bits 21:0 of its first three bytes.
+const TYPE_VI_CLOCK_MASK: u32 = 0x003F_FFFF;
+/// Bit 22 of a Type VI descriptor's first three bytes: "aspect ratio and size present", three
+/// more bytes (17 in all, not 14). Bit 23 is the preferred bit.
+const TYPE_VI_ASPECT_PRESENT_BIT: u32 = 1 << 22;
+
+/// Whether a Type VI descriptor (at least 14 bytes) is padding: its pixel clock, the 22 bits
+/// of its first three bytes without the two flags above them, is zero. The decoder skips it,
+/// and its preferred bit is not read.
+pub(super) fn type_vi_is_padding(d: &[u8]) -> bool {
+    type_vi_first_three_bytes(d) & TYPE_VI_CLOCK_MASK == 0
+}
+
 /// Decodes one Type VI Video Timing descriptor from `d` and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 1.x §4.7):
+/// Descriptor layout (DisplayID 1.3 §4.4.6):
 /// - Bytes 0–2:  Pixel clock in 1 kHz steps (22-bit LE, bits 21:0); bit 22 = aspect/size
 ///   present (bytes 14–16 included); bit 23 = preferred timing
 /// - Bytes 3–4:  H-active pixels: bits 14:0 (15-bit); bit 15 = H-sync polarity (1=positive)
@@ -522,9 +602,9 @@ pub(super) fn decode_type_vi_descriptor(
         return 0;
     }
 
-    let raw = (d[0] as u32) | ((d[1] as u32) << 8) | ((d[2] as u32) << 16);
-    let pixel_clock_khz = raw & 0x003F_FFFF; // bits 21:0
-    let has_aspect = (raw >> 22) & 1 != 0;
+    let raw = type_vi_first_three_bytes(d);
+    let pixel_clock_khz = raw & TYPE_VI_CLOCK_MASK;
+    let has_aspect = raw & TYPE_VI_ASPECT_PRESENT_BIT != 0;
     let descriptor_size = if has_aspect { 17 } else { 14 };
 
     if pixel_clock_khz == 0 {
@@ -673,7 +753,7 @@ mod tests {
         // h_total = 2200, v_total = 1125 → 148500000 / (2200 * 1125) ≈ 60 Hz
         let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.width, 1920);
@@ -687,7 +767,7 @@ mod tests {
     fn test_type_i_null_descriptor_skipped() {
         let null_descriptor = [0u8; 20];
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&null_descriptor, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&null_descriptor, 0, &mut caps, DecodeEnv::default());
         assert!(caps.supported_modes.is_empty());
     }
 
@@ -699,7 +779,7 @@ mod tests {
         d[9] |= 0x80; // HSP = positive (H FP word bit 15)
         d[17] |= 0x80; // VSP = positive (V FP word bit 15)
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(caps.supported_modes.len(), 1);
         assert_eq!(
             caps.supported_modes[0].sync,
@@ -718,7 +798,7 @@ mod tests {
         // Polarity bits clear → both negative.
         let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let mut caps = DisplayCapabilities::default();
-        decode_type_i_descriptor(&d, &mut caps, DecodeEnv::default());
+        decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(
             caps.supported_modes[0].sync,
             Some(SyncDefinition::DigitalSeparate {
@@ -1061,6 +1141,7 @@ mod tests {
         fn push_mode(&mut self, mode: VideoMode) {
             self.modes.push(mode);
         }
+        fn push_displayid_preferred(&mut self, _: crate::model::capabilities::ModeSource) {}
         fn push_warning(&mut self, w: EdidWarning) {
             self.warnings.push(w);
         }
@@ -1094,7 +1175,7 @@ mod tests {
 
     fn type_i(d: &[u8; 20], env: DecodeEnv) -> (VideoMode, Vec<EdidWarning>) {
         let mut sink = Collect::default();
-        decode_type_i_descriptor(d, &mut sink, env);
+        decode_type_i_descriptor(d, 0, &mut sink, env);
         (sink.modes.remove(0), sink.warnings)
     }
 

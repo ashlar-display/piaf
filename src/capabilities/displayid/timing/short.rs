@@ -19,7 +19,7 @@ fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
 
 /// Decodes one 3-byte Type III Short Video Timing descriptor and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 1.x §4.4.4):
+/// Descriptor layout (DisplayID 1.3 §4.4.3):
 /// - Byte 0:  Bit 7 = preferred; bits 6:4 = CVT algorithm (0=standard, 1=reduced blanking);
 ///   bits 3:0 = aspect ratio code (see table below)
 /// - Byte 1:  Horizontal active = `(byte + 1) × 8` pixels
@@ -95,7 +95,7 @@ pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, e
 
 /// Decodes one 7-byte Type V Short Video Timing descriptor and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 1.x §4.6):
+/// Descriptor layout (DisplayID 1.3 §4.4.5):
 /// - Byte 0:    Options:
 ///   - bits 2:0 = CVT algorithm (0 = CVT, 1 = CVT-RB, 2 = CVT-R2)
 ///   - bit  3   = NTSC × (1000/1001) refresh supported
@@ -131,7 +131,7 @@ pub(super) fn decode_type_v_descriptor(d: &[u8; 7], sink: &mut dyn ModeSink) {
 
 /// Decodes one 6-byte Type IX Formula-Based Timing descriptor and pushes a mode to `sink`.
 ///
-/// Descriptor layout (DisplayID 2.x §4.5.9, "Video Timing Mode Type 9 — Formula-based"):
+/// Descriptor layout (DisplayID 2.1a §4.3.3, Type IX Timing):
 /// - Byte 0:    Options:
 ///   - bits 2:0 = CVT algorithm (0 = CVT, 1 = CVT-RB v1, 2 = CVT-R2; 3–7 = reserved)
 ///   - bit  3   = NTSC × (1000/1001) refresh supported
