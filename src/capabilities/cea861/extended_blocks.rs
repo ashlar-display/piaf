@@ -471,9 +471,10 @@ pub(super) fn parse_t7vtdb(
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<T7VtdbBlock> {
     let (revision, descriptor) = t7vtdb_descriptor(block_data)?;
-    // The block has no DisplayID revision: `Ycbcr420` decodes the descriptor as revision 2,
-    // where bit 7 is 4:2:0 support, as edid-decode does; `Preferred` as revision 0, where it
-    // is not.
+    // The block's own revision (bits 2:0 of its first byte) does not pick the reading of bit
+    // 7: `Ycbcr420` decodes the descriptor as revision 2, where bit 7 is 4:2:0 support, as
+    // edid-decode does whatever the block's revision says (it only warns on a mismatch);
+    // `Preferred` as revision 0, where it is not.
     let descriptor_revision = match env.options.t7vtdb_bit_7 {
         T7vtdbBit7::Ycbcr420 | T7vtdbBit7::Ycbcr420AboveMinimumPixelClock => {
             TYPE_VII_YCC420_FIRST_REVISION

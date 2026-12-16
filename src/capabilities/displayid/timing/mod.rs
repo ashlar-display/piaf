@@ -28,8 +28,9 @@ pub(crate) use detailed::{
 };
 
 /// The block revision's bits in a DisplayID data block's second byte, "Block Revision and
-/// Other Data": bits 2:0 (VESA DisplayID 1.3 Table 4-17 for Type I; DisplayID 2.1a
-/// Table 4-17 for Type VII, whose bit 3 is the DSC pass-through flag from revision 1). The
+/// Other Data": bits 2:0 (VESA DisplayID 1.3 for Type I, its Type I 'Detailed' Timing Data
+/// Block, Table 4-17 as the document's body numbers it; DisplayID 2.1a Table 4-17 for Type
+/// VII, whose bit 3 is the DSC pass-through flag from revision 1). The
 /// bits above belong to other fields, so a revision is compared only after masking.
 const BLOCK_REVISION_MASK: u8 = 0x07;
 

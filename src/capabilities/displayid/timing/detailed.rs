@@ -291,7 +291,8 @@ pub(super) fn decode_type_i_descriptor(
     }
 }
 
-/// Type I's options byte (DisplayID 1.3 §4.4.1, Table 4-24).
+/// Type I's options byte (DisplayID 1.3 §4.4.1, the Type I Detailed Timing Descriptor,
+/// Table 4-18 as the document's body numbers it).
 const TYPE_I_OPTIONS_BYTE: usize = 3;
 /// Bit 7 of Type I's options byte: "Preferred 'Detailed' Timing".
 const TYPE_I_BIT_7: u8 = 0x80;
@@ -492,8 +493,8 @@ pub(super) fn decode_type_ii_descriptor(d: &[u8; 11], sink: &mut dyn ModeSink, e
 /// `revision` is the block revision, bits 2:0 of the block's second byte. When
 /// `revision >= 2`, byte 3 bit 7 is decoded as `y420`: explicit YCbCr 4:2:0 support for the
 /// timing, in addition to its other encodings, not 4:2:0 only. Below that, the bit is the
-/// preferred bit and the caller reads it. A T7VTDB, which has no DisplayID revision of its
-/// own, passes the revision its `t7vtdb_bit_7` setting names.
+/// preferred bit and the caller reads it. A T7VTDB's own revision does not pick the reading,
+/// so it passes the revision its `t7vtdb_bit_7` setting names.
 pub(crate) fn decode_type_vii_descriptor_to_mode(
     d: &[u8; 20],
     revision: u8,

@@ -103,7 +103,8 @@ the revision byte), which DisplayID tells sources to accommodate, is read for it
 as edid-decode reads it (`:2656`); libdisplay-info (`cta.c:1949`) and NVIDIA (`:2068`) take
 M = 0 only. Pixel clock in kHz (24-bit LE); 16-bit H/V fields. Byte 3 bit 7 of the descriptor is
 "YCC 420 Support" from DisplayID block revision 2 (§4.3.1, Table 4-18) and "Preferred Detailed
-Timing" below it; the CTA block carries no such revision, and the implementations disagree:
+Timing" below it; the CTA block's own revision (bits 2:0 of its first byte) does not say
+which, and the implementations disagree:
 edid-decode (`parse-cta-block.cpp:2662`, decoding with revision 2) reads 4:2:0, NVIDIA
 (`nvt_edidext_861.c:4006`) reads 4:2:0 only above a pixel clock of 590,000 kHz, libdisplay-info
 (`cta.c:1956`, `:1975`) preferred. piaf reads 4:2:0 and sets the mode's `y420`; the

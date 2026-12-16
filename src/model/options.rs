@@ -843,8 +843,8 @@ pub enum DisplayIdTypeViiBit7 {
 
 /// How byte 3 bit 7 of the Type VII descriptor in a CTA-861 Type VII Video Timing Data Block
 /// (extended tag `22h`) is read. The descriptor is DisplayID 2.1a §4.3.1's, where the bit is
-/// "YCC 420 Support" from block revision 2 (Table 4-18); a CTA data block carries no
-/// DisplayID revision of its own for it.
+/// "YCC 420 Support" from block revision 2 (Table 4-18); the CTA data block's own revision
+/// (bits 2:0 of its first byte) does not pick the reading, so the implementations differ.
 ///
 /// A setting: it never warns. It applies to the block in a CTA-861 extension and in a
 /// DisplayID CTA block (`81h`) alike; a DisplayID section's Type VII has
@@ -870,8 +870,8 @@ pub enum T7vtdbBit7 {
     /// `:4128`), which piaf keeps as the block's own fields, not on a mode.
     Ycbcr420AboveMinimumPixelClock,
     /// Preferred: the block's source is recorded as preferred and the mode sets no `y420`,
-    /// as libdisplay-info reads it (`548330bca9bd`, `lib/cta.c:1956` and `:1975`, with
-    /// `lib/displayid.c:166`).
+    /// as libdisplay-info reads it (`548330bca9bd`, `cta.c:1956` and `:1975`, with
+    /// `displayid.c:166`).
     Preferred,
 }
 

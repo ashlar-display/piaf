@@ -1577,7 +1577,7 @@ mod static_tests {
         bytes
     }
 
-    /// A Type I or Type VII descriptor (DisplayID 1.3 Table 4-24, 2.1a Table 4-18): a raw
+    /// A Type I or Type VII descriptor (DisplayID 1.3 Table 4-18, 2.1a Table 4-18): a raw
     /// pixel clock, 1920×1080 with its blanking, and `options` in byte 3.
     fn detailed_20(raw_clock: u32, options: u8) -> [u8; 20] {
         let mut d = [0u8; 20];
@@ -2008,7 +2008,8 @@ mod static_tests {
 
     /// The block revision is bits 2:0 of a data block's second byte; the bits above are other
     /// fields (DisplayID 2.1a Table 4-17: bit 3 is Type VII's DSC pass-through flag from
-    /// revision 1; DisplayID 1.3 Table 4-17: bits 7:3 of Type I's are reserved). A Type VII in
+    /// revision 1; DisplayID 1.3's Type I Detailed Timing Data Block, Table 4-17: bits 7:3 of
+    /// Type I's are reserved). A Type VII in
     /// revision 1, with or without DSC pass-through, is preferred with no `y420`; in revision 2
     /// with it, 4:2:0. A Type I with reserved bits set is revision 0 under
     /// `Ycbcr420FromRevision2`.
