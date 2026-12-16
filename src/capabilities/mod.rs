@@ -515,6 +515,9 @@ fn declares_cvt_reduced_blanking(descriptor: &[u8]) -> bool {
         && descriptor[15] & 0x10 != 0
 }
 
+/// The VIC of 1080i50 with 1250 lines, whose fields have equal blanking.
+const VIC_39: u8 = 39;
+
 fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
     // As the CTA decoder reads it.
     let Some(collection) = cea861::data_block_collection(ext) else {
@@ -534,9 +537,12 @@ fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
             break;
         }
         if tag == 0x02
-            && collection[i..i + length]
-                .iter()
-                .any(|&svd| svd == 0x27 || svd == 0xA7)
+            && collection[i..i + length].iter().any(|&svd| {
+                matches!(
+                    cea861::SvdByte::from_byte(svd),
+                    cea861::SvdByte::Vic { vic: VIC_39, .. }
+                )
+            })
         {
             return true;
         }
@@ -1398,8 +1404,8 @@ mod static_tests {
         bytes[0x12] = 1; // EDID 1.x; manufacturer ID all zero (invalid)
         bytes[126] = 1;
         let ext = &mut bytes[128..256];
-        // The data block collection is bytes 4–9: a VDB with `80h FFh` (read as VIC 255,
-        // which the table does not list), then an Audio Data Block header claiming 8 bytes
+        // The data block collection is bytes 4–9: a VDB with the reserved bytes `80h` and
+        // `FFh`, which name no timing, then an Audio Data Block header claiming 8 bytes
         // where 2 are left.
         ext[..4].copy_from_slice(&[0x02, 0x03, 10, 0]);
         ext[4..8].copy_from_slice(&[(2 << 5) | 2, 0x80, 0xFF, (1 << 5) | 8]);
@@ -1409,12 +1415,12 @@ mod static_tests {
         }
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
 
-        let unknown_vic = EdidWarning::UnknownTimingCode {
-            code: crate::model::capabilities::TimingCode::Vic(Vic::new(255)),
+        let unknown = |index, vic| EdidWarning::UnknownTimingCode {
+            code: crate::model::capabilities::TimingCode::Vic(Vic::new(vic)),
             mode_source: Some(ModeSource::Svd {
                 block: 1,
-                index: 0,
-                vic: Vic::new(255),
+                index,
+                vic: Vic::new(vic),
             }),
         };
         let expected = [
@@ -1423,7 +1429,8 @@ mod static_tests {
                 actual: 257,
             },
             EdidWarning::InvalidManufacturerId,
-            unknown_vic,
+            unknown(0, 128),
+            unknown(1, 255),
             EdidWarning::MalformedDataBlock,
         ];
         let caps = capabilities_from_edid_static::<8, _>(&parsed, STANDARD_HANDLERS);
@@ -3090,8 +3097,8 @@ mod facts_tests {
     }
 
     /// The VIC pre-count takes every CTA-861 extension, and nothing from a DisplayID
-    /// extension's CTA block: block 1 has a Video Data Block with VICs 16 and 4 (the second
-    /// behind a 00h prefix byte, read as one SVD) and a YCbCr 4:2:0 Video Data Block with VICs
+    /// extension's CTA block: block 1 has a Video Data Block with VICs 16 and 4 and the reserved
+    /// byte 00h between them, which is an SVD too, and a YCbCr 4:2:0 Video Data Block with VICs
     /// 96 and 97; block 2 is DisplayID with a CTA block holding VIC 1; block 3 has DTD offset
     /// 0, so its collection runs to the end of the block, with VIC 2.
     #[test]
@@ -3113,7 +3120,7 @@ mod facts_tests {
         }
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
         let facts = edid_facts(&parsed);
-        assert_eq!(facts.cta_extension_svds, 3);
+        assert_eq!(facts.cta_extension_svds, 4);
         let y420 = if cfg!(any(feature = "alloc", feature = "std")) {
             2
         } else {

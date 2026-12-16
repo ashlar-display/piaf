@@ -25,7 +25,7 @@ pub use extended_blocks::{
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use hdmi_vsdb::{HdmiVsdb, HdmiVsdbFlags};
 
-pub(crate) use display_types::cea861::vic_to_mode;
+pub(crate) use display_types::cea861::{SvdByte, vic_to_mode};
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::capabilities::base::timings::decode_dtd_slot;
@@ -354,11 +354,19 @@ fn t7vtdb_sources(
     )
 }
 
-/// Decodes a CTA-861 Video Data Block (`tag = 0x02`): a sequence of Short Video Descriptors.
+/// The VIC and native flag one Short Video Descriptor declares, read as [`SvdByte`] does.
 ///
-/// Standard SVD: 1 byte; bits 6:0 = VIC (1–127), bit 7 = native flag.
-/// Extended SVD (CTA-861-G+): if bits 6:0 == 0, the *next* byte is the full VIC number
-/// (128–255); bit 7 of the first byte = native flag.
+/// A reserved byte is kept as itself, not native: no VIC table lists it, so it holds its
+/// place in the list and is reported as a code that names no timing.
+fn read_svd(byte: u8) -> (u8, bool) {
+    match SvdByte::from_byte(byte) {
+        SvdByte::Vic { vic, native } => (vic, native),
+        SvdByte::Reserved(byte) => (byte, false),
+    }
+}
+
+/// Decodes a CTA-861 Video Data Block (`tag = 0x02`): a sequence of Short Video Descriptors,
+/// one byte each.
 ///
 /// Each mode's source is [`ModeSource::Svd`], its `index` the SVD's position in
 /// `cea_caps.vics`; no source without a `block`, or past position 255.
@@ -371,27 +379,8 @@ fn handle_video_data_block(
     caps: &mut DisplayCapabilities,
     cea_caps: &mut Cea861Capabilities,
 ) {
-    let mut j = 0;
-    while j < block_data.len() {
-        let b = block_data[j];
-        let native = (b & 0x80) != 0;
-        let vic_low = b & 0x7F;
-
-        let vic = if vic_low == 0 {
-            // Extended SVD — consume one more byte.
-            j += 1;
-            match block_data.get(j).copied() {
-                Some(0) | None => {
-                    j += 1;
-                    continue; // VIC 0 reserved
-                }
-                Some(v) => v,
-            }
-        } else {
-            vic_low
-        };
-        j += 1;
-
+    for &byte in block_data {
+        let (vic, native) = read_svd(byte);
         let index = start.svds + vics.svds;
         let source = cta_vic_source(block, index, vic, |block, index, vic| ModeSource::Svd {
             block,
@@ -607,25 +596,8 @@ pub(crate) fn cea861_collection_into_sink(
 
         if tag == 0x02 {
             // Video Data Block: Short Video Descriptors.
-            let mut j = 0;
-            while j < block_data.len() {
-                let b = block_data[j];
-                let vic_low = b & 0x7F;
-
-                let vic = if vic_low == 0 {
-                    j += 1;
-                    match block_data.get(j).copied() {
-                        Some(0) | None => {
-                            j += 1;
-                            continue;
-                        }
-                        Some(v) => v,
-                    }
-                } else {
-                    vic_low
-                };
-                j += 1;
-
+            for &byte in block_data {
+                let (vic, _) = read_svd(byte);
                 let index = start.svds + counts.svds;
                 let source = cta_vic_source(block, index, vic, |block, index, vic| {
                     ModeSource::Svd { block, index, vic }
@@ -954,21 +926,32 @@ mod tests {
     }
 
     #[test]
-    fn test_svd_byte_0x80_is_skipped() {
-        // A standard SVD byte uses bit 7 as the native flag and bits 6-0 as the
-        // VIC number. Byte 0x80 → native=true, vic=0. VIC 0 is reserved and must
-        // be skipped: it should not appear in vics and must not produce a mode.
+    fn test_reserved_svd_bytes_keep_their_place() {
+        // 0, 128, 254 and 255 are reserved: each is one descriptor with no mode, so the
+        // SVDs after it keep their positions, which the Capability Map's bits count.
+        use crate::model::options::DecodeOptions;
         let mut ext = [0u8; 128];
-        ext[2] = 6;
-        ext[4] = (2 << 5) | 1; // tag=2, length=1
-        ext[5] = 0x80; // native flag set, vic=0
+        ext[2] = 12;
+        ext[4] = (2 << 5) | 7; // tag=2, length=7
+        ext[5..12].copy_from_slice(&[16, 0, 4, 128, 1, 254, 255]);
 
         let mut caps = DisplayCapabilities::default();
-        ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
+        let ctx = HandlerContext::new(DecodeOptions::new(), &[1]);
+        Cea861Handler.process_in_context(&[&ext], &mut caps, &mut Vec::new(), &ctx);
 
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
-        assert!(cea.vics.is_empty());
-        assert!(caps.supported_modes.is_empty());
+        let vics: Vec<_> = cea.vics.iter().map(|&(vic, _)| vic).collect();
+        assert_eq!(vics, vec![16, 0, 4, 128, 1, 254, 255]);
+        assert!(cea.vics.iter().all(|&(_, native)| !native));
+        let indices: Vec<_> = caps
+            .supported_modes
+            .iter()
+            .map(|m| match m.source {
+                Some(ModeSource::Svd { index, .. }) => index,
+                other => panic!("not an SVD source: {other:?}"),
+            })
+            .collect();
+        assert_eq!(indices, vec![0, 2, 4]);
     }
 
     /// Builds a minimal valid 18-byte DTD for 2560×1440@144.95Hz into `ext` starting at `offset`.
@@ -1148,66 +1131,29 @@ mod tests {
     }
 
     #[test]
-    fn test_extended_svd_vic193() {
-        // Extended SVD encoding for VIC 193 (5120×2160p120):
-        // first byte D6:D0 = 0 (native flag in D7), second byte = 193.
-        let mut ext = [0u8; 128];
-        // Video Data Block: tag=2, length=2 → header = 0x42
-        ext[2] = 8;
-        ext[4] = (2 << 5) | 2;
-        ext[5] = 0x00; // bits 6:0 = 0 → extended SVD; native = false
-        ext[6] = 193; // full VIC
-
-        let mut caps = DisplayCapabilities::default();
-        ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
-
-        let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
-        assert_eq!(cea.vics, vec![(193, false)]);
-        // VIC 193 = 5120×2160p120 — should appear in supported_modes
-        assert!(caps.supported_modes.iter().any(|m| m.width == 5120
-            && m.height == 2160
-            && m.refresh_rate == Some(RefreshRate::integral(120))));
-    }
-
-    #[test]
-    fn test_extended_svd_native_flag() {
-        // Extended SVD with native flag set: first byte = 0x80 (native=true, VIC bits=0).
+    fn test_svd_bytes_above_192_are_the_vic() {
+        // 193 and 219 are VICs, not native VICs 65 and 91; 129 is native VIC 1.
         let mut ext = [0u8; 128];
         ext[2] = 8;
-        ext[4] = (2 << 5) | 2;
-        ext[5] = 0x80; // native=true, bits 6:0 = 0 → extended SVD
-        ext[6] = 196; // VIC 196
+        ext[4] = (2 << 5) | 3; // tag=2, length=3
+        ext[5..8].copy_from_slice(&[193, 219, 129]);
 
         let mut caps = DisplayCapabilities::default();
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
 
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
-        assert_eq!(cea.vics, vec![(196, true)]);
-    }
-
-    #[test]
-    fn test_extended_svd_truncated_is_skipped() {
-        // Extended SVD marker as the very last byte — second byte missing.
-        let mut ext = [0u8; 128];
-        ext[2] = 6;
-        ext[4] = (2 << 5) | 1; // tag=2, length=1 — only the marker byte, no VIC byte
-        ext[5] = 0x00; // extended SVD marker with no following byte
-
-        let mut caps = DisplayCapabilities::default();
-        ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
-
-        let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
-        assert!(cea.vics.is_empty());
+        assert_eq!(cea.vics, vec![(193, false), (219, false), (1, true)]);
+        let sizes: Vec<_> = caps
+            .supported_modes
+            .iter()
+            .map(|m| (m.width, m.height))
+            .collect();
+        assert_eq!(sizes, vec![(5120, 2160), (4096, 2160), (640, 480)]);
     }
 
     /// A VIC the table does not list gives no mode and an `UnknownTimingCode` warning with
     /// its source, in both pipelines, and keeps its entry in `vics`, so the next SVD's index
     /// counts it.
-    ///
-    /// The bytes are read by today's SVD reader, which takes `0x80` as a prefix to a VIC in
-    /// the next byte: `0x80 0xFF` is one SVD, VIC 255, and the reserved byte `0x80` loses its
-    /// own position. Read one byte at a time these are two SVDs naming no timing; the
-    /// SVD-reading fix rewrites this test.
     #[test]
     fn unknown_vics_warn_and_keep_their_place() {
         use crate::alloc::string::ToString;
@@ -1216,10 +1162,10 @@ mod tests {
         ext[0] = 0x02;
         ext[1] = 3;
         ext[2] = 13;
-        // SVDs: VIC 16, then `0x80 0xFF` (read as VIC 255, native), then VIC 4.
+        // SVDs: VIC 16, the reserved bytes 128 and 255, then VIC 4.
         ext[4] = (2 << 5) | 4;
         ext[5..9].copy_from_slice(&[16, 0x80, 0xFF, 4]);
-        // YCbCr 4:2:0 Video Data Block: `0x80 0xFE` (VIC 254).
+        // YCbCr 4:2:0 Video Data Block: the reserved bytes 128 and 254.
         ext[9] = (7 << 5) | 3;
         ext[10..13].copy_from_slice(&[0x0E, 0x80, 0xFE]);
 
@@ -1232,22 +1178,28 @@ mod tests {
             code: TimingCode::Vic(source.vic().unwrap()),
             mode_source: Some(source),
         };
+        let y420 = |index, vic| ModeSource::Y420Vdb {
+            block: 1,
+            index,
+            vic: Vic::new(vic),
+        };
         let warnings = [
-            unknown(svd(1, 255)),
-            unknown(ModeSource::Y420Vdb {
-                block: 1,
-                index: 0,
-                vic: Vic::new(254),
-            }),
+            unknown(svd(1, 128)),
+            unknown(svd(2, 255)),
+            unknown(y420(0, 128)),
+            unknown(y420(1, 254)),
         ];
-        let sources = [Some(svd(0, 16)), Some(svd(2, 4))];
+        let sources = [Some(svd(0, 16)), Some(svd(3, 4))];
 
         let mut caps = DisplayCapabilities::default();
         let ctx = HandlerContext::new(DecodeOptions::new(), &[1]);
         Cea861Handler.process_in_context(&[&ext], &mut caps, &mut Vec::new(), &ctx);
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
-        assert_eq!(cea.vics, vec![(16, false), (255, true), (4, false)]);
-        assert_eq!(cea.y420_vics, vec![254]);
+        assert_eq!(
+            cea.vics,
+            vec![(16, false), (128, false), (255, false), (4, false)]
+        );
+        assert_eq!(cea.y420_vics, vec![128, 254]);
         assert_eq!(edid_warnings(&caps), warnings);
         assert!(caps.supported_modes.iter().map(|m| m.source).eq(sources));
 
@@ -1259,7 +1211,7 @@ mod tests {
 
         assert_eq!(
             warnings[0].to_string(),
-            "block 1, SVD 2 (VIC 255) names no known timing; no mode decoded"
+            "block 1, SVD 2 (VIC 128) names no known timing; no mode decoded"
         );
         let without_block = EdidWarning::UnknownTimingCode {
             code: TimingCode::Vic(Vic::new(0)),

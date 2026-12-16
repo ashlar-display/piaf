@@ -369,7 +369,7 @@ Data blocks decoded by `Cea861Handler`:
 | Tag               | Block                                         | Notes                                                                    |
 |-------------------|-----------------------------------------------|--------------------------------------------------------------------------|
 | `0x01`            | Audio Data Block                              | Short Audio Descriptors (SADs)                                           |
-| `0x02`            | Video Data Block                              | VICs 1–127 (standard SVDs) and 128–255 (extended SVDs)                   |
+| `0x02`            | Video Data Block                              | One SVD per byte: VICs 1–127 and 193–253, native VICs 1–64 (129–192)     |
 | `0x03`            | Vendor-Specific Data Block                    | HDMI 1.x VSDB (OUI `0x000C03`); HDMI Forum VSDB (OUI `0xC45DD8`)         |
 | `0x04`            | Speaker Allocation Data Block                 | Three-byte channel presence bitmask                                      |
 | `0x05`            | VESA Display Transfer Characteristic          | 8/10/12-bit packed luminance points                                      |

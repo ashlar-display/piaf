@@ -1,3 +1,4 @@
+use super::read_svd;
 use super::t7vtdb::t7vtdb_descriptor;
 use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
 use crate::capabilities::displayid::{
@@ -310,33 +311,14 @@ pub(super) fn parse_video_format_preferences(block_data: &[u8]) -> Vec<u8> {
 /// Returns VIC numbers from a YCbCr 4:2:0 Video Data Block (extended tag `0x0E`).
 ///
 /// These VICs are **only** supported in the YCbCr 4:2:0 colour format.
-/// Uses the same Short Video Descriptor encoding as the standard Video Data Block,
-/// including the CTA-861-G extended SVD format for VICs 128–255 (a byte with
-/// bits 6:0 == 0 followed by a byte with the full VIC number). VIC 0 is reserved
-/// and is excluded from the returned list.
+/// Each descriptor is one byte, read as in the Video Data Block; one entry is returned per
+/// byte, a reserved byte as itself.
 pub(super) fn parse_y420_vdb(block_data: &[u8]) -> Vec<u8> {
     // block_data[0] = extended tag; SVDs start at [1].
-    let svds = &block_data[1..];
-    let mut out = Vec::new();
-    let mut j = 0;
-    while j < svds.len() {
-        let vic_low = svds[j] & 0x7F;
-        let vic = if vic_low == 0 {
-            j += 1;
-            match svds.get(j).copied() {
-                Some(0) | None => {
-                    j += 1;
-                    continue;
-                }
-                Some(v) => v,
-            }
-        } else {
-            vic_low
-        };
-        j += 1;
-        out.push(vic);
-    }
-    out
+    block_data[1..]
+        .iter()
+        .map(|&byte| read_svd(byte).0)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1177,11 +1159,11 @@ mod tests {
     }
 
     #[test]
-    fn test_y420_vdb_filters_vic0() {
-        // Extended tag + VIC 93 (native, bit 7 set), VIC 0 reserved (skipped)
-        let data = [EXT_TAG_Y420_VIDEO, 0x80 | 93, 0x80];
+    fn test_y420_vdb_reads_one_vic_per_byte() {
+        // Native VIC 1, the reserved byte 128, VIC 93, VIC 219.
+        let data = [EXT_TAG_Y420_VIDEO, 129, 128, 93, 219];
         let vics = parse_y420_vdb(&data);
-        assert_eq!(vics, vec![93]);
+        assert_eq!(vics, vec![1, 128, 93, 219]);
     }
 
     #[test]
