@@ -283,7 +283,7 @@ pub(super) fn decode_type_i_descriptor(
 ) {
     let mode = decode_type_1_7_descriptor_body(d, 10, 1, env, &mut |w| sink.push_warning(w));
     if let Some(mode) = mode {
-        if type_i_bit_7_is_ycbcr420(revision, env) && d[TYPE_I_OPTIONS_BYTE] & TYPE_I_BIT_7 != 0 {
+        if type_i_bit_7_is_ycbcr420(revision, env) && type_i_vii_bit_7(d) {
             sink.push_mode(mode.with_y420(true));
         } else {
             sink.push_mode(mode);
@@ -291,11 +291,6 @@ pub(super) fn decode_type_i_descriptor(
     }
 }
 
-/// Type I's options byte (DisplayID 1.3 §4.4.1, the Type I Detailed Timing Descriptor,
-/// Table 4-18 as the document's body numbers it).
-const TYPE_I_OPTIONS_BYTE: usize = 3;
-/// Bit 7 of Type I's options byte: "Preferred 'Detailed' Timing".
-const TYPE_I_BIT_7: u8 = 0x80;
 /// The first Type I block revision DisplayID 1.3 does not define (it defines 0 and 1), from
 /// which edid-decode reads bit 7 as YCbCr 4:2:0 support, as in Type VII's revision 2.
 const TYPE_I_FIRST_UNDEFINED_REVISION: u8 = 2;
@@ -502,25 +497,45 @@ pub(crate) fn decode_type_vii_descriptor_to_mode(
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<VideoMode> {
     let mode = decode_type_1_7_descriptor_body(d, 1, 7, env, warn)?;
-    if revision >= TYPE_VII_YCC420_FIRST_REVISION && type_vii_bit_7(d) {
+    if type_vii_bit_7_is_ycbcr420(revision) && type_i_vii_bit_7(d) {
         Some(mode.with_y420(true))
     } else {
         Some(mode)
     }
 }
 
-/// Type VII's options byte (DisplayID 2.1a §4.3.1, Table 4-18).
-const TYPE_VII_OPTIONS_BYTE: usize = 3;
-/// Bit 7 of Type VII's options byte: "Preferred Detailed Timing" in block revisions 0 and 1,
-/// "YCC 420 Support" from revision 2 (Table 4-18).
-const TYPE_VII_BIT_7: u8 = 0x80;
-/// The block revision from which Type VII's bit 7 is "YCC 420 Support" (Table 4-18).
+// The layout both descriptors share, and the one decoder reads (DisplayID 1.3 §4.4.1, the
+// Type I Detailed Timing Descriptor, Table 4-18 as the document's body numbers it; DisplayID
+// 2.1a §4.3.1, Table 4-18).
+
+/// The bytes of a Type I or Type VII descriptor's pixel clock: all zero is padding, which
+/// the decoder skips.
+const TYPE_I_VII_CLOCK_BYTES: usize = 3;
+/// The options byte of a Type I or Type VII descriptor.
+const TYPE_I_VII_OPTIONS_BYTE: usize = 3;
+/// Bit 7 of the options byte: "Preferred 'Detailed' Timing" in Type I and in Type VII block
+/// revisions 0 and 1, "YCC 420 Support" from Type VII revision 2.
+const TYPE_I_VII_BIT_7: u8 = 0x80;
+/// The block revision from which Type VII's bit 7 is "YCC 420 Support", where before it is
+/// "Preferred Detailed Timing" (DisplayID 2.1a §4.3.1, Table 4-18).
 pub(crate) const TYPE_VII_YCC420_FIRST_REVISION: u8 = 2;
 
-/// Whether bit 7 of a Type VII descriptor's options byte is set, whatever it means in the
-/// block's revision.
-pub(crate) fn type_vii_bit_7(d: &[u8; 20]) -> bool {
-    d[TYPE_VII_OPTIONS_BYTE] & TYPE_VII_BIT_7 != 0
+/// Whether a Type I or Type VII descriptor is padding: its pixel clock is all zero. The
+/// decoder skips it, and its bit 7 is not read.
+pub(crate) fn type_i_vii_is_padding(d: &[u8; 20]) -> bool {
+    d[..TYPE_I_VII_CLOCK_BYTES] == [0; TYPE_I_VII_CLOCK_BYTES]
+}
+
+/// Whether bit 7 of a Type I or Type VII descriptor's options byte is set, whatever it means
+/// in the block's revision.
+pub(crate) fn type_i_vii_bit_7(d: &[u8; 20]) -> bool {
+    d[TYPE_I_VII_OPTIONS_BYTE] & TYPE_I_VII_BIT_7 != 0
+}
+
+/// Whether a Type VII block of `revision` reads bit 7 as YCbCr 4:2:0 support and not as
+/// preferred.
+pub(crate) const fn type_vii_bit_7_is_ycbcr420(revision: u8) -> bool {
+    revision >= TYPE_VII_YCC420_FIRST_REVISION
 }
 
 /// Decodes one Type VII descriptor and pushes the resulting mode to `sink`.

@@ -2,7 +2,7 @@
 //! allocation: its tag, its layout and its preferred bit. The timing is decoded by
 //! `extended_blocks::parse_t7vtdb`, in `alloc` and `std` builds.
 
-use crate::capabilities::displayid::{type_i_vii_is_padding, type_vii_bit_7};
+use crate::capabilities::displayid::{type_i_vii_bit_7, type_i_vii_is_padding};
 use crate::model::options::{DecodeEnv, T7vtdbBit7};
 
 /// The extended tag of the Type VII Video Timing Data Block (DisplayID 2.1a §4.3.1's block).
@@ -34,5 +34,5 @@ pub(super) fn t7vtdb_descriptor(block_data: &[u8]) -> Option<(u8, &[u8; T7_DESCR
 pub(super) fn t7vtdb_is_preferred(block_data: &[u8], env: DecodeEnv) -> bool {
     env.options.t7vtdb_bit_7 == T7vtdbBit7::Preferred
         && t7vtdb_descriptor(block_data)
-            .is_some_and(|(_, d)| !type_i_vii_is_padding(d) && type_vii_bit_7(d))
+            .is_some_and(|(_, d)| !type_i_vii_is_padding(d) && type_i_vii_bit_7(d))
 }

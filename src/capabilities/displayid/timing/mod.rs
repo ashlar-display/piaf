@@ -24,7 +24,8 @@ use detailed::{
 use short::{decode_type_iii_descriptor, decode_type_ix_descriptor, decode_type_v_descriptor};
 
 pub(crate) use detailed::{
-    TYPE_VII_YCC420_FIRST_REVISION, decode_type_vii_descriptor_to_mode, type_vii_bit_7,
+    TYPE_VII_YCC420_FIRST_REVISION, decode_type_vii_descriptor_to_mode, type_i_vii_bit_7,
+    type_i_vii_is_padding, type_vii_bit_7_is_ycbcr420,
 };
 
 /// The block revision's bits in a DisplayID data block's second byte, "Block Revision and
@@ -82,29 +83,15 @@ pub(crate) fn displayid_source(
 
 /// The preferred bit of a DisplayID timing: bit 7 of the byte that holds it (below).
 const PREFERRED_BIT: u8 = 0x80;
-/// Type I and Type II descriptors: byte 3 bit 7, "Preferred 'Detailed' Timing" (DisplayID 1.3
-/// §4.4.1, §4.4.2).
-const TYPE_I_II_PREFERRED_BYTE: usize = 3;
+/// Type II descriptors: byte 3 bit 7, "Preferred 'Detailed' Timing" (DisplayID 1.3 §4.4.2).
+/// Type I and Type VII share a layout of their own, which `detailed` owns.
+const TYPE_II_PREFERRED_BYTE: usize = 3;
 /// Type III and Type V descriptors: byte 0 bit 7, "Preferred Timing Flag" (DisplayID 1.3
 /// §4.4.3, §4.4.5).
 const SHORT_PREFERRED_BYTE: usize = 0;
 /// Type VI descriptors: byte 2 bit 7, above the 22-bit pixel clock (DisplayID 1.3 §4.4.6,
 /// Table 4-28).
 const TYPE_VI_PREFERRED_BYTE: usize = 2;
-/// DisplayID 2 Type VII descriptors: byte 3 bit 7 (DisplayID 2.1a §4.3.1, Table 4-18).
-const TYPE_VII_PREFERRED_BYTE: usize = 3;
-/// The last Type VII block revision whose byte 3 bit 7 is "Preferred Detailed Timing"; from
-/// revision 2 it is "YCC 420 Support" (DisplayID 2.1a §4.3.1, Table 4-18).
-const TYPE_VII_PREFERRED_MAX_REVISION: u8 = 1;
-/// The bytes of a Type I or Type VII descriptor's pixel clock: all zero is padding, which
-/// the decoder skips.
-const TYPE_I_VII_CLOCK_BYTES: usize = 3;
-
-/// Whether a Type I or Type VII descriptor is padding: its pixel clock is all zero. The
-/// decoder skips it, and its preferred bit is not read.
-pub(crate) fn type_i_vii_is_padding(descriptor: &[u8; 20]) -> bool {
-    descriptor[..TYPE_I_VII_CLOCK_BYTES] == [0; TYPE_I_VII_CLOCK_BYTES]
-}
 /// The mask of a Type VI descriptor's pixel clock in its byte 2 (bits 21:16 of the clock):
 /// bit 6 is "aspect ratio and size present" and bit 7 the preferred bit.
 const TYPE_VI_CLOCK_BYTE2_MASK: u8 = 0x3F;
@@ -119,6 +106,21 @@ fn record_preferred(
 ) {
     if let Some(source) = source
         && descriptor[byte] & PREFERRED_BIT != 0
+    {
+        sink.push_displayid_preferred(source);
+    }
+}
+
+/// Records `source` as preferred for a Type I or Type VII descriptor whose bit 7 is set and
+/// which is not padding. The caller has settled that the bit means preferred.
+fn record_preferred_type_i_vii(
+    sink: &mut dyn ModeSink,
+    source: Option<ModeSource>,
+    descriptor: &[u8; 20],
+) {
+    if let Some(source) = source
+        && !type_i_vii_is_padding(descriptor)
+        && type_i_vii_bit_7(descriptor)
     {
         sink.push_displayid_preferred(source);
     }
@@ -210,14 +212,12 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                             &mut positions.type_vii,
                             None,
                         );
-                        let padding = type_i_vii_is_padding(descriptor);
                         // Under `AlwaysPreferred` the bit is preferred in every revision, and
                         // the decoder reads no 4:2:0 from it (revision 0).
                         let by_revision = env.options.displayid_type_vii_bit_7
                             == DisplayIdTypeViiBit7::ByRevision;
-                        if (!by_revision || revision <= TYPE_VII_PREFERRED_MAX_REVISION) && !padding
-                        {
-                            record_preferred(sink, source, descriptor, TYPE_VII_PREFERRED_BYTE);
+                        if !by_revision || !type_vii_bit_7_is_ycbcr420(revision) {
+                            record_preferred_type_i_vii(sink, source, descriptor);
                         }
                         let decoded_revision = if by_revision { revision } else { 0 };
                         let sink = &mut Sourced { sink, source };
@@ -262,8 +262,8 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeI, &mut positions.type_i, None);
-                if !type_i_vii_is_padding(descriptor) && !type_i_bit_7_is_ycbcr420(revision, env) {
-                    record_preferred(sink, source, descriptor, TYPE_I_II_PREFERRED_BYTE);
+                if !type_i_bit_7_is_ycbcr420(revision, env) {
+                    record_preferred_type_i_vii(sink, source, descriptor);
                 }
                 decode_type_i_descriptor(descriptor, revision, &mut Sourced { sink, source }, env);
                 i += 20;
@@ -276,7 +276,7 @@ pub(super) fn process_data_blocks<S: DataBlockSink>(
                     .expect("slice length guaranteed by loop condition");
                 let source =
                     section_source(block, DisplayIdTiming::TypeII, &mut positions.type_ii, None);
-                record_preferred(sink, source, descriptor, TYPE_I_II_PREFERRED_BYTE);
+                record_preferred(sink, source, descriptor, TYPE_II_PREFERRED_BYTE);
                 decode_type_ii_descriptor(descriptor, &mut Sourced { sink, source }, env);
                 i += 11;
             }

@@ -22,7 +22,7 @@ use metadata::scan_all_metadata_blocks;
 use timing::{DataBlockSink, process_data_blocks};
 pub(crate) use timing::{
     TYPE_VII_YCC420_FIRST_REVISION, block_revision, decode_type_vii_descriptor_to_mode,
-    displayid_source, type_i_vii_is_padding, type_vii_bit_7,
+    displayid_source, type_i_vii_bit_7, type_i_vii_is_padding,
 };
 
 #[cfg(any(feature = "alloc", feature = "std"))]
