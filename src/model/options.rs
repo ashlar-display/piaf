@@ -75,6 +75,12 @@ pub struct DecodeOptions {
     pub displayid_type_vii_bit_7: DisplayIdTypeViiBit7,
     /// How byte 3 bit 7 of a CTA-861 Type VII Video Timing Data Block's descriptor is read.
     pub t7vtdb_bit_7: T7vtdbBit7,
+    /// How the Short Video Descriptor bytes 221–235 are read.
+    pub svd_221_to_235: Svd221To235,
+    /// Whether a YCbCr 4:2:0 Video Data Block's bytes 129–192 name their VICs.
+    pub y420_vdb_native_svd: Y420VdbNativeSvd,
+    /// Whether a 00h byte in a Video Data Block takes a position among the SVDs.
+    pub svd_zero_byte: SvdZeroByte,
 }
 
 impl DecodeOptions {
@@ -107,6 +113,9 @@ impl DecodeOptions {
             displayid_short_preferred: DisplayIdShortPreferred::Read,
             displayid_type_vii_bit_7: DisplayIdTypeViiBit7::ByRevision,
             t7vtdb_bit_7: T7vtdbBit7::Ycbcr420,
+            svd_221_to_235: Svd221To235::AsByte,
+            y420_vdb_native_svd: Y420VdbNativeSvd::Read,
+            svd_zero_byte: SvdZeroByte::KeepsPosition,
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
         }
@@ -195,6 +204,26 @@ impl DecodeOptions {
     /// Sets which Stereo Display Interface blocks are kept, returning the updated options.
     pub const fn with_stereo_blocks(mut self, setting: StereoBlocks) -> Self {
         self.stereo_blocks = setting;
+        self
+    }
+
+    /// Sets the reading of the SVD bytes 221–235, returning the updated options.
+    pub const fn with_svd_221_to_235(mut self, setting: Svd221To235) -> Self {
+        self.svd_221_to_235 = setting;
+        self
+    }
+
+    /// Sets the reading of bytes 129–192 in a YCbCr 4:2:0 Video Data Block, returning the
+    /// updated options.
+    pub const fn with_y420_vdb_native_svd(mut self, setting: Y420VdbNativeSvd) -> Self {
+        self.y420_vdb_native_svd = setting;
+        self
+    }
+
+    /// Sets whether a 00h byte in a Video Data Block takes a position, returning the updated
+    /// options.
+    pub const fn with_svd_zero_byte(mut self, setting: SvdZeroByte) -> Self {
+        self.svd_zero_byte = setting;
         self
     }
 
@@ -408,6 +437,68 @@ pub enum Vic39Dtd {
     /// open-gpu-kernel-modules `a4b95f6a2db0` `src/common/modeset/timing/nvt_edid.c:596`–
     /// `:600`).
     Never,
+}
+
+/// How a Short Video Descriptor byte from 221 to 235 is read, in Video Data Blocks and
+/// YCbCr 4:2:0 Video Data Blocks. No timing is listed for VICs 221–235.
+///
+/// A setting: it never warns for its own sake.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Svd221To235 {
+    /// The byte is the VIC, which names no timing, as
+    /// [`SvdByte`](display_types::cea861::SvdByte) reads it (Linux, NVIDIA,
+    /// libdisplay-info, edid-decode).
+    #[default]
+    AsByte,
+    /// Bits 6:0 are the VIC, so the bytes are VICs 93–107, not native: what Qualcomm's
+    /// msm8998 display driver does (`android_kernel_qcom_msm8998` `d152ec623891`,
+    /// `drivers/video/fbdev/msm/mdss_hdmi_edid.c:2333`, and `:1050`, `:1150` for 4:2:0).
+    /// It masks every byte, but its timing lookup (`mdss_hdmi_util.c:398`) lists no VIC
+    /// that the other bytes from 193 mask to, so only these give it a mode it would not
+    /// otherwise have.
+    LowSevenBits,
+}
+
+/// Whether a YCbCr 4:2:0 Video Data Block's bytes 129–192, native VICs 1–64 in a Video Data
+/// Block, name those VICs.
+///
+/// A setting: it never warns for its own sake.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Y420VdbNativeSvd {
+    /// They do, as [`SvdByte`](display_types::cea861::SvdByte) reads them (Linux
+    /// `4dce97c6c265` `drivers/gpu/drm/drm_edid.c:4667`, NVIDIA open-gpu-kernel-modules
+    /// `a4b95f6a2db0` `src/common/modeset/timing/nvt_edidext_861.c:866`, libdisplay-info
+    /// `548330bca9bd` `cta.c:503`).
+    #[default]
+    Read,
+    /// They name no timing, as HiSilicon's HDMI driver reads them (`device_soc_hisilicon`
+    /// `1ee91262fff0`, `hi3516dv300/sdk_linux/drv/mpp/component/hdmi/src/mkp/drv_hdmi_edid.c:1278`):
+    /// each is kept as itself, as a reserved byte is.
+    Invalid,
+}
+
+/// Whether a 00h byte in a Video Data Block, which names no timing, takes a position among
+/// the Short Video Descriptors. The positions are what a YCbCr 4:2:0 Capability Map's bits
+/// count.
+///
+/// A setting: the byte is reported as an unknown code either way.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SvdZeroByte {
+    /// It takes one, with an entry in `Cea861Capabilities::vics` (Linux `4dce97c6c265`
+    /// `drivers/gpu/drm/drm_edid.c:6092`–`:6119`, NVIDIA open-gpu-kernel-modules
+    /// `a4b95f6a2db0` `src/common/modeset/timing/nvt_edidext_861.c:628`–`:671`,
+    /// edid-decode v4l-utils `d2e89246cefc`
+    /// `utils/edid-decode/parse-cta-block.cpp:3149`–`:3156`).
+    #[default]
+    KeepsPosition,
+    /// It takes none and has no entry, so later descriptors move up one, as HiSilicon's HDMI
+    /// driver has it (`device_soc_hisilicon` `1ee91262fff0`,
+    /// `hi3516dv300/sdk_linux/drv/mpp/component/hdmi/src/mkp/drv_hdmi_edid.c:918`–`:922`,
+    /// `:1310`–`:1314`). The warning then has no source.
+    Skipped,
 }
 
 /// Whether the established timing 1024 × 768 @ 87 Hz (byte `0x24`, bit 4) is interlaced.
@@ -940,6 +1031,9 @@ pub struct EdidFacts {
     /// blocks inside DisplayID extensions are numbered from it on
     /// ([`edid_facts`][crate::edid_facts]). A context without it numbers them from 0.
     pub cta_extension_svds: u16,
+    /// How many of `cta_extension_svds` are 00h bytes, which
+    /// [`SvdZeroByte::Skipped`] takes out of the numbering.
+    pub cta_extension_svd_zero_bytes: u16,
     /// How many YCbCr 4:2:0 Video Data Block VICs the CTA-861 extension blocks declare, in
     /// all, which the DisplayID CTA blocks' are numbered on from. Counted with `alloc` only,
     /// as bare `no_std` builds do not decode the block.
@@ -953,6 +1047,7 @@ impl EdidFacts {
             cta_lists_vic_39: false,
             range_limits_cvt_reduced_blanking: false,
             cta_extension_svds: 0,
+            cta_extension_svd_zero_bytes: 0,
             cta_extension_y420_vics: 0,
         }
     }
@@ -987,6 +1082,9 @@ mod tests {
         );
         assert_eq!(options.type_iii_rate_policy, TypeIiiRatePolicy::Unsettled);
         assert_eq!(options.vic39_dtd, Vic39Dtd::Recognise);
+        assert_eq!(options.svd_221_to_235, Svd221To235::AsByte);
+        assert_eq!(options.y420_vdb_native_svd, Y420VdbNativeSvd::Read);
+        assert_eq!(options.svd_zero_byte, SvdZeroByte::KeepsPosition);
         assert_eq!(
             options.established_interlaced,
             EstablishedInterlaced::Interlaced
@@ -1033,6 +1131,9 @@ mod tests {
             ))
             .with_type_iii_rate_policy(TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame))
             .with_vic39_dtd(Vic39Dtd::Never)
+            .with_svd_221_to_235(Svd221To235::LowSevenBits)
+            .with_y420_vdb_native_svd(Y420VdbNativeSvd::Invalid)
+            .with_svd_zero_byte(SvdZeroByte::Skipped)
             .with_established_interlaced(EstablishedInterlaced::Progressive)
             .with_established_non_dmt(EstablishedNonDmt::LinuxTimings)
             .with_established_1152x870(Established1152x870::Dmt1152x864)
@@ -1057,6 +1158,9 @@ mod tests {
             TypeIiiRatePolicy::Fixed(TypeIiiRate::Frame)
         );
         assert_eq!(options.vic39_dtd, Vic39Dtd::Never);
+        assert_eq!(options.svd_221_to_235, Svd221To235::LowSevenBits);
+        assert_eq!(options.y420_vdb_native_svd, Y420VdbNativeSvd::Invalid);
+        assert_eq!(options.svd_zero_byte, SvdZeroByte::Skipped);
         assert_eq!(
             options.established_interlaced,
             EstablishedInterlaced::Progressive

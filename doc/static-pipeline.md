@@ -253,7 +253,7 @@ static HANDLERS: &[&dyn piaf::StaticExtensionHandler] = &[
 The static CEA-861 path (`Cea861Handler` via `StaticExtensionHandler::process`) extracts
 **modes only**:
 
-- Short Video Descriptors (SVDs) from the Video Data Block, including extended VICs (128–255)
+- Short Video Descriptors (SVDs) from the Video Data Block, one byte each
 - Y420 Video Data Block VIC lookups
 - DTDs from the CEA extension block's detailed timing section
 - Mode-producing extended blocks: VTB-EXT, T7VTDB, T8VTDB, T10VTDB, in `alloc` and `std`

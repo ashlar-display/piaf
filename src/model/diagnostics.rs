@@ -423,14 +423,17 @@ pub enum EdidWarning {
         v_sync_width: u16,
     },
     /// A coded declaration's code names no timing in its table (a VIC piaf's table does not
-    /// list): no mode is decoded for it. The VIC keeps its entry in
-    /// `Cea861Capabilities::vics`, so later SVDs keep the positions piaf read them at.
+    /// list, or a reserved Short Video Descriptor byte): no mode is decoded for it. It keeps
+    /// its entry in `Cea861Capabilities::vics` or `y420_vics`, so later SVDs keep their
+    /// positions.
     ///
-    /// piaf reads an SVD byte's bits 6:0 as the VIC, and a byte whose bits 6:0 are 0 (00h or
-    /// 80h) as a prefix whose next byte is the VIC. Bits 6:0 always name a listed VIC, so
-    /// today this warning is reported only for a VIC read after such a prefix; a byte of 0
-    /// never reaches it, and the bytes 81h–FFh are read as VICs 1–127, not as the VICs and
-    /// reserved codes they are.
+    /// An SVD byte is read as
+    /// [`SvdByte`](display_types::cea861::SvdByte) reads it; a reserved one (0, 128, 254,
+    /// 255) is reported as the byte itself.
+    /// [`DecodeOptions::svd_221_to_235`](crate::DecodeOptions::svd_221_to_235) can read bytes
+    /// 221–235 as VICs 93–107 instead, and under
+    /// [`SvdZeroByte::Skipped`](crate::SvdZeroByte::Skipped) a 00h byte of a Video Data Block
+    /// is reported without a source and has no entry.
     ///
     /// No mode for such a code is what Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:6092`–
     /// `:6099`, and `:4666`–`:4671` for the 4:2:0 block), NVIDIA's driver (open-gpu-kernel-modules

@@ -311,7 +311,7 @@ impl DataBlockSink for StaticContext<'_> {
         env: DecodeEnv,
     ) {
         let mut counts = self.vic_counts();
-        let start = CtaVicCounts::displayid_start(env.facts);
+        let start = CtaVicCounts::displayid_start(env);
         cea861_collection_into_sink(collection, block, start, &mut counts.displayid, self, env);
         self.set_vic_counts(counts);
     }
@@ -718,20 +718,18 @@ mod tests {
     /// again for its metadata, and report each warning twice).
     #[test]
     fn test_cta_displayid_block_warnings_are_reported_once() {
-        // A Video Data Block with 80h FFh (VIC 255, which the table does not list), then a
+        // A Video Data Block with the reserved bytes 80h and FFh, which name no timing, then a
         // data block header claiming 8 bytes where none are left.
         let mut data_block = vec![TAG_V2_CTA_DISPLAYID, 0x00, 4];
         data_block.extend_from_slice(&[(2 << 5) | 2, 0x80, 0xFF, (1 << 5) | 8]);
         let block = make_displayid_block(DISPLAYID_V2, &data_block);
-        let expected = [
-            EdidWarning::UnknownTimingCode {
-                code: crate::model::capabilities::TimingCode::Vic(
-                    crate::model::capabilities::Vic::new(255),
-                ),
-                mode_source: None,
-            },
-            EdidWarning::MalformedDataBlock,
-        ];
+        let unknown = |vic| EdidWarning::UnknownTimingCode {
+            code: crate::model::capabilities::TimingCode::Vic(
+                crate::model::capabilities::Vic::new(vic),
+            ),
+            mode_source: None,
+        };
+        let expected = [unknown(128), unknown(255), EdidWarning::MalformedDataBlock];
 
         let mut caps = DisplayCapabilities::default();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut Vec::new());

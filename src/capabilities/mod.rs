@@ -456,7 +456,7 @@ pub fn capabilities_from_edid_static_with_options<
 ///
 /// `cta_extension_svds` and `cta_extension_y420_vics` count the VICs every CTA-861 extension
 /// block's collection declares, as piaf's CTA decoder counts them, in all blocks with tag
-/// `0x02`. The VICs of the CTA blocks inside DisplayID extensions are numbered after them,
+/// `0x02`; `cta_extension_svd_zero_bytes` counts the 00h bytes among the SVDs. The VICs of the CTA blocks inside DisplayID extensions are numbered after them,
 /// as Linux DRM numbers them: its VIC list holds every CTA-861 extension's Video Data Blocks, then the DisplayID
 /// CTA blocks' (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:5183`–`:5223`, `parse_cta_vdb`
 /// `:6073`–`:6100`), the list a YCbCr 4:2:0 Capability Map's bits index (`:6108`–`:6120`).
@@ -494,12 +494,18 @@ pub fn edid_facts(edid: &impl EdidSource) -> EdidFacts {
         }
     }
     let saturate = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+    let svd_zero_bytes = edid
+        .extension_blocks()
+        .filter(|ext| ext[0] == 0x02)
+        .map(|ext| cta_svd_bytes(ext).filter(|&svd| svd == 0).count())
+        .sum();
     EdidFacts {
         cta_lists_vic_39: edid
             .extension_blocks()
             .any(|ext| ext[0] == 0x02 && collection_lists_vic_39(ext)),
         range_limits_cvt_reduced_blanking: in_base || in_extensions,
         cta_extension_svds: saturate(cta_vics.svds),
+        cta_extension_svd_zero_bytes: saturate(svd_zero_bytes),
         #[cfg(any(feature = "alloc", feature = "std"))]
         cta_extension_y420_vics: saturate(cta_vics.y420_vics),
         #[cfg(not(any(feature = "alloc", feature = "std")))]
@@ -515,34 +521,37 @@ fn declares_cvt_reduced_blanking(descriptor: &[u8]) -> bool {
         && descriptor[15] & 0x10 != 0
 }
 
+/// The VIC of 1080i50 with 1250 lines, whose fields have equal blanking.
+const VIC_39: u8 = 39;
+
 fn collection_lists_vic_39(ext: &[u8; 128]) -> bool {
-    // As the CTA decoder reads it.
-    let Some(collection) = cea861::data_block_collection(ext) else {
-        return false;
-    };
-    let mut i = 0;
-    while i < collection.len() {
-        let header = collection[i];
-        // A zero header byte is padding — stop scanning.
-        if header == 0 {
-            break;
+    cta_svd_bytes(ext).any(|svd| {
+        matches!(
+            cea861::SvdByte::from_byte(svd),
+            cea861::SvdByte::Vic { vic: VIC_39, .. }
+        )
+    })
+}
+
+/// The bytes of a CTA-861 extension's Video Data Blocks, as the CTA decoder walks them.
+fn cta_svd_bytes(ext: &[u8; 128]) -> impl Iterator<Item = u8> + '_ {
+    let mut rest = cea861::data_block_collection(ext).unwrap_or(&[]);
+    core::iter::from_fn(move || {
+        loop {
+            let (&header, after) = rest.split_first()?;
+            // A zero header byte is padding.
+            if header == 0 {
+                return None;
+            }
+            let (block, next) = after.split_at_checked(usize::from(header & 0x1F))?;
+            rest = next;
+            if header >> 5 == 0x02 {
+                return Some(block);
+            }
         }
-        let tag = (header >> 5) & 0x07;
-        let length = (header & 0x1F) as usize;
-        i += 1;
-        if i + length > collection.len() {
-            break;
-        }
-        if tag == 0x02
-            && collection[i..i + length]
-                .iter()
-                .any(|&svd| svd == 0x27 || svd == 0xA7)
-        {
-            return true;
-        }
-        i += length;
-    }
-    false
+    })
+    .flatten()
+    .copied()
 }
 
 /// The extension blocks with `tag`, in stream order, and the EDID block number of each.
@@ -1398,8 +1407,8 @@ mod static_tests {
         bytes[0x12] = 1; // EDID 1.x; manufacturer ID all zero (invalid)
         bytes[126] = 1;
         let ext = &mut bytes[128..256];
-        // The data block collection is bytes 4–9: a VDB with `80h FFh` (read as VIC 255,
-        // which the table does not list), then an Audio Data Block header claiming 8 bytes
+        // The data block collection is bytes 4–9: a VDB with the reserved bytes `80h` and
+        // `FFh`, which name no timing, then an Audio Data Block header claiming 8 bytes
         // where 2 are left.
         ext[..4].copy_from_slice(&[0x02, 0x03, 10, 0]);
         ext[4..8].copy_from_slice(&[(2 << 5) | 2, 0x80, 0xFF, (1 << 5) | 8]);
@@ -1409,12 +1418,12 @@ mod static_tests {
         }
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
 
-        let unknown_vic = EdidWarning::UnknownTimingCode {
-            code: crate::model::capabilities::TimingCode::Vic(Vic::new(255)),
+        let unknown = |index, vic| EdidWarning::UnknownTimingCode {
+            code: crate::model::capabilities::TimingCode::Vic(Vic::new(vic)),
             mode_source: Some(ModeSource::Svd {
                 block: 1,
-                index: 0,
-                vic: Vic::new(255),
+                index,
+                vic: Vic::new(vic),
             }),
         };
         let expected = [
@@ -1423,7 +1432,8 @@ mod static_tests {
                 actual: 257,
             },
             EdidWarning::InvalidManufacturerId,
-            unknown_vic,
+            unknown(0, 128),
+            unknown(1, 255),
             EdidWarning::MalformedDataBlock,
         ];
         let caps = capabilities_from_edid_static::<8, _>(&parsed, STANDARD_HANDLERS);
@@ -3090,8 +3100,8 @@ mod facts_tests {
     }
 
     /// The VIC pre-count takes every CTA-861 extension, and nothing from a DisplayID
-    /// extension's CTA block: block 1 has a Video Data Block with VICs 16 and 4 (the second
-    /// behind a 00h prefix byte, read as one SVD) and a YCbCr 4:2:0 Video Data Block with VICs
+    /// extension's CTA block: block 1 has a Video Data Block with VICs 16 and 4 and the reserved
+    /// byte 00h between them, which is an SVD too, and a YCbCr 4:2:0 Video Data Block with VICs
     /// 96 and 97; block 2 is DisplayID with a CTA block holding VIC 1; block 3 has DTD offset
     /// 0, so its collection runs to the end of the block, with VIC 2.
     #[test]
@@ -3113,13 +3123,113 @@ mod facts_tests {
         }
         let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
         let facts = edid_facts(&parsed);
-        assert_eq!(facts.cta_extension_svds, 3);
+        assert_eq!(facts.cta_extension_svds, 4);
         let y420 = if cfg!(any(feature = "alloc", feature = "std")) {
             2
         } else {
             0
         };
         assert_eq!(facts.cta_extension_y420_vics, y420);
+    }
+
+    /// Under `SvdZeroByte::Skipped` a 00h byte takes no position, in the CTA-861
+    /// extensions and in the numbering of the DisplayID CTA block's SVDs after them, and is
+    /// reported without a source; in both pipelines. No other reserved byte is affected. Block 1
+    /// holds two Video Data Blocks, 16 00h 80h 4 and 00h, then padding followed by bytes
+    /// that would be a third; block 2 is DisplayID with a CTA block holding VIC 1; block 3
+    /// is a CTA extension with VIC 2.
+    #[test]
+    fn a_skipped_svd_zero_byte_takes_no_position() {
+        use crate::model::capabilities::{ModeSource, TimingCode, Vic};
+        use crate::model::diagnostics::EdidWarning;
+        use crate::model::options::{DecodeOptions, SvdZeroByte};
+        let mut bytes = [0u8; 512];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[0x12] = 1;
+        bytes[126] = 3;
+        bytes[128..142].copy_from_slice(&[
+            0x02, 0x03, 14, 0, // DTDs from byte 14
+            0x44, 16, 0x00, 0x80, 4, // Video Data Block
+            0x41, 0x00, // Video Data Block
+            0x00, // padding: the collection ends here
+            0x41, 0x00,
+        ]);
+        let did = &mut bytes[256..384];
+        did[..10].copy_from_slice(&[0x70, 0x20, 5, 0, 0, 0x81, 0x00, 2, 0x41, 1]);
+        let sum = did[1..10].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        did[10] = 0u8.wrapping_sub(sum);
+        bytes[384..390].copy_from_slice(&[0x02, 0x03, 0, 0, 0x41, 2]);
+        for block in bytes.chunks_exact_mut(128) {
+            let sum = block[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+            block[127] = 0u8.wrapping_sub(sum);
+        }
+        let parsed = parse_edid(&bytes, STANDARD_HANDLERS).unwrap();
+
+        let facts = edid_facts(&parsed);
+        assert_eq!(facts.cta_extension_svds, 6);
+        assert_eq!(facts.cta_extension_svd_zero_bytes, 2);
+
+        // (VIC, index) of each SVD's mode: VICs 16, 4 and 2 in blocks 1 and 3, then 1.
+        for (setting, expected) in [
+            (
+                SvdZeroByte::KeepsPosition,
+                [(16, 0), (4, 3), (2, 5), (1, 6)],
+            ),
+            (SvdZeroByte::Skipped, [(16, 0), (4, 2), (2, 3), (1, 4)]),
+        ] {
+            let options = DecodeOptions::new().with_svd_zero_byte(setting);
+            let declared = |source: Option<ModeSource>| match source {
+                Some(ModeSource::Svd { index, vic, .. }) => Some((vic, index)),
+                _ => None,
+            };
+            let expected = expected.map(|(vic, index)| (Vic::new(vic), index));
+            // Each warning's code, and whether it has a source: the two 00h bytes have one
+            // only when they keep their positions, the 80h byte always.
+            let warned = |w: &EdidWarning| match w {
+                EdidWarning::UnknownTimingCode {
+                    code, mode_source, ..
+                } => Some((*code, mode_source.is_some())),
+                _ => None,
+            };
+            let zero = TimingCode::Vic(Vic::new(0));
+            let kept = setting == SvdZeroByte::KeepsPosition;
+            let warnings = [
+                (zero, kept),
+                (TimingCode::Vic(Vic::new(128)), true),
+                (zero, kept),
+            ];
+
+            let caps = capabilities_from_edid_static_with_options::<16, _, _>(
+                &parsed,
+                STANDARD_HANDLERS,
+                options,
+                &display_types::ListOrder,
+            );
+            let found = || caps.iter_modes().filter_map(|m| declared(m.source));
+            assert_eq!(found().count(), expected.len());
+            assert!(expected.iter().all(|&svd| found().any(|f| f == svd)));
+            assert!(caps.warnings().iter().filter_map(warned).eq(warnings));
+
+            #[cfg(any(feature = "alloc", feature = "std"))]
+            {
+                let caps = capabilities_from_edid_with_options(
+                    &parsed,
+                    &ExtensionLibrary::with_standard_handlers(),
+                    options,
+                    &display_types::ListOrder,
+                );
+                let modes = &caps.supported_modes;
+                let found = || modes.iter().filter_map(|m| declared(m.source));
+                assert_eq!(found().count(), expected.len());
+                assert!(expected.iter().all(|&svd| found().any(|f| f == svd)));
+                assert!(
+                    caps.iter_warnings()
+                        .filter_map(|w| (**w).downcast_ref::<EdidWarning>())
+                        .filter_map(warned)
+                        .eq(warnings)
+                );
+            }
+        }
     }
 
     /// A Display Range Limits descriptor declaring CVT support (byte 10 `04h`) and CVT

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **A Short Video Descriptor is read as one byte**, in Video Data Blocks and YCbCr 4:2:0
+  Video Data Blocks. A byte from 193 to 253 is that VIC (it was read as native, with the VIC
+  128 lower), and 0 or 128 is a reserved descriptor (it was read as a prefix that took
+  the next byte as its VIC). Every byte keeps an entry in `vics` and `y420_vics`, a reserved
+  one as itself and not native, so the positions the Capability Map's bits count are those of
+  the block.
 - **`ModeSink` gains a required method, `push_displayid_preferred(&mut self, source:
   ModeSource)`**: a custom implementation adds it (ignoring the call is fine). It records the
   source of a DisplayID timing whose preferred bit is set.
@@ -132,6 +138,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`DecodeOptions::svd_zero_byte` (`SvdZeroByte`)**: `Skipped` gives a 00h byte of a Video
+  Data Block no position, so later SVDs move up one, as HiSilicon's HDMI driver does, for a
+  caller that replaces it. The default keeps its position. **`EdidFacts` gains
+  `cta_extension_svd_zero_bytes`**, which the numbering of DisplayID CTA blocks' SVDs needs.
+- **`DecodeOptions::y420_vdb_native_svd` (`Y420VdbNativeSvd`)**: `Invalid` gives the bytes
+  129–192 of a YCbCr 4:2:0 Video Data Block no timing, as HiSilicon's HDMI driver does, for a
+  caller that replaces it. The default reads them as VICs 1–64.
+- **`DecodeOptions::svd_221_to_235` (`Svd221To235`)**: `LowSevenBits` reads the Short
+  Video Descriptor bytes 221–235 as VICs 93–107, as Qualcomm's msm8998 driver does, for a
+  caller that replaces it. The default reads each as itself, a VIC that names no timing.
 - **Three DisplayID preferred-bit settings** on `DecodeOptions`: `displayid_type_i_bit_7`
   (`DisplayIdTypeIBit7`: `Preferred`, the standard's, by default; edid-decode's
   `Ycbcr420FromRevision2`, which reads Type I's bit as 4:2:0 support from block revision 2),
@@ -210,9 +226,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`EdidWarning::UnknownTimingCode { code, mode_source }`**: an SVD or a YCbCr 4:2:0 Video
   Data Block VIC that piaf's VIC table does not list was skipped without a word; it still
   gives no mode, and now this warning, with the code and the declaration's source. The VIC
-  keeps its entry in `Cea861Capabilities::vics`, as before. piaf's SVD reader still takes a
-  00h or 80h byte as a prefix to a VIC in the next byte, and bits 6:0 of any other byte as a
-  VIC, so the warning is reported only for a VIC read after such a prefix. A DisplayID Type
+  keeps its entry in `Cea861Capabilities::vics`, as before. A reserved SVD byte (0, 128,
+  254, 255) is reported the same way, with the byte as the code. A DisplayID Type
   IV or Type VIII code (a T8VTDB's included), or a VESA or CTA timing bitmap bit, that its
   table does not list gives the warning too (a VIC or HDMI VIC above 255 included); a code
   of the reserved code type still gives neither mode nor warning.
