@@ -45,7 +45,7 @@ use crate::model::diagnostics::ParseWarning;
 use crate::model::extension::StaticExtensionHandler;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::extension::{ExtensionHandler, HandlerContext};
-use crate::model::options::{DecodeEnv, Svd221To235};
+use crate::model::options::{DecodeEnv, DecodeOptions, Svd221To235, SvdZeroByte};
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::prelude::Vec;
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -185,7 +185,7 @@ pub(crate) fn parse_cea861_data_block_collection(
     cea_caps: &mut Cea861Capabilities,
     env: DecodeEnv,
 ) {
-    let start = place.vic_start(env.facts);
+    let start = place.vic_start(env);
     let mut positions = CtaDisplayIdPositions::default();
     let mut i = 0;
     while i < collection.len() {
@@ -289,10 +289,10 @@ impl CollectionPlace {
 
     /// Where the place's VICs are numbered from: a CTA-861 extension's from 0, a DisplayID
     /// CTA block's after every CTA-861 extension's (see `CtaVicCounts`).
-    fn vic_start(self, facts: crate::model::options::EdidFacts) -> CtaVicCounts {
+    fn vic_start(self, env: DecodeEnv) -> CtaVicCounts {
         match self {
             Self::CtaBlock(_) => CtaVicCounts::default(),
-            Self::DisplayId(_) => CtaVicCounts::displayid_start(facts),
+            Self::DisplayId(_) => CtaVicCounts::displayid_start(env),
         }
     }
 }
@@ -382,6 +382,17 @@ fn read_svd(byte: u8, setting: Svd221To235) -> (u8, bool) {
     }
 }
 
+/// The warning for a Video Data Block byte that takes no position under
+/// [`SvdZeroByte::Skipped`], or `None` for a byte that does.
+fn skipped_svd(byte: u8, options: DecodeOptions) -> Option<EdidWarning> {
+    let skipped = options.svd_zero_byte == SvdZeroByte::Skipped
+        && SvdByte::from_byte(byte) == SvdByte::Reserved(SVD_ZERO);
+    skipped.then(|| vic_declaration(byte, None).err()).flatten()
+}
+
+/// The 00h byte, the reserved byte [`SvdZeroByte`] is about.
+const SVD_ZERO: u8 = 0;
+
 /// Decodes a CTA-861 Video Data Block (`tag = 0x02`): a sequence of Short Video Descriptors,
 /// one byte each.
 ///
@@ -396,6 +407,10 @@ fn handle_video_data_block(
     env: DecodeEnv,
 ) {
     for &byte in block_data {
+        if let Some(warning) = skipped_svd(byte, env.options) {
+            caps.push_warning(warning);
+            continue;
+        }
         let (vic, native) = read_svd(byte, env.options.svd_221_to_235);
         let index = start.svds + vics.svds;
         let source = cta_vic_source(block, index, vic, |block, index, vic| ModeSource::Svd {
@@ -613,6 +628,10 @@ pub(crate) fn cea861_collection_into_sink(
         if tag == 0x02 {
             // Video Data Block: Short Video Descriptors.
             for &byte in block_data {
+                if let Some(warning) = skipped_svd(byte, env.options) {
+                    sink.push_warning(warning);
+                    continue;
+                }
                 let (vic, _) = read_svd(byte, env.options.svd_221_to_235);
                 let index = start.svds + counts.svds;
                 let source = cta_vic_source(block, index, vic, |block, index, vic| {

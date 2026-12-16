@@ -1,5 +1,6 @@
 use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::{ManufacturerId, MonitorString};
+use crate::model::options::SvdZeroByte;
 use crate::model::options::{DecodeEnv, DecodeOptions, EdidFacts};
 use crate::model::warnings::InlineWarnings;
 
@@ -88,9 +89,14 @@ pub(crate) struct CtaVicCounts {
 impl CtaVicCounts {
     /// Where the VICs of the CTA blocks inside DisplayID extensions are numbered from: after
     /// every CTA-861 extension's.
-    pub(crate) fn displayid_start(facts: EdidFacts) -> Self {
+    pub(crate) fn displayid_start(env: DecodeEnv) -> Self {
+        let DecodeEnv { options, facts } = env;
+        let skipped = match options.svd_zero_byte {
+            SvdZeroByte::Skipped => facts.cta_extension_svd_zero_bytes,
+            SvdZeroByte::KeepsPosition => 0,
+        };
         Self {
-            svds: usize::from(facts.cta_extension_svds),
+            svds: usize::from(facts.cta_extension_svds.saturating_sub(skipped)),
             #[cfg(any(feature = "alloc", feature = "std"))]
             y420_vics: usize::from(facts.cta_extension_y420_vics),
         }

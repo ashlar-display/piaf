@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Twenty-six options choose between behaviours that are all legitimate; they never
+**Settings.** Twenty-seven options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -231,6 +231,7 @@ warn.
 | `displayid_type_vii_bit_7` | `ByRevision`: a DisplayID 2 Type VII timing's byte 3 bit 7 is preferred in revisions 0 and 1 and 4:2:0 support from revision 2, the standard (DisplayID 2.1a §4.3.1), edid-decode and NVIDIA | `AlwaysPreferred`: preferred in every revision, as Linux reads it |
 | `svd_221_to_235` | `AsByte`: a Short Video Descriptor byte from 221 to 235 is that VIC, which names no timing (Linux, NVIDIA, libdisplay-info, edid-decode) | `LowSevenBits`: VICs 93–107, as Qualcomm's msm8998 driver reads them |
 | `y420_vdb_native_svd` | `Read`: bytes 129–192 of a YCbCr 4:2:0 Video Data Block are VICs 1–64 (Linux, NVIDIA, libdisplay-info) | `Invalid`: no timing, as HiSilicon's driver reads them |
+| `svd_zero_byte` | `KeepsPosition`: a 00h byte in a Video Data Block takes a position, which the Capability Map's bits count (Linux, NVIDIA, edid-decode) | `Skipped`: it takes none, as HiSilicon's driver has it |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no

@@ -75,10 +75,10 @@ pub use model::{
     StaticContext, StaticDisplayCapabilities, StaticExtensionHandler, StereoBlocks,
     StereoDualInterfaceEye, StereoEye, StereoMode, StereoReservedCodeType, StereoStackedFrame,
     StereoTimingCode, StereoTimingCodeType, StereoTimingCodes, StereoTimingScope,
-    StereoViewingMethod, SubpixelLayout, Svd221To235, SyncDefinition, T7vtdbBit7, TileBezelInfo,
-    TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIiiInterlace, TypeIiiRate,
-    TypeIiiRatePolicy, TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface, VideoMode,
-    WhitePoint, Y420VdbNativeSvd, ZeroPixelLocation,
+    StereoViewingMethod, SubpixelLayout, Svd221To235, SvdZeroByte, SyncDefinition, T7vtdbBit7,
+    TileBezelInfo, TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIiiInterlace,
+    TypeIiiRate, TypeIiiRatePolicy, TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface,
+    VideoMode, WhitePoint, Y420VdbNativeSvd, ZeroPixelLocation,
 };
 // `ModeSource`'s parts, from display-types.
 pub use model::{

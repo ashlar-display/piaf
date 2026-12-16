@@ -138,6 +138,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`DecodeOptions::svd_zero_byte` (`SvdZeroByte`)**: `Skipped` gives a 00h byte of a Video
+  Data Block no position, so later SVDs move up one, as HiSilicon's HDMI driver does, for a
+  caller that replaces it. The default keeps its position. **`EdidFacts` gains
+  `cta_extension_svd_zero_bytes`**, which the numbering of DisplayID CTA blocks' SVDs needs.
 - **`DecodeOptions::y420_vdb_native_svd` (`Y420VdbNativeSvd`)**: `Invalid` gives the bytes
   129–192 of a YCbCr 4:2:0 Video Data Block no timing, as HiSilicon's HDMI driver does, for a
   caller that replaces it. The default reads them as VICs 1–64.

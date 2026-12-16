@@ -311,7 +311,7 @@ impl DataBlockSink for StaticContext<'_> {
         env: DecodeEnv,
     ) {
         let mut counts = self.vic_counts();
-        let start = CtaVicCounts::displayid_start(env.facts);
+        let start = CtaVicCounts::displayid_start(env);
         cea861_collection_into_sink(collection, block, start, &mut counts.displayid, self, env);
         self.set_vic_counts(counts);
     }
