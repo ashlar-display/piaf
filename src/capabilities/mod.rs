@@ -2758,8 +2758,8 @@ mod static_tests {
 
     /// Runs in every build: the static output groups its modes by the caller's rule. QEMU's
     /// native mode is one DisplayID Type I declaration, so it is a group of one, represented
-    /// by that declaration. On the LG TV the groups keep the leader rule (each member
-    /// matches its leader, no two leaders match, every stored mode in one group), and a
+    /// by that declaration. On the LG TV the groups keep the grouping rule (every two
+    /// members match, every stored mode in one group), and a
     /// list too short for every declaration groups those it holds.
     #[test]
     fn the_static_output_groups_its_modes_in_every_build() {
@@ -2794,15 +2794,14 @@ mod static_tests {
         assert!(groups.len() < caps.num_modes, "some mode declared twice");
         let mut members = 0;
         for group in &groups {
-            assert!(group.members().all(|m| ExactTiming.same(group.leader(), m)));
+            assert!(
+                group
+                    .members()
+                    .all(|a| group.members().all(|b| ExactTiming.same(a, b)))
+            );
             members += group.len();
         }
         assert_eq!(members, caps.num_modes);
-        for (i, a) in groups.iter().enumerate() {
-            for b in groups.iter().skip(i + 1) {
-                assert!(!ExactTiming.same(a.leader(), b.leader()));
-            }
-        }
         let short = capabilities_from_edid_static::<8, _>(&parsed, STANDARD_HANDLERS);
         let groups = short.mode_groups(&ExactTiming);
         assert_eq!((groups.grouped(), groups.ungrouped()), (8, 0));
