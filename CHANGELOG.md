@@ -224,6 +224,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A Capability Map Data Block with no bitmap is recorded** (`y420_capability_map` is
+  `Some` of no bytes; display-types): it was stored as an EDID without the block is, losing
+  that every Short Video Descriptor also takes YCbCr 4:2:0.
 - **A T7VTDB's byte 3 bit 7 is read**: the descriptor was decoded as DisplayID revision 0, so
   the bit was neither 4:2:0 support nor preferred. By default it is 4:2:0 support now (the
   mode sets `y420`, as edid-decode and NVIDIA read it); see `t7vtdb_bit_7` under Added.

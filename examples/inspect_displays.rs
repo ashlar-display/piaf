@@ -637,13 +637,14 @@ fn main() {
                                         cea.y420_vics.iter().map(|v| v.to_string()).collect();
                                     println!("  Y420-only VICs: {}", vics.join(", "));
                                 }
-                                if !cea.y420_capability_map.is_empty() {
-                                    let bytes: Vec<String> = cea
-                                        .y420_capability_map
-                                        .iter()
-                                        .map(|b| format!("0x{:02X}", b))
-                                        .collect();
-                                    println!("  Y420 cap map: {}", bytes.join(" "));
+                                if let Some(map) = &cea.y420_capability_map {
+                                    let bytes: Vec<String> =
+                                        map.iter().map(|b| format!("0x{:02X}", b)).collect();
+                                    if bytes.is_empty() {
+                                        println!("  Y420 cap map: no bitmap (every SVD)");
+                                    } else {
+                                        println!("  Y420 cap map: {}", bytes.join(" "));
+                                    }
                                 }
                                 if let Some(ha) = &cea.hdmi_audio {
                                     println!(

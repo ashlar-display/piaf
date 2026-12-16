@@ -504,8 +504,8 @@ fn handle_extended_tag_block(
                 }
             }
         }
-        Some(EXT_TAG_Y420_CAPABILITY_MAP) if cea_caps.y420_capability_map.is_empty() => {
-            cea_caps.y420_capability_map = parse_y420_capability_map(block_data);
+        Some(EXT_TAG_Y420_CAPABILITY_MAP) if cea_caps.y420_capability_map.is_none() => {
+            cea_caps.y420_capability_map = Some(parse_y420_capability_map(block_data));
         }
         Some(EXT_TAG_INFOFRAME) => {
             cea_caps
@@ -1284,7 +1284,29 @@ mod tests {
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
 
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
-        assert_eq!(cea.y420_capability_map, vec![0b0000_0101]);
+        assert_eq!(cea.y420_capability_map, Some(vec![0b0000_0101]));
+    }
+
+    /// A Capability Map with no bitmap is recorded, as apart from no block; of two blocks
+    /// the first is kept, also when it is the empty one.
+    #[test]
+    fn test_y420_capability_map_without_a_bitmap_is_stored() {
+        let map_of = |collection: &[u8]| {
+            let mut ext = [0u8; 128];
+            ext[2] = 4 + collection.len() as u8;
+            ext[4..4 + collection.len()].copy_from_slice(collection);
+            let mut caps = DisplayCapabilities::default();
+            ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
+            let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+            cea.y420_capability_map.clone()
+        };
+        let empty = [(7 << 5) | 1, 0x0F];
+        assert_eq!(map_of(&empty), Some(vec![]));
+        assert_eq!(map_of(&[]), None);
+        assert_eq!(
+            map_of(&[empty[0], empty[1], (7 << 5) | 2, 0x0F, 0b1]),
+            Some(vec![])
+        );
     }
 
     /// An extension block whose data block collection is one HDMI Audio Data Block with
