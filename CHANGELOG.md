@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking changes
 
+- **display-types 0.8 is required** (was `>=0.7.1, <0.8`). piaf re-exports its types, so a
+  dependent that names display-types directly moves to 0.8 with it.
 - **A Short Video Descriptor is read as one byte**, in Video Data Blocks and YCbCr 4:2:0
   Video Data Blocks. A byte from 193 to 253 is that VIC (it was read as native, with the VIC
   128 lower), and 0 or 128 is a reserved descriptor (it was read as a prefix that took
