@@ -1,5 +1,6 @@
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use display_types::ParseWarning;
+use display_types::{ModeSource, TimingCode};
 
 /// A non-fatal condition encountered while parsing or processing an EDID block.
 ///
@@ -212,6 +213,36 @@ pub enum EdidWarning {
         "DisplayID section_byte_count {0} places checksum outside the extension block (max 121)"
     )]
     DisplayIdSectionBytesOutOfRange(u8),
+    /// A DisplayID data block's payload is not the length its contents need. A block of fixed
+    /// length (Interface Power Sequencing `0x0D`, Display Interface `0x0F`) or a Stereo Display
+    /// Interface block (`0x10`, `0x27`) too short for its method's parameters is skipped; a
+    /// Stereo Display Interface block whose timing-code lists run past its end keeps the codes
+    /// before that. edid-decode reports such blocks as failing (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:63`–`:64`, `:965`–`:966`).
+    #[error("DisplayID block tag {tag:#04x} has a {length}-byte payload, {expected} needed")]
+    DisplayIdBlockLength {
+        /// The block's tag (the first byte of its header).
+        tag: u8,
+        /// The payload length the block declares (the third byte of its header).
+        length: u8,
+        /// The payload length its contents need.
+        expected: u8,
+    },
+    /// A DisplayID data block's revision (bits 2:0 of its second header byte) is not the one
+    /// its layout is defined for: 1 for a Stereo Display Interface block `0x10` (DisplayID 1.3
+    /// §4.13), 0 for `0x27` (DisplayID 2.0 and 2.1a §4.6). The block is decoded with that
+    /// layout. edid-decode warns on the revision too (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:47`–`:51`), expecting 1 for both tags
+    /// (`:905`).
+    #[error("DisplayID block tag {tag:#04x} has revision {revision}, {expected} expected")]
+    DisplayIdBlockRevision {
+        /// The block's tag.
+        tag: u8,
+        /// The revision found: bits 2:0 of the block's second header byte.
+        revision: u8,
+        /// The revision the layout is defined for.
+        expected: u8,
+    },
     /// A DisplayID Transfer Characteristics block carries a reserved encoding byte.
     ///
     /// Bits 7:6 of the first payload byte encode the sample bit depth; value `0b11` is
@@ -391,6 +422,63 @@ pub enum EdidWarning {
         /// Vertical sync width as stored, in lines.
         v_sync_width: u16,
     },
+    /// A coded declaration's code names no timing in its table (a VIC piaf's table does not
+    /// list, or a reserved Short Video Descriptor byte): no mode is decoded for it. It keeps
+    /// its entry in `Cea861Capabilities::vics` or `y420_vics`, so later SVDs keep their
+    /// positions.
+    ///
+    /// An SVD byte is read as
+    /// [`SvdByte`](display_types::cea861::SvdByte) reads it; a reserved one (0, 128, 254,
+    /// 255) is reported as the byte itself.
+    /// [`DecodeOptions::svd_221_to_235`](crate::DecodeOptions::svd_221_to_235) can read bytes
+    /// 221–235 as VICs 93–107 instead, and under
+    /// [`SvdZeroByte::Skipped`](crate::SvdZeroByte::Skipped) a 00h byte of a Video Data Block
+    /// is reported without a source and has no entry.
+    ///
+    /// No mode for such a code is what Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:6092`–
+    /// `:6099`, and `:4666`–`:4671` for the 4:2:0 block), NVIDIA's driver (open-gpu-kernel-modules
+    /// `a4b95f6a2db0`, `src/common/modeset/timing/nvt_edidext_861.c:632`–`:633`), the X server
+    /// (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:989`–`:993`), libdisplay-info
+    /// (`548330bca9bd`, `cta-vic.c:9`–`:11`) and edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-cta-block.cpp:614`–`:616`) all do.
+    ///
+    /// Reported for SVDs and YCbCr 4:2:0 Video Data Block VICs.
+    #[error("{} names no known timing; no mode decoded", CodedPlace(*.code, *.mode_source))]
+    UnknownTimingCode {
+        /// The code as the declaration carries it.
+        code: TimingCode,
+        /// The declaration's source, which holds the code too; `None` when it was decoded
+        /// without a block number, as a mode's source is. (Not `source`: `thiserror` reads a
+        /// field of that name as the error's cause.)
+        mode_source: Option<ModeSource>,
+    },
+
+    /// A CVT 3 Byte Code descriptor's code whose byte 0, the 8 least significant bits of its
+    /// lines value, is `00h`: a value VESA E-EDID A.2 Table 3.35 reserves ("Do not use"). The
+    /// code is read anyway, as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:428`–`:429`) and libdisplay-info
+    /// (`548330bca9bd`, `edid.c:959`–`:962`) read it, with a failure. Under
+    /// `Cvt3ByteUnused::FirstByteZero` such a code is unused and never reported.
+    #[error("CVT 3-byte code {index} in descriptor slot {slot} has the reserved lines byte 00h")]
+    Cvt3ByteReservedLines {
+        /// The base block's 18-byte descriptor slot, 0–3.
+        slot: u8,
+        /// The code's position in the descriptor, 0–3.
+        index: u8,
+    },
+}
+
+/// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its
+/// source (`block 1, SVD 3 (VIC 255)`), or without one its code (`VIC 255`).
+struct CodedPlace(TimingCode, Option<ModeSource>);
+
+impl core::fmt::Display for CodedPlace {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.1 {
+            Some(source) => source.fmt(f),
+            None => self.0.fmt(f),
+        }
+    }
 }
 
 /// Where a misplaced HF-EEODB was found, for [`EdidWarning::HfEeodbMisplaced`]'s message.

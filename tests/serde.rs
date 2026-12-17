@@ -79,6 +79,18 @@ fn edid_warning_struct_variants() {
         v_front_porch: 5,
         v_sync_width: 6,
     });
+    assert_round_trips(EdidWarning::UnknownTimingCode {
+        code: TimingCode::Vic(Vic::new(255)),
+        mode_source: Some(ModeSource::Svd {
+            block: 1,
+            index: 3,
+            vic: Vic::new(255),
+        }),
+    });
+    assert_round_trips(EdidWarning::UnknownTimingCode {
+        code: TimingCode::Vic(Vic::new(0)),
+        mode_source: None,
+    });
 }
 
 #[test]
@@ -231,24 +243,18 @@ fn subpixel_layout_variants() {
 
 #[test]
 fn display_interface_type_variants() {
-    assert_round_trips(DisplayInterfaceType::Undefined);
-    assert_round_trips(DisplayInterfaceType::Analog);
-    assert_round_trips(DisplayInterfaceType::LvdsSingle);
-    assert_round_trips(DisplayInterfaceType::LvdsDual);
-    assert_round_trips(DisplayInterfaceType::TmdsSingle);
-    assert_round_trips(DisplayInterfaceType::TmdsDual);
-    assert_round_trips(DisplayInterfaceType::EmbeddedDisplayPort);
-    assert_round_trips(DisplayInterfaceType::DisplayPort);
-    assert_round_trips(DisplayInterfaceType::Proprietary);
-    assert_round_trips(DisplayInterfaceType::Reserved(0xB));
+    for code in 0..=0xF {
+        assert_round_trips(DisplayInterfaceType::from_code(code));
+    }
 }
 
 #[test]
 fn interface_content_protection_variants() {
     assert_round_trips(InterfaceContentProtection::None);
     assert_round_trips(InterfaceContentProtection::Hdcp);
+    assert_round_trips(InterfaceContentProtection::Dtcp);
     assert_round_trips(InterfaceContentProtection::Dpcp);
-    assert_round_trips(InterfaceContentProtection::Reserved(3));
+    assert_round_trips(InterfaceContentProtection::Reserved(5));
 }
 
 #[test]
@@ -260,23 +266,21 @@ fn tile_topology_behavior_variants() {
 }
 
 #[test]
-fn stereo_viewing_mode_variants() {
-    assert_round_trips(StereoViewingMode::FieldSequential);
-    assert_round_trips(StereoViewingMode::SideBySide);
-    assert_round_trips(StereoViewingMode::TopAndBottom);
-    assert_round_trips(StereoViewingMode::RowInterleaved);
-    assert_round_trips(StereoViewingMode::ColumnInterleaved);
-    assert_round_trips(StereoViewingMode::PixelInterleaved);
-    assert_round_trips(StereoViewingMode::Reserved(9));
-}
-
-#[test]
-fn stereo_sync_interface_variants() {
-    assert_round_trips(StereoSyncInterface::DisplayConnector);
-    assert_round_trips(StereoSyncInterface::VesaDin);
-    assert_round_trips(StereoSyncInterface::Infrared);
-    assert_round_trips(StereoSyncInterface::RadioFrequency);
-    assert_round_trips(StereoSyncInterface::Reserved(10));
+fn stereo_viewing_method_variants() {
+    assert_round_trips(StereoViewingMethod::DualInterface {
+        eye: StereoEye::Left,
+        mirroring: DualInterfaceMirroring::TopBottom,
+    });
+    assert_round_trips(StereoViewingMethod::PixelInterleaved { pattern: [0xAA; 8] });
+    for views in [
+        StackedFrameViews::LeftOnTop,
+        StackedFrameViews::Reserved,
+        StackedFrameViews::RightOnTop,
+        StackedFrameViews::NotRead,
+    ] {
+        assert_round_trips(StereoViewingMethod::StackedFrame { views });
+    }
+    assert_round_trips(StereoViewingMethod::Reserved(0x42));
 }
 
 // ---------------------------------------------------------------------------
@@ -285,32 +289,14 @@ fn stereo_sync_interface_variants() {
 
 #[test]
 fn power_sequencing_round_trip() {
-    // #[non_exhaustive]: construct via serde_json to avoid struct literal restriction.
-    let json = r#"{
-        "t1_power_to_signal": 10,
-        "t2_signal_to_backlight": 20,
-        "t3_backlight_to_signal_off": 30,
-        "t4_signal_to_power_off": 40,
-        "t5_power_off_min": 50,
-        "t6_backlight_off_min": 60
-    }"#;
-    let v: PowerSequencing = serde_json::from_str(json).expect("deserialize");
-    assert_round_trips(v);
+    assert_round_trips(PowerSequencing::from_bytes(&[0x55, 10, 30, 40, 50, 60]));
 }
 
 #[test]
 fn display_id_interface_round_trip() {
-    // #[non_exhaustive]: construct via serde_json to avoid struct literal restriction.
-    let json = r#"{
-        "interface_type": "EmbeddedDisplayPort",
-        "spread_spectrum": true,
-        "num_lanes": 4,
-        "min_pixel_clock_10khz": 1000,
-        "max_pixel_clock_10khz": 60000,
-        "content_protection": "Hdcp"
-    }"#;
-    let v: DisplayIdInterface = serde_json::from_str(json).expect("deserialize");
-    assert_round_trips(v);
+    assert_round_trips(DisplayIdInterface::from_bytes(&[
+        0x12, 0x12, 0x06, 0x04, 0x01, 0x09, 0x14, 0x45, 0x11, 0x07,
+    ]));
 }
 
 #[test]
@@ -356,12 +342,15 @@ fn display_id_tiled_topology_no_bezel() {
 
 #[test]
 fn display_id_stereo_interface_round_trip() {
-    let json = r#"{
-        "viewing_mode": "FieldSequential",
-        "sync_polarity_positive": true,
-        "sync_interface": "VesaDin"
-    }"#;
-    let v: DisplayIdStereoInterface = serde_json::from_str(json).expect("deserialize");
+    let mut v = DisplayIdStereoInterface::new(
+        0x10,
+        StereoTimingScope::ListedTimingCodesOnly,
+        StereoViewingMethod::SideBySide {
+            left_half: StereoEye::Right,
+        },
+    );
+    v.timing_codes
+        .push(StereoTimingCode::new(StereoTimingCodeType::Vic, 16));
     assert_round_trips(v);
 }
 

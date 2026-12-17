@@ -96,8 +96,10 @@ pub struct DisplayCapabilities {
     pub max_pixel_clock_mhz: Option<u16>,
     pub timing_formula: Option<TimingFormula>,
     pub preferred_timing: Option<VideoMode>, // every build, unlike supported_modes
+    pub timing_bits: Option<BaseTimingBits>, // the base block's timing bits, as read
     // alloc/std only:
-    pub supported_modes: Vec<VideoMode>,
+    pub supported_modes: Vec<VideoMode>, // every declaration, in `modes_order`
+    pub modes_order: OrderKind, // the order the list was kept in, `List` by default
     // Panel (from DisplayID, alloc/std only):
     pub display_technology: Option<DisplayTechnology>,
     pub operating_mode: Option<OperatingMode>,
@@ -115,7 +117,6 @@ pub struct DisplayCapabilities {
     pub power_sequencing: Option<PowerSequencing>,
     pub transfer_characteristic: Option<DisplayIdTransferCharacteristic>, // alloc/std only
     pub display_id_interface: Option<DisplayIdInterface>,
-    pub stereo_interface: Option<DisplayIdStereoInterface>,
     pub tiled_topology: Option<DisplayIdTiledTopology>,
     // Diagnostics and extension data (alloc/std only):
     pub warnings: Vec<ParseWarning>,
@@ -128,13 +129,14 @@ rather than `u8` because the `0xFD` range limits descriptor can add a 255-unit o
 extend beyond the 8-bit range.
 
 `preferred_timing` is the base block's first timing descriptor, with its full timing and
-source `Dtd { block: 0, index: 0 }`: EDID 1.4 and later always have one, EDID 1.3 and earlier
-only with the preferred-timing feature bit set (as edid-decode, libdisplay-info and Linux's
-DRM read it). `preferred_image_size_mm` is that descriptor's image size, under the same
-rule. Known gap until each descriptor's own size is decoded: an EDID 1.3 or earlier without
-the feature bit reports no size, even when its first timing descriptor gives one; the
-field's documentation in display-types says where to read it meanwhile. Extension blocks never fill either. Only the base block's handler sets them; a base
-handler that corrects them is registered after it ([extensibility](extensibility.md)).
+source `Dtd { block: 0, area: DtdArea::Descriptors, index: 0 }`: EDID 1.4 and later always
+have one, EDID 1.3 and earlier only with the preferred-timing feature bit set (as
+edid-decode, libdisplay-info and Linux's DRM read it). `preferred_image_size_mm` is that
+descriptor's image size, under the same rule. Known gap until each descriptor's own size is
+decoded: an EDID 1.3 or earlier without the feature bit reports no size, even when its first
+timing descriptor gives one; the field's documentation in display-types says where to read
+it meanwhile. Extension blocks never fill either. Only the base block's handler sets them; a
+base handler that corrects them is registered after it ([extensibility](extensibility.md)).
 
 ### `StaticDisplayCapabilities<const MAX_MODES: usize>` (static pipeline, all tiers)
 
@@ -148,12 +150,14 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     pub manufacturer: Option<ManufacturerId>,
     // ...
     pub preferred_timing: Option<VideoMode>, // set even when supported_modes is full
+    pub timing_bits: Option<BaseTimingBits>,
 
-    // Mode storage
+    // Mode storage: the first MAX_MODES declarations by the order
     pub supported_modes: [Option<VideoMode>; MAX_MODES],
     pub num_modes: usize,
 
-    // Warning storage and the dropped-mode count (private; see the accessors below)
+    // Warning storage, the dropped-mode count and the order's kind (private; see the
+    // accessors below)
 }
 ```
 

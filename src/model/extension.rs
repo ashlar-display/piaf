@@ -22,8 +22,11 @@ pub trait ExtensionHandler: core::fmt::Debug {
     /// Inspect `blocks` and update `caps` accordingly.
     ///
     /// `blocks` contains all extension blocks with this handler's registered tag, in the
-    /// order they appear in the EDID stream. Push non-fatal issues to `warnings` rather
-    /// than panicking or discarding silently.
+    /// order they appear in the EDID stream. Report non-fatal issues rather than panicking
+    /// or discarding silently: to `warnings`, which the dispatch appends to
+    /// `caps.warnings` once this handler returns, or straight into `caps` (with
+    /// `caps.push_warning`), which keeps them in the order found among the handler's other
+    /// warnings, as the built-in handlers do.
     fn process(
         &self,
         blocks: &[&[u8; 128]],
@@ -111,7 +114,14 @@ impl<'a> HandlerContext<'a> {
 
 /// Processes one or more 128-byte EDID blocks in a no-alloc context.
 ///
-/// The no-alloc counterpart to [`ExtensionHandler`]. Implement this trait on a unit struct (or
+#[cfg_attr(
+    any(feature = "alloc", feature = "std"),
+    doc = " The no-alloc counterpart to [`ExtensionHandler`]. Implement this trait on a unit struct (or"
+)]
+#[cfg_attr(
+    not(any(feature = "alloc", feature = "std")),
+    doc = " The no-alloc counterpart to `ExtensionHandler`. Implement this trait on a unit struct (or"
+)]
 /// any `const`-constructible type) and place an instance in a `static` to register it with
 /// `capabilities_from_edid_static`.
 ///

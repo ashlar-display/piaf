@@ -46,7 +46,8 @@ DisplayID 2.x writes into three places:
 - **`DisplayIdCapabilities`** (extension tag `0x70`) — DisplayID-specific records
   including the Display Parameters image size (`image_size`) and 2.x-only structures
   (`manufacturer_oui`, `display_params_v2`,
-  `dynamic_timing_range`, `interface_features`, `stereo_interface_v2`, `container_id`,
+  `dynamic_timing_range`, `interface_features`, `stereo_interfaces` (1.x `0x10` and 2.x
+  `0x27`), `container_id`,
   `vendor_specific`).
 - **`Cea861Capabilities`** (extension tag `0x02`) — only via the `0x81` CTA DisplayID
   Block. See [§ 0x81 CTA DisplayID Block](#cta-displayid-block-0x81-merge-with-cea-861-data).
@@ -119,12 +120,14 @@ are not currently decoded.
 
 ### Stereo Display Interface Block (`0x27`)
 
-| Field                     | Source                                                                                                                                                                                                               |
-|---------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `did.stereo_interface_v2` | Method byte → `StereoViewingMethodV2` (Field Sequential, Side-by-Side, Pixel Interleaved, Dual Interface, Multi-View, Stacked Frame, Proprietary, or `Reserved(byte)`); timing scope from revision byte upper 2 bits |
+| Field                   | Source                                                                                     |
+|-------------------------|--------------------------------------------------------------------------------------------|
+| `did.stereo_interfaces` | One `DisplayIdStereoInterface` per block, tag `0x27`: timing scope from revision bits 7:6, the method and its parameters (`StereoViewingMethod`), the timing-code lists |
 
-The optional inline timing-code list (when timing scope indicates per-method codes)
-is not currently decoded.
+DisplayID 2.0 and 2.1a §4.6 define `0x27` with DisplayID 1.3's `0x10` layout; both are
+decoded by one function, described under
+[`0x10`](./displayid-block-tags.md#stereo-display-interface-data-block-0x10). The revision
+`0x27` is defined for is 0.
 
 ### Tiled Display Topology Block (`0x28`)
 
@@ -168,9 +171,9 @@ extension block on the same EDID — **regardless of which extension is processe
 first**. The behaviour:
 
 - VICs and timing-bearing extended-tag blocks contribute video modes to
-  `caps.supported_modes` with the same merge rule the CEA-861 path uses (the
-  architecture document's "Merging"); modes already present (from a base-block DTD,
-  DisplayID timing block, or CEA-861 SVD) are not duplicated.
+  `caps.supported_modes` as the CEA-861 path does (the architecture document's "Every
+  declaration"): each is appended as a declaration of its own, also when a base-block DTD,
+  a DisplayID timing block or a CEA-861 SVD declares the same mode.
 - All CTA-specific state — audio descriptors, vendor-specific blocks, HDR static and
   dynamic metadata, colorimetry, video capability, infoframe descriptors, room
   configuration, speaker locations, T7/T8/T10VTDB entries, Y420 VDB / capability map,
@@ -255,6 +258,7 @@ them. Field-level conflicts resolve as follows:
 |------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `DisplayIdVersionUnknown(u8)`                  | Version byte is outside the known ranges (0x10–0x1F, 0x20). The block is skipped.                                                                         |
 | `UnsupportedV2BlockRevision { tag, revision }` | A 2.x data block carries a revision byte DisplayID 2.x marks as reserved. The block is parsed anyway with the revision-0 wire format; values may be incorrect. |
+| `DisplayIdBlockRevision { tag, revision, expected }` | A Stereo Display Interface block `0x27` whose revision (bits 2:0) is not 0. The block is decoded anyway. |
 
 The section-level warnings (`DisplayIdExtensionCountMismatch`,
 `DisplayIdChecksumMismatch`, `DisplayIdSectionBytesOutOfRange`) are shared with 1.x —

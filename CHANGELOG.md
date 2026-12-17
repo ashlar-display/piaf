@@ -7,6 +7,308 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-17
+
+### Breaking changes
+
+- **display-types 0.8 is required** (was `>=0.7.1, <0.8`). piaf re-exports its types, so a
+  dependent that names display-types directly moves to 0.8 with it.
+- **A Short Video Descriptor is read as one byte**, in Video Data Blocks and YCbCr 4:2:0
+  Video Data Blocks. A byte from 193 to 253 is that VIC (it was read as native, with the VIC
+  128 lower), and 0 or 128 is a reserved descriptor (it was read as a prefix that took
+  the next byte as its VIC). Every byte keeps an entry in `vics` and `y420_vics`, a reserved
+  one as itself and not native, so the positions the Capability Map's bits count are those of
+  the block.
+- **`ModeSink` gains a required method, `push_displayid_preferred(&mut self, source:
+  ModeSource)`**: a custom implementation adds it (ignoring the call is fine). It records the
+  source of a DisplayID timing whose preferred bit is set.
+- **`StaticDisplayCapabilities` is no longer a `ModeSink`**: its `push_mode` stored a mode in
+  address order whatever order the list was kept in, so a mode added after a parse under
+  another order landed out of place while `modes_order()` still named the parse's order. A
+  mode now goes in by an order: `insert_mode(mode, &order)`, or `caps.sink(&order)` for a
+  `StaticContext` driving a handler by hand (`StaticContext::new(&mut caps)` becomes
+  `StaticContext::new(&mut caps.sink(&ListOrder)?)`). `push_warning` stays, as an inherent
+  method.
+- **Stereo Display Interface blocks are kept in `DisplayIdCapabilities::stereo_interfaces`**,
+  one `DisplayIdStereoInterface` per block, DisplayID 1.x `0x10` and 2.x `0x27` alike
+  (display-types' one type for both). `DisplayCapabilities::stereo_interface` and
+  `DisplayIdCapabilities::stereo_interface_v2` are gone, and with them the 1.x types
+  `StereoViewingMode` and `StereoSyncInterface`; `DisplayIdStereoInterfaceV2`,
+  `StereoViewingMethodV2` and `StereoTimingScopeV2` lose their suffix. Newly re-exported:
+  `StereoViewingMethod`, `StereoEye`, `DualInterfaceMirroring`, `StackedFrameViews`.
+  `StaticDisplayCapabilities::stereo_interface` takes the new type (4,712 bytes on
+  `thumbv7em-none-eabi` at `MAX_MODES = 64`).
+- **`DisplayIdInterface` and its types are DisplayID 1.3's** (display-types, re-exported, with
+  the new `AnalogInterfaceSubtype`, `InterfaceColorDepths`, `SpreadSpectrumType`,
+  `LvdsAttributes` and `DataEnableSettings`): see display-types' changelog and Fixed below.
+- **`PowerSequencing`'s fields are DisplayID 1.3's** (display-types, re-exported):
+  `t1_min`, `t1_max`, `t2_max`, `t3_max`, `t4_min`, `t5_min`, `t6_min`, with `_us` methods;
+  `PowerSequencing::new` is replaced by `from_bytes` (see Fixed).
+- **`T7VtdbBlock` has no `y420` flag** (display-types, re-exported): a T7VTDB's revision
+  byte is followed by the descriptor, and the second header byte the flag was read from is
+  not in the block (see Fixed). `cea.t7_vtdb[i].mode` is unchanged.
+- **`ModeSource` is display-types 0.8's**, which piaf re-exports: one variant per kind of
+  declaration, each saying where in the EDID the declaration sits. A DTD's source is
+  `Dtd { block, area: DtdArea::Descriptors, index }`; `Vic` and `DmtId` are gone, and a
+  source's code is read with `vic()`, `hdmi_vic()` and `dmt_id()`. display-types' changelog
+  maps the old variants to the new ones.
+- **An SVD's source is `Svd { block, index, vic }`, and a YCbCr 4:2:0 Video Data Block
+  VIC's `Y420Vdb { block, index, vic }`** (both were `Vic(n)`, so a 4:2:0-only VIC looked
+  like an SVD). `block` is the EDID block holding the data block, a CTA-861 extension or a
+  DisplayID extension's CTA block (`0x81`); `index` is the VIC's position in
+  `Cea861Capabilities::vics` or `y420_vics`, one list across the EDID's CTA-861 data, so it
+  finds the SVD's native flag and the bit of a YCbCr 4:2:0 Capability Map that names it.
+  Every pipeline and build numbers as Linux DRM does: the CTA-861 extensions' VICs in block
+  order, then the DisplayID CTA blocks' in block order, whatever order the blocks sit in or
+  the handlers run in. As for a DTD, a VIC decoded without a block number
+  (`ExtensionHandler::process` called directly) has no source.
+- **A DisplayID CTA block's VICs follow every CTA-861 extension's in `vics` and
+  `y420_vics`**, also where the DisplayID extension comes first or its handler runs first;
+  each list held the VICs in the order the handlers decoded them.
+- **An Established Timings I or II mode's source is `Established { timing }`, and an
+  Established Timings III mode's `EstablishedIii { slot, timing }`** (both had none): the
+  bit, and for III the descriptor slot (0–3), the same under every `established_*` option,
+  which change only the mode a bit decodes to.
+- **A standard timing's source is `Standard { place, index, dmt_id }`** (it had none):
+  `place` `None` for bytes 26h–35h, or the FAh descriptor's slot; `index` the code's
+  position there, unused codes counted; `dmt_id` the DMT ID DMT 1.13 Table 2-1 gives the
+  code, `None` for a code DMT does not list, whatever `standard_dmt_match` decodes it as.
+- **A CVT 3-byte code's modes are sourced `Cvt3Byte { place, index, rate }`** (they had
+  none): one per supported rate bit, `place` the F8h descriptor's slot and `index` the
+  code's position (0–3). 60 Hz and 60 Hz reduced blanking read as the same timing, and each
+  is kept with its own `rate`.
+- **A CTA VTB-EXT data block's timings are sourced** (they had none), in `supported_modes`
+  and in `vtb_ext`: its Detailed Timing Blocks `Dtd { block, area: DtdArea::VtbExt, index }`,
+  its CVT 3-byte codes `Cvt3Byte` and its standard timings `Standard`, both with
+  `place: DescriptorPlace::VtbExt { block }`; `block` the CTA extension, `index` the
+  position among the data block's timings of that kind. Every declaration is kept, a timing
+  declared twice once per declaration (the block used to list it once, the first kept).
+- **A DisplayID timing's source is `DisplayId { block, container: Section, timing, index,
+  code }`**: `block` the EDID block holding the DisplayID section, `timing` the data block's
+  type, and `index` the declaration's position among the block's declarations of that type,
+  counted on across data blocks of the type, those that decode to no mode included.
+  Detailed and short timings (Type I, II, III, V, VI, VII, IX) had none and have `code:
+  None`. Coded ones (Type IV, Type VIII, the VESA and CTA timing bitmaps) were sourced by
+  their table and now carry their code (`TimingCode::Dmt`, `Vic` or `HdmiVic`); an HDMI VIC
+  had none. A bitmap's `index` is its bit's. In both pipelines; without a block number
+  (`ExtensionHandler::process` called directly) there is no source.
+- **A DisplayID timing carried in a CTA data block (T7VTDB, T8VTDB, T10VTDB) is sourced
+  `DisplayId { block, container: CtaDataBlock, timing, index, code }`** (they had none, a
+  T8VTDB code its table's `Table(..)`), in `supported_modes` and in `Cea861Capabilities`'
+  `t7_vtdb` and `t8_vtdb`: `block` the CTA extension, `index` the position among the
+  collection's timings of that type (a T7VTDB's one descriptor counted whether or not it
+  decodes, each code a T8VTDB reads, each T10VTDB descriptor), and a T8VTDB's `code` its DMT
+  code; inside a DisplayID CTA block (`0x81`), `block` is the DisplayID extension. These
+  blocks are decoded in alloc builds only, as before.
+- **Every declaration is kept; modes are no longer merged.** `supported_modes` (both
+  pipelines) holds one entry per declaration, each with its source and its own timing: a
+  mode declared as an established timing, a standard timing, a DTD and an SVD is four
+  entries. piaf used to keep one entry per mode, by width, height, scan, rate to the hertz
+  and frame total, the one a DTD, a timed or a sourced declaration took over. Which
+  declarations are one mode is the caller's choice now, with display-types'
+  `group_modes`. `StaticDisplayCapabilities::modes_dropped` counts every declaration that
+  did not fit, a repeated mode included. The upgrade: a consumer that wants one entry per
+  mode groups the list with `mode_groups` (both outputs; `ExactTiming` or its own rule) and
+  takes each group's representative: `representative(&DetailOrder)` (a DTD, then a
+  declaration with a timing, then one with a source) ranks as 0.9.0's merge did, so in a
+  group 0.9.0 also formed it is the entry 0.9.0 kept, and a driver listing one mode per
+  group comes closest to 0.9.0's list with it. `ExactTiming` keeps apart what 0.9.0 merged
+  by rate to the hertz (a 59.94 Hz DTD and a 60 Hz VIC) or by frame total (two DTDs that
+  differ only in their porches); a rule of the caller's own can join them.
+- **`capabilities_from_edid_static_with_options` takes the `ModeOrder` its modes are kept
+  in**, a fourth argument (`&ListOrder` keeps address order, as before) and a third generic
+  parameter. Each mode is stored where the order ranks it as it arrives, address order inside
+  its ties, and a full list keeps the first `N` by the order: it makes room by dropping the
+  entry that ranks last. Under `ListOrder` that is now the last `N` in address order whatever
+  the handlers' order; a full list used to drop the last pushed, and with `alloc` the
+  handlers run by tag, so where extension tags interleave it could drop an earlier block's
+  modes and keep a later one's.
+- **`capabilities_from_edid_with_options` takes the `ModeOrder` its modes are kept in**
+  too, a fourth argument and a second generic parameter: the address-ordered list is sorted
+  by it, stably (`sort_modes`), so both pipelines give the same list in every order, and
+  `DisplayCapabilities::modes_order` records its kind. Pass `&ListOrder` for the list as
+  before. Without `alloc` the output has no mode list and the order is not used.
+- **The base block's modes come in byte order, in both pipelines:** the established
+  timings, the standard timings, then the four 18-byte descriptors by slot, each a detailed
+  timing or a display descriptor's modes (Established Timings III, CVT 3-byte codes,
+  standard timings). Alloc builds listed the display descriptors' modes first and the
+  detailed timings last; bare `no_std` the detailed timings before the display descriptors,
+  whatever their slots.
+- **The extensions' modes come in block order, in every pipeline and build**, however the
+  extension tags interleave: once every handler has run, the list is sorted, stably, by the
+  block each mode's source names (`ModeSource::block`), modes without one last. Alloc
+  builds listed them by handler, so a DisplayID extension's modes came after every CTA-861
+  extension's whatever the blocks' order.
+
+### Added
+
+- **`DecodeOptions::svd_zero_byte` (`SvdZeroByte`)**: `Skipped` gives a 00h byte of a Video
+  Data Block no position, so later SVDs move up one, as HiSilicon's HDMI driver does, for a
+  caller that replaces it. The default keeps its position. **`EdidFacts` gains
+  `cta_extension_svd_zero_bytes`**, which the numbering of DisplayID CTA blocks' SVDs needs.
+- **`DecodeOptions::y420_vdb_native_svd` (`Y420VdbNativeSvd`)**: `Invalid` gives the bytes
+  129–192 of a YCbCr 4:2:0 Video Data Block no timing, as HiSilicon's HDMI driver does, for a
+  caller that replaces it. The default reads them as VICs 1–64.
+- **`DecodeOptions::svd_221_to_235` (`Svd221To235`)**: `LowSevenBits` reads the Short
+  Video Descriptor bytes 221–235 as VICs 93–107, as Qualcomm's msm8998 driver does, for a
+  caller that replaces it. The default reads each as itself, a VIC that names no timing.
+- **Three DisplayID preferred-bit settings** on `DecodeOptions`: `displayid_type_i_bit_7`
+  (`DisplayIdTypeIBit7`: `Preferred`, the standard's, by default; edid-decode's
+  `Ycbcr420FromRevision2`, which reads Type I's bit as 4:2:0 support from block revision 2),
+  `displayid_short_preferred` (`DisplayIdShortPreferred`: `Read` by default; NVIDIA's `Ignore`
+  for Types III and V) and `displayid_type_vii_bit_7` (`DisplayIdTypeViiBit7`: `ByRevision`,
+  the standard's, by default; Linux's `AlwaysPreferred`). Each has a `with_` builder.
+- **`t7vtdb_bit_7` setting** on `DecodeOptions` (`T7vtdbBit7`): how byte 3 bit 7 of a
+  CTA-861 T7VTDB's descriptor is read, in a CTA extension and in a DisplayID CTA block alike.
+  `Ycbcr420` by default (edid-decode); NVIDIA's `Ycbcr420AboveMinimumPixelClock` sets `y420`
+  only when the pixel clock is above 590,000 kHz; libdisplay-info's `Preferred` records the
+  block's source in `displayid_preferred` and sets no `y420`. It has a `with_t7vtdb_bit_7`
+  builder.
+- **The DisplayID preferred bit, recorded**: `DisplayCapabilities::displayid_preferred` and
+  `StaticDisplayCapabilities::displayid_preferred`, in every build, hold the `ModeSource` of
+  each DisplayID timing whose preferred bit is set, in address order (capacity 8, overflow
+  counted in `dropped()`), whether or not the timing gave a mode. Read from Types I and II
+  (DisplayID 1.3 §4.4.1, §4.4.2), III and V (§4.4.3, §4.4.5), VI (§4.4.6) and, in block
+  revisions 0 and 1, VII (2.1a §4.3.1), and, under `t7vtdb_bit_7 = Preferred`, from a T7VTDB
+  (also in bare `no_std`, which decodes no T7VTDB timing). Which timing `preferred_timing`
+  names is unchanged.
+- **Two CVT 3-byte code settings** on `DecodeOptions`: `cvt_3_byte_unused`
+  (`Cvt3ByteUnused`: `AllZeroAfterFirst`, the standard's, by default; Linux's `AllZero`;
+  NVIDIA's `FirstByteZero`, piaf's earlier reading) and `cvt_3_byte_codes` (`Cvt3ByteCodes`:
+  `Read`, or the X server's `Ignore`, which decodes no mode and keeps the timing bits).
+- **`EdidWarning::Cvt3ByteReservedLines { slot, index }`**: a CVT 3-byte code read with
+  byte 0 `00h`, a value VESA E-EDID reserves; the code is decoded anyway, as edid-decode and
+  libdisplay-info decode it.
+- **Adding modes to `StaticDisplayCapabilities` after the parse:** `insert_mode(mode, &order)`
+  stores a mode where the order ranks it, as the pipeline does, and refuses one given with
+  an order of another kind than `modes_order()` with the new `OrderMismatch { kept, given }`
+  (an empty list takes the order's kind); `sink(&order)` returns the new `OrderedSink`, a
+  `ModeSink` with the same check; `set_modes(modes, kind)` replaces the list with one the
+  caller orders itself and records the kind it states, counting the modes that do not fit.
+- **Five Stereo Display Interface settings** on `DecodeOptions`, each defaulting to the
+  standard: `stereo_dual_interface_eye` (`StereoDualInterfaceEye`: `Bit0Left`, or edid-decode's
+  `Bit0Right`), `stereo_stacked_frame` (`StereoStackedFrame`: `Reserved`, edid-decode's
+  `RightOnTop`, NVIDIA's `NotRead`), `stereo_timing_codes` (`StereoTimingCodes`: `Read`, or
+  NVIDIA's `Ignore`), `stereo_reserved_code_type` (`StereoReservedCodeType`: `Keep`, or
+  edid-decode's `Drop`) and `stereo_blocks` (`StereoBlocks`: `Every`, or NVIDIA's
+  `LastOnly`).
+- **`EdidWarning::DisplayIdBlockRevision { tag, revision, expected }`**: a Stereo Display
+  Interface block whose revision (bits 2:0) is not 1 (`0x10`) or 0 (`0x27`); the block is
+  decoded anyway. `DisplayIdBlockLength` is raised for a Stereo Display Interface block too
+  short for its method's parameters, or whose timing-code lists run past its end.
+- **`EdidWarning::DisplayIdBlockLength { tag, length, expected }`**: a DisplayID data block
+  skipped because its payload is not the length its tag's layout defines, raised for the
+  Interface Power Sequencing (`0x0D`, 6 bytes) and Display Interface (`0x0F`, 10 bytes)
+  blocks, which edid-decode reports as failing too.
+- **`DecodeOptions::interface_content_protection`** (`InterfaceContentProtectionField`): which
+  bits of a DisplayID Display Interface block's content protection byte are read. `Bits2To0`,
+  the default, is the standard (DisplayID 1.3 §4.12.4) and NVIDIA's reading; `Bits3To0` is
+  edid-decode's, which reads reserved bit 3 into a reserved code.
+- **`mode_groups(&rule)` on both outputs**, the declarations grouped into modes by a
+  `ModeMatch` (display-types' `group_modes`), every stored mode in one group:
+  `DisplayCapabilities::mode_groups` (display-types, `alloc`) and
+  `StaticDisplayCapabilities::mode_groups`, whose storage is `MAX_MODES` slots of 2 bytes
+  inside the returned value. piaf re-exports the grouping types: `ModeMatch`,
+  `ModeMatchExt`, `MatchKind`, `ExactTiming`, `TimingFields`, `group_modes`, `ModeGroups`,
+  `ModeGroup`, `Groups` and `GroupSlot`. `StaticDisplayCapabilities::iter_modes` is
+  `Clone`, so a list can be walked twice.
+- **The orders a mode list is kept in, re-exported from display-types**: `ModeOrder`, its
+  presets `ListOrder`, `EEdidOrder` and `DetailOrder`, `OrderKind`, `PolicyName` and
+  `sort_modes`; and **`StaticDisplayCapabilities::modes_order()`**, the `OrderKind` its
+  modes were kept in.
+- **The base block's timing bit sets, as read** (`timing_bits` on `DisplayCapabilities` and
+  `StaticDisplayCapabilities`, in every build; `BaseTimingBits` re-exported): the
+  established timings, each Established Timings III descriptor's bytes by slot, and each
+  used CVT 3-byte code's third byte by slot and code. It keeps the bits no mode declares
+  (byte 25h's manufacturer bits, Established Timings III's reserved bits, a CVT code's
+  preferred rate), and is read whatever the decode options turn into modes. A static
+  output grows by 104 bytes, to 4,688 bytes at `MAX_MODES = 64` on `thumbv7em-none-eabi`.
+- **`ModeSource`'s parts are re-exported at the crate root** (`DtdArea`, `DescriptorPlace`,
+  `DisplayIdContainer`, `DisplayIdTiming`, `TimingCode`, the codes `Vic`, `HdmiVic` and
+  `DmtId`, and the established-timing and CVT-rate types), so a caller builds and matches a
+  source without naming display-types.
+- **`EdidWarning::UnknownTimingCode { code, mode_source }`**: an SVD or a YCbCr 4:2:0 Video
+  Data Block VIC that piaf's VIC table does not list was skipped without a word; it still
+  gives no mode, and now this warning, with the code and the declaration's source. The VIC
+  keeps its entry in `Cea861Capabilities::vics`, as before. A reserved SVD byte (0, 128,
+  254, 255) is reported the same way, with the byte as the code. A DisplayID Type
+  IV or Type VIII code (a T8VTDB's included), or a VESA or CTA timing bitmap bit, that its
+  table does not list gives the warning too (a VIC or HDMI VIC above 255 included); a code
+  of the reserved code type still gives neither mode nor warning.
+- **`EdidFacts::cta_extension_svds` and `cta_extension_y420_vics`**: how many SVDs and
+  YCbCr 4:2:0 Video Data Block VICs the CTA-861 extension blocks declare, in all, counted by
+  `edid_facts` as the CTA decoder counts them (the 4:2:0 ones with `alloc` only); the
+  DisplayID CTA blocks' VICs are numbered on from them. A `StaticContext` built by hand
+  without them numbers those VICs from 0.
+
+### Fixed
+
+- **`serde` builds without `std`**: the `serde` feature pulled in `serde`'s standard
+  library support, so `alloc,serde` and `serde` did not build for a target without one.
+- **A Capability Map Data Block with no bitmap is recorded** (`y420_capability_map` is
+  `Some` of no bytes; display-types): it was stored as an EDID without the block is, losing
+  that every Short Video Descriptor also takes YCbCr 4:2:0.
+- **A T7VTDB's byte 3 bit 7 is read**: the descriptor was decoded as DisplayID revision 0, so
+  the bit was neither 4:2:0 support nor preferred. By default it is 4:2:0 support now (the
+  mode sets `y420`, as edid-decode and NVIDIA read it); see `t7vtdb_bit_7` under Added.
+- **A DisplayID Type I or Type VII block's revision is bits 2:0 of its second byte**: the
+  whole byte was compared, so a Type VII block in revision 1 with its DSC pass-through flag
+  (bit 3) set read as revision 9, and its byte 3 bit 7 as 4:2:0 support (`y420`) instead of
+  preferred; under `Ycbcr420FromRevision2` a Type I block with a reserved bit set read the
+  same way. DisplayID 1.3 and 2.1a Table 4-17; edid-decode masks the byte too.
+- **CVT 3-byte codes are unused only as the standard pads them**: codes #2–#4 of `00 00 00`.
+  A code whose byte 0 is `00h` was dropped without a warning, code #1 of `00 00 00`
+  included, so `timing_bits` left out codes the descriptor holds; they are read now, with
+  `Cvt3ByteReservedLines`, and the earlier reading is `Cvt3ByteUnused::FirstByteZero`.
+- **Stereo Display Interface blocks are read as DisplayID defines them** (1.3 §4.13; 2.0 and
+  2.1a §4.6), one decoder for `0x10` and `0x27`. `0x10` was read with a layout DisplayID does
+  not define (a viewing mode and sync polarity in byte 0, a sync interface in byte 1). `0x27`
+  read dual interface and stacked frame bit 0 = 1 as the right eye (edid-decode's readings,
+  now settings: the standard reads the left eye and a reserved value), bounded the parameters
+  by the method section's length (they are now read at their fixed offsets, as edid-decode and
+  NVIDIA read them), and kept the first block only, dropping later ones without a warning
+  (every block is kept now).
+- **The Display Interface Data Block is read as DisplayID 1.3 §4.12 defines it**: a 10-byte
+  payload with the interface type and links, version, colour depths, content protection,
+  spread spectrum and attributes (display-types' `DisplayIdInterface::from_bytes`). piaf read a
+  7-byte layout DisplayID does not define (an interface type in the low nibble, a lane count,
+  a pixel clock range) from any payload of 7 bytes or more; a payload of any other length
+  than 10 is now skipped, as edid-decode and NVIDIA skip it.
+- **The Interface Power Sequencing Block is read as DisplayID 1.3 §4.10 defines it**: a
+  6-byte payload with T1's minimum and maximum, T2's and T3's maximums and T4's to T6's
+  minimums, in 0.1, 2 and 10 ms units (display-types' `PowerSequencing::from_bytes`). piaf read
+  each byte as a "minimum in 2 ms units" from any payload of 6 bytes or more; a payload of any
+  other length than 6 is now skipped, as edid-decode and NVIDIA skip it.
+- **A T7VTDB is read as DisplayID 2.1a §4.3.1 packs it**: the revision byte, then the
+  descriptor, 21 + M bytes after the extended tag. piaf read a second header byte ahead of
+  the descriptor and needed 22 bytes, so a block in the standard layout gave no mode and no
+  warning. A descriptor longer than 20 bytes (M > 0) is read for its first 20.
+- **`capabilities_from_edid` reports warnings in the order they occurred**, as
+  `capabilities_from_edid_static` does: the parser's first, then each handler's in the
+  order it found them. It used to list the warnings handlers pushed into `caps` first,
+  then the parser's, then those handlers returned in their `warnings` list, so the base
+  block's `DtdBordersAmbiguous` came before its `InvalidManufacturerId` and a CTA-861
+  block's `MalformedDataBlock` after every other warning. The built-in handlers now push
+  every warning into `caps` where they find it and leave `warnings` empty; a custom
+  handler's `warnings` list is appended as soon as that handler returns.
+- **`capabilities_from_edid` reports a DisplayID CTA block's (`0x81`) warnings once.** It
+  decoded the block twice, for its modes and again for its CTA-861 data, and reported each
+  warning (`MalformedDataBlock`, an unknown VIC's `UnknownTimingCode`) twice. The block is
+  now decoded once, at its place among the section's data blocks, in both pipelines.
+
+### Internal
+
+- Coverage runs in its own `coverage.yml`. Release Tag is the shared workflow from
+  `ashlar-display/.github` and waits for coverage as well as CI and fuzzing.
+- Publish uses the shared workflows: it runs `ci.yml` itself on the release tag, and
+  refuses a git dependency. Releases verify with `gh attestation verify` as before.
+- **Release Prep calls the shared workflow in `ashlar-display/.github`** (pinned to v1.0.0),
+  which the crates keep in one place. Besides `cargo semver-checks`, it finds breaking changes
+  that the check cannot see: a public dependency whose requirement no longer accepts a release
+  the last one accepted, and a `### Breaking changes` heading under `[Unreleased]`; either one
+  makes the release at least minor. A requested minor bump is no longer refused for a breaking
+  change, and the checkout keeps no git credentials while the crate builds.
+
 ## [0.9.0] - 2026-12-05
 
 ### Breaking changes

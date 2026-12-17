@@ -54,26 +54,48 @@ pub use model::ExtensionData;
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::ParseWarning;
 pub use model::{
-    AnalogColorType, AnalogSyncLevel, BacklightType, Chromaticity, ChromaticityPoint,
-    ColorBitDepth, ColorManagementData, CustomColorSpaceEotfCombo, CvtAlgorithm, CvtAspectRatio,
-    CvtAspectRatios, CvtScaling, CvtSupportParams, DcmChannel, DecodeOptions, DigitalColorEncoding,
+    AnalogColorType, AnalogInterfaceSubtype, AnalogSyncLevel, BacklightType, Chromaticity,
+    ChromaticityPoint, ColorBitDepth, ColorManagementData, CustomColorSpaceEotfCombo,
+    Cvt3ByteCodes, Cvt3ByteUnused, CvtAlgorithm, CvtAspectRatio, CvtAspectRatios, CvtScaling,
+    CvtSupportParams, DataEnableSettings, DcmChannel, DecodeOptions, DigitalColorEncoding,
     DisplayCapabilities, DisplayFeatureFlags, DisplayGamma, DisplayIdInterface,
-    DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DisplayIdStereoInterface,
-    DisplayIdStereoInterfaceV2, DisplayIdTiledTopology, DisplayInterfaceFeatures,
-    DisplayInterfaceType, DisplayTechnology, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy,
-    DtdInterlaceReading, EdidError, EdidFacts, EdidSource, EdidVersion, EdidWarning,
-    Established1152x870, EstablishedIiiVersion, EstablishedInterlaced, EstablishedNonDmt,
-    ExtensionLibrary, ExtensionMetadata, ExtensionTagRegistry, FieldRule, GtfSecondaryParams,
-    InterfaceContentProtection, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
-    KnownExtensions, MAX_STATIC_WARNINGS, ManufactureDate, ManufacturerId, ModeSink, ModeSource,
-    MonitorString, OperatingMode, ParsedEdidRef, PhysicalOrientation, PowerSequencing, RefreshRate,
-    RotationCapability, Scan, ScanDirection, ScreenSize, Standard248Pixels, Standard256Pixels,
-    StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, StaticContext,
-    StaticDisplayCapabilities, StaticExtensionHandler, StereoMode, StereoSyncInterface,
-    StereoTimingCode, StereoTimingCodeType, StereoTimingScopeV2, StereoViewingMode, SubpixelLayout,
-    SyncDefinition, TileBezelInfo, TileTopologyBehavior, TimingFormula, TransferPointEncoding,
-    TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, TypeIxStereoMode, Vic39Dtd, VideoInputFlags,
-    VideoInterface, VideoMode, WhitePoint, ZeroPixelLocation,
+    DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DisplayIdShortPreferred,
+    DisplayIdStereoInterface, DisplayIdTiledTopology, DisplayIdTypeIBit7, DisplayIdTypeViiBit7,
+    DisplayInterfaceFeatures, DisplayInterfaceType, DisplayTechnology, DtdBorderPolicy,
+    DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, DualInterfaceMirroring, EdidError,
+    EdidFacts, EdidSource, EdidVersion, EdidWarning, Established1152x870, EstablishedIiiVersion,
+    EstablishedInterlaced, EstablishedNonDmt, ExtensionLibrary, ExtensionMetadata,
+    ExtensionTagRegistry, FieldRule, GtfSecondaryParams, InterfaceColorDepths,
+    InterfaceContentProtection, InterfaceContentProtectionField, InterlaceDecoding,
+    InterlaceReading, InterlacedRateHalfLine, KnownExtensions, LvdsAttributes, MAX_STATIC_WARNINGS,
+    ManufactureDate, ManufacturerId, ModeSink, ModeSource, MonitorString, OperatingMode,
+    OrderMismatch, OrderedSink, ParsedEdidRef, PhysicalOrientation, PowerSequencing, RefreshRate,
+    RotationCapability, Scan, ScanDirection, ScreenSize, SpreadSpectrumType, StackedFrameViews,
+    Standard248Pixels, Standard256Pixels, StandardAsciiSpaces, StandardAspect00, StandardDmtMatch,
+    StaticContext, StaticDisplayCapabilities, StaticExtensionHandler, StereoBlocks,
+    StereoDualInterfaceEye, StereoEye, StereoMode, StereoReservedCodeType, StereoStackedFrame,
+    StereoTimingCode, StereoTimingCodeType, StereoTimingCodes, StereoTimingScope,
+    StereoViewingMethod, SubpixelLayout, Svd221To235, SvdZeroByte, SyncDefinition, T7vtdbBit7,
+    TileBezelInfo, TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIiiInterlace,
+    TypeIiiRate, TypeIiiRatePolicy, TypeIxStereoMode, Vic39Dtd, VideoInputFlags, VideoInterface,
+    VideoMode, WhitePoint, Y420VdbNativeSvd, ZeroPixelLocation,
+};
+// `ModeSource`'s parts, from display-types.
+pub use model::{
+    BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
+    DtdArea, EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings,
+    HdmiVic, TimingCode, Vic,
+};
+// The orders a mode list is kept in, from display-types: a pipeline's `order` parameter, the
+// `OrderKind` its output records, and `sort_modes` to derive another order from the list.
+pub use display_types::{
+    DetailOrder, EEdidOrder, ListOrder, ModeOrder, OrderKind, PolicyName, sort_modes,
+};
+// Grouping the declarations into modes, from display-types: the match rules `mode_groups`
+// takes on both outputs, and the groups it returns.
+pub use display_types::{
+    ExactTiming, GroupSlot, Groups, MatchKind, ModeGroup, ModeGroups, ModeMatch, ModeMatchExt,
+    TimingFields, group_modes,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::{DisplayIdTransferCharacteristic, TransferCurve};

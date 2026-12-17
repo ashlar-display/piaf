@@ -48,6 +48,7 @@ println!("Display: {}", caps.display_name.as_deref().unwrap_or("unknown"));
 if let Some(ScreenSize::Physical { width_cm, height_cm }) = caps.screen_size {
     println!("{}×{} cm", width_cm, height_cm);
 }
+// Every declaration, a mode the EDID lists twice included; "Modes" below groups them.
 for mode in &caps.supported_modes {
     match mode.refresh_rate {
         Some(rate) => println!("  {}×{}@{}", mode.width, mode.height, rate),
@@ -182,6 +183,43 @@ let caps: StaticDisplayCapabilities<64> =
 Static handlers extract modes only — audio, VSDB, colorimetry, and similar rich metadata
 require the dynamic pipeline.
 
+## Modes
+
+`supported_modes` holds every declaration, each with the `ModeSource` saying where in the
+EDID it sits: a mode the EDID declares as an established timing, a DTD and an SVD is three
+entries. piaf merges nothing; which declarations are one mode is the caller's rule.
+
+**Order.** Under the default `ListOrder` the list is in address order: blocks by number,
+each in byte order, in both pipelines, however the extension blocks interleave. Any other
+order is derived from it with `sort_modes`, stably, or chosen when parsing: the
+`_with_options` functions take a `ModeOrder` (`ListOrder`, `EEdidOrder`, `DetailOrder`, a
+type of the caller's or a closure) and record its kind in `modes_order`. Both pipelines give
+the same list in every order. A static list holds `N` declarations and keeps the first `N`
+by its order, so one parsed under another order and full enough to drop some cannot give
+address order back: parse with `ListOrder` when both are needed, and sort a copy.
+
+**One entry per mode.** `mode_groups` on either output groups the declarations by a
+`ModeMatch`: `ExactTiming` (two declarations with a timing are one mode when every timing
+field both carry is equal; one without a timing matches by size, scan and rate to the
+hertz) or a closure. Each group's representative is read with an order:
+
+```rust
+# #[cfg(feature = "alloc")]
+# fn example(bytes: &[u8]) -> Result<(), piaf::EdidError> {
+use piaf::{capabilities_from_edid, parse_edid, DetailOrder, ExactTiming, ExtensionLibrary};
+
+let library = ExtensionLibrary::with_standard_handlers();
+let caps = capabilities_from_edid(&parse_edid(bytes, &library)?, &library);
+for group in &caps.mode_groups(&ExactTiming) {
+    // A DTD first, then a declaration with a timing, then one with a source: piaf 0.9's
+    // ranking (0.9 grouped by its own rule, so its list can differ).
+    let mode = group.representative(&DetailOrder);
+    println!("{}×{}, declared {} times", mode.width, mode.height, group.len());
+}
+# Ok(())
+# }
+```
+
 ## Decode options
 
 Where EDID data allows more than one reading, piaf takes the one EDIDs follow in practice
@@ -200,14 +238,14 @@ DTD with borders. By default piaf reads 1.3 and emits `DtdBordersAmbiguous`;
 # fn example(bytes: &[u8]) -> Result<(), piaf::EdidError> {
 use piaf::{
     capabilities_from_edid_with_options, parse_edid, DecodeOptions, DtdBorderPolicy,
-    DtdBorderReading, ExtensionLibrary,
+    DtdBorderReading, ExtensionLibrary, ListOrder,
 };
 
 let library = ExtensionLibrary::with_standard_handlers();
 let parsed = parse_edid(&bytes, &library)?;
 let options = DecodeOptions::new()
     .with_dtd_border_policy(DtdBorderPolicy::Fixed(DtdBorderReading::Edid14));
-let caps = capabilities_from_edid_with_options(&parsed, &library, options);
+let caps = capabilities_from_edid_with_options(&parsed, &library, options, &ListOrder);
 # Ok(())
 # }
 ```
@@ -287,8 +325,10 @@ These fields are absent from `DisplayCapabilities` without `alloc` or `std`:
 **For supported modes and warnings without heap allocation**, use
 `capabilities_from_edid_static` instead. It returns `StaticDisplayCapabilities<N>`, which holds
 all the scalar fields above plus a fixed-capacity `[Option<VideoMode>; N]` array accessible via
-`iter_modes()`, and up to `MAX_STATIC_WARNINGS` (8) `EdidWarning`s through `warnings()` /
-`iter_warnings()`, with `warnings_dropped()` counting any that did not fit.
+`iter_modes()` (declarations that do not fit counted by `modes_dropped()`, which are dropped
+following the order, as "Modes" says), and up to `MAX_STATIC_WARNINGS` (8) `EdidWarning`s
+through `warnings()` / `iter_warnings()`, with `warnings_dropped()` counting any that did not
+fit.
 
 Fixed-length string fields (`MonitorString`, `ManufacturerId`) use fixed-size byte
 array newtypes with `Display` and `Deref<Target = str>` impls, so they behave like
@@ -329,7 +369,7 @@ Data blocks decoded by `Cea861Handler`:
 | Tag               | Block                                         | Notes                                                                    |
 |-------------------|-----------------------------------------------|--------------------------------------------------------------------------|
 | `0x01`            | Audio Data Block                              | Short Audio Descriptors (SADs)                                           |
-| `0x02`            | Video Data Block                              | VICs 1–127 (standard SVDs) and 128–255 (extended SVDs)                   |
+| `0x02`            | Video Data Block                              | One SVD per byte: VICs 1–127 and 193–253, native VICs 1–64 (129–192)     |
 | `0x03`            | Vendor-Specific Data Block                    | HDMI 1.x VSDB (OUI `0x000C03`); HDMI Forum VSDB (OUI `0xC45DD8`)         |
 | `0x04`            | Speaker Allocation Data Block                 | Three-byte channel presence bitmask                                      |
 | `0x05`            | VESA Display Transfer Characteristic          | 8/10/12-bit packed luminance points                                      |
@@ -373,10 +413,10 @@ Data blocks decoded by `DisplayIdHandler` (extension tag `0x70`):
 | `0x0A` | Product Serial Number        | `serial_number_string` on `DisplayCapabilities`                                                                                                                                                                                                                                           |
 | `0x0B` | General Purpose ASCII String | collected as additional `unspecified_text` entries                                                                                                                                                                                                                                        |
 | `0x0C` | Display Device Data          | `display_technology`, `operating_mode`, `backlight_type`, `native_pixels`, `physical_orientation`, `rotation_capability`, `zero_pixel_location`, `scan_direction`, `subpixel_layout`, `pixel_pitch_hundredths_mm`, `pixel_response_time_ms`, `data_enable_used`, `panel_aspect_ratio_100` |
-| `0x0D` | Interface Power Sequencing   | `power_sequencing` (T1–T6 delays in 2 ms units)                                                                                                                                                                                                                                           |
+| `0x0D` | Interface Power Sequencing   | `power_sequencing` (T1–T6 delays, DisplayID 1.3 §4.10)                                                                                                                                                                                                                                           |
 | `0x0E` | Transfer Characteristics     | `transfer_characteristic` (8/10/12-bit luminance curve, single or per-channel)                                                                                                                                                                                                            |
-| `0x0F` | Display Interface Data       | `display_id_interface` (type, lanes, pixel clock range, content protection)                                                                                                                                                                                                               |
-| `0x10` | Stereo Display Interface     | `stereo_interface` (viewing mode, sync polarity, sync channel)                                                                                                                                                                                                                            |
+| `0x0F` | Display Interface Data       | `display_id_interface` (type, links, colour depths, content protection, spread spectrum)                                                                                                                                                                                                               |
+| `0x10` | Stereo Display Interface     | `stereo_interfaces` on `DisplayIdCapabilities` (method, parameters, timing codes; every block)                                                                                                                                                                                            |
 | `0x11` | Type V Short Timings         | `supported_modes` (7-byte short descriptors)                                                                                                                                                                                                                                              |
 | `0x12` | Tiled Display Topology       | `tiled_topology` (grid dimensions, tile location, optional bezel sizes)                                                                                                                                                                                                                   |
 | `0x13` | Type VI Detailed Timings     | `supported_modes` (14-byte descriptors)                                                                                                                                                                                                                                                   |
@@ -399,7 +439,7 @@ DisplayID 2.x sections (version byte `0x20`) use a disjoint tag space at `0x20`�
 | `0x24` | Type IX Formula-Based Timing       | `supported_modes` with `cvt_algorithm` (CVT-RB1/RB2/RB3, RB-with-CVT-RB1/RB2) and `y420` flag from byte 0; **CVT-RB v1, v2, and v3** fully expanded to `pixel_clock_khz` + blanking via `display_types::compute_type_ix_timing` (RB-with-CVT-RB1/RB2 variants pending) |
 | `0x25` | Dynamic Video Timing Range Limits  | `dynamic_timing_range` (kHz precision pixel clock, VRR flag); `max_pixel_clock_mhz`, `min_v_rate`, `max_v_rate` mirrored        |
 | `0x26` | Display Interface Features         | `interface_features` (per-encoding color depth bitmasks, audio flags, color space + EOTF)                                       |
-| `0x27` | Stereo Display Interface           | `stereo_interface_v2` (Field Sequential, Side-by-Side, Pixel Interleaved, Dual Interface, Multi-View, Stacked Frame, Proprietary) |
+| `0x27` | Stereo Display Interface           | `stereo_interfaces` on `DisplayIdCapabilities` (with the 1.x `0x10` blocks)                                                       |
 | `0x28` | Tiled Display Topology             | `tiled_topology` (same wire format as 1.x `0x12`)                                                                              |
 | `0x29` | ContainerID                        | `container_id` (raw 16-byte UUID)                                                                                              |
 | `0x7E` | Vendor-Specific                    | `vendor_specific` (OUI + opaque payload, multiple records per section)                                                          |

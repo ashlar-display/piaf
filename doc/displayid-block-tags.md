@@ -377,31 +377,28 @@ from the dynamic pipeline.
 
 ### Interface Power Sequencing Block (`0x0D`)
 
-Specifies the minimum timing delays required when powering the panel interface on and off.
-Follows the standard T1–T6 power sequencing model used by LVDS and eDP panels.
+DisplayID 1.3 §4.10: the power sequence delays T1–T6 (as its Figure 4-11 draws them), each a
+range, a maximum or a minimum.
 
 ```
 Byte  0:     Block tag (0x0D)
 Byte  1:     Revision (0x00)
-Byte  2:     Payload length (8 bytes)
+Byte  2:     Payload length (6 bytes, fixed)
 
-Per payload:
-  Byte 0:  T1 minimum — power supply enable → interface signal valid (2 ms per count)
-  Byte 1:  T2 minimum — interface signal enable → backlight enable (2 ms per count)
-  Byte 2:  T3 minimum — backlight disable → interface signal disable (2 ms per count)
-  Byte 3:  T4 minimum — interface signal disable → power supply disable (2 ms per count)
-  Byte 4:  T5 minimum — power supply off time before re-applying (2 ms per count)
-  Byte 5:  T6 minimum — backlight off time (2 ms per count)
-  Bytes 6–7: Reserved (ignored)
+Payload:
+  Byte 0:  T1 minimum [7:4] (0.1 ms per count), T1 maximum [3:0] (2 ms per count)
+  Byte 1:  T2 maximum [5:0] (2 ms per count; minimum 0); [7:6] reserved
+  Byte 2:  T3 maximum [5:0] (2 ms per count; minimum 0); [7:6] reserved
+  Byte 3:  T4 minimum [6:0] (10 ms per count); [7] reserved
+  Byte 4:  T5 minimum [5:0] (10 ms per count); [7:6] reserved
+  Byte 5:  T6 minimum [5:0] (10 ms per count); [7:6] reserved
 ```
 
-Power-on sequence: [VCC on] →T1→ [Signal on] →T2→ [Backlight on]
-Power-off sequence: [Backlight off] →T3→ [Signal off] →T4→ [VCC off]
-Minimum off times: T5 (VCC), T6 (backlight)
-
-Decoded into `caps.power_sequencing` as a `PowerSequencing` struct. Raw counts are stored
-as-is; multiply by 2 to obtain milliseconds. Payloads shorter than 6 bytes are silently
-skipped. Only available from the dynamic pipeline.
+Decoded into `caps.power_sequencing` by `PowerSequencing::from_bytes`, which clears the
+reserved bits; its fields hold the counts and its `_us` methods give each delay in
+microseconds. A payload of any other length is skipped, as edid-decode and NVIDIA skip it, with
+`DisplayIdBlockLength`.
+Only available from the dynamic pipeline.
 
 ### Transfer Characteristics Block (`0x0E`)
 
@@ -450,74 +447,77 @@ silently skipped. Only available from the dynamic (`alloc`/`std`) pipeline.
 
 ### Display Interface Data Block (`0x0F`)
 
-Describes the physical display interface: type, link count, pixel clock range, and content
-protection support. Typically present in eDP and LVDS panels.
+DisplayID 1.3 §4.12: the physical interface between source and display.
 
 ```
 Byte  0:     Block tag (0x0F)
 Byte  1:     Revision (0x00)
-Byte  2:     Payload length (minimum 7 bytes)
+Byte  2:     Payload length (10 bytes, fixed)
 
-Per payload:
-  Byte 0 bits 3:0: Interface type
-                   0x0 = undefined
-                   0x1 = analog (VGA)
-                   0x2 = LVDS single link
-                   0x3 = LVDS dual link
-                   0x4 = TMDS single link (DVI-D / HDMI)
-                   0x5 = TMDS dual link (DVI-DL / HDMI dual)
-                   0x6 = eDP (Embedded DisplayPort)
-                   0x7 = DisplayPort (external)
-                   0x8 = Proprietary
-                   0x9–0xF = Reserved
-  Byte 0 bit 4:   Spread spectrum clocking (1 = supported)
-  Byte 0 bits 7:5: Reserved
-  Byte 1 bits 3:0: Number of data lanes or LVDS pairs (raw count)
-  Byte 1 bits 7:4: Reserved
-  Bytes 2–3:       Minimum pixel clock (LE uint16, 10 kHz units)
-  Bytes 4–5:       Maximum pixel clock (LE uint16, 10 kHz units)
-  Byte 6 bits 1:0: Content protection type
-                   0 = none, 1 = HDCP, 2 = DPCP, 3 = reserved
-  Byte 6 bits 7:2: Reserved
+Payload:
+  Byte 0: Interface type [7:4] (Table 4-53)
+            0h analog, 1h LVDS, 2h TMDS, 3h RSDS, 4h DVI-D, 5h DVI-I analog,
+            6h DVI-I digital, 7h HDMI-A, 8h HDMI-B, 9h MDDI, Ah DisplayPort,
+            Bh proprietary digital, Ch–Fh reserved
+          Number of links or channels [3:0]; for analog, the subtype
+            (0h 15HD/VGA, 1h NAVI-V, 2h NAVI-D)
+  Byte 1: Interface standard version [7:4], revision [3:0]
+  Byte 2: RGB colour depths [5:0]: 16, 14, 12, 10, 8, 6 bits per primary
+  Byte 3: YCbCr 4:4:4 colour depths [5:0], as byte 2
+  Byte 4: YCbCr 4:2:2 colour depths [4:0]: 16, 14, 12, 10, 8 bits
+  Byte 5: Content protection [2:0]: 0 none, 1 HDCP, 2 DTCP, 3 DPCP, 4–7 reserved
+  Byte 6: Content protection standard version [7:4], revision [3:0]
+  Byte 7: Spread type [7:6] (none, down, center, reserved), spread [3:0] in 0.1 %
+  Byte 8: Interface type dependent attribute 1 (LVDS: colour mapping, voltages;
+          proprietary digital: DE mode, DE polarity or level, shift clock edge)
+  Byte 9: Interface type dependent attribute 2 (LVDS: DE mode, polarity, edge)
 ```
 
-Decoded into `caps.display_id_interface` as a `DisplayIdInterface` struct. All interface
-type values are decoded, including reserved ones (stored as `Reserved(n)`). Payloads
-shorter than 7 bytes are silently skipped.
+Decoded into `caps.display_id_interface` by `DisplayIdInterface::from_bytes`. Reserved codes
+are kept (`Reserved(n)`). Content protection is bits 2:0, the standard; the
+`interface_content_protection` setting reads bits 3:0 instead, as edid-decode does. The attribute bytes are
+kept as read, with `lvds_attributes()` and `proprietary_data_enable()` for those interface
+types. A payload of any other length is skipped, as edid-decode and NVIDIA skip it, with
+`DisplayIdBlockLength`.
 
 ### Stereo Display Interface Data Block (`0x10`)
 
-Describes how stereoscopic 3D content is encoded and how the sync signal is delivered to
-active-shutter glasses.
+DisplayID 1.3 §4.13: how stereo image pairs are sent to the display. DisplayID 2.x's block
+`0x27` has the same layout and is decoded by the same function
+([DisplayID 2.x](./displayid-2x.md#stereo-display-interface-block-0x27)).
 
 ```
 Byte  0:     Block tag (0x10)
-Byte  1:     Revision (0x00)
-Byte  2:     Payload length (minimum 2 bytes)
+Byte  1:     Revision [2:0] (1); 3D stereo timing support [7:6] (Table 4-64):
+               00 timings that report 3D, 01 those and the codes listed here,
+               10 all listed timings, 11 only the codes listed here
+Byte  2:     Payload length
 
-Per payload:
-  Byte 0 bits 3:0: Stereo viewing mode
-                   0 = field sequential (alternating frames, requires glasses sync)
-                   1 = side-by-side (left/right packed horizontally at half width)
-                   2 = top-and-bottom (left/right packed vertically at half height)
-                   3 = row interleaved (odd rows = left, even rows = right)
-                   4 = column interleaved (odd cols = left, even cols = right)
-                   5 = pixel interleaved / checkerboard
-                   6–15 = reserved
-  Byte 0 bit 4:   3D sync signal polarity (1 = positive, 0 = negative)
-                  Only meaningful for field sequential mode.
-  Byte 0 bits 7:5: Reserved
-  Byte 1:          Stereo sync interface (channel to the glasses)
-                   0 = via display connector (no dedicated stereo port)
-                   1 = VESA 3-pin DIN stereo connector
-                   2 = infrared (IR) wireless
-                   3 = RF wireless
-                   4–255 = reserved
+Payload:
+  Byte 0:  Length of the method section (the method code and its parameters)
+  Byte 1:  Stereo interface method code (Table 4-65)
+  Byte 2+: Parameters
+    00h field sequential (1): bit 0, 0 = stereo sync high on the left-eye image, 1 = right
+    01h side-by-side (1):     bit 0, 0 = the left half is the left-eye view, 1 = the right
+    02h pixel interleaved (8): 8 × 8 pattern, a byte per line, bit 7 leftmost, 1 = left eye
+    03h dual interface (1):   bit 0, 1 = this interface carries the left-eye view, 0 = the
+                              right; bits 2:1 mirroring (none, left/right, top/bottom)
+    04h multi-view (2):       number of views, view interleaving method code
+    05h stacked frame (1):    bit 0, 0 = the top is the left-eye view; 1 reserved
+    FFh proprietary (0);      06h–FEh reserved
+  After the method section, when revision bit 6 is set, timing-code lists:
+    header: code type [7:6] (DMT, CTA VIC, HDMI VIC, reserved), count [4:0]; then the codes
 ```
 
-Decoded into `caps.stereo_interface` as a `DisplayIdStereoInterface` struct. All mode and
-interface values are decoded, including reserved ones. Payloads shorter than 2 bytes are
-silently skipped.
+Decoded into `did.stereo_interfaces` (`DisplayIdCapabilities`, extension tag `0x70`), one
+`DisplayIdStereoInterface` per block, with its tag. The method code and parameters are read
+at their fixed offsets whatever byte 0 says, as edid-decode and NVIDIA read them; the
+timing-code lists start after the section byte 0 gives, as edid-decode places them. A
+revision other than 1 gives `DisplayIdBlockRevision`; a payload too short for the method's
+parameters is skipped with `DisplayIdBlockLength`, and lists running past the payload end
+with it. Five settings give the other implementations' readings: `stereo_dual_interface_eye`,
+`stereo_stacked_frame`, `stereo_timing_codes`, `stereo_reserved_code_type` and
+`stereo_blocks` ([architecture](./architecture.md)).
 
 ### Type V Short Timings Block (`0x11`)
 

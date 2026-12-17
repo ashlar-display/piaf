@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Twelve options choose between behaviours that are all legitimate; they never
+**Settings.** Twenty-seven options choose between behaviours that are all legitimate; they never
 warn.
 
 | Option | Default | Other |
@@ -217,6 +217,21 @@ warn.
 | `standard_ascii_spaces` | `Decode`: the code `20h 20h` is a timing, the standard | `Unused`: as Linux and the X server treat it |
 | `standard_aspect_00` | `ByVersion`: aspect `00` is 1:1 before EDID 1.3, the standard | `SixteenTen`: 16:10 in every version, as libdisplay-info reads it |
 | `standard_dmt_match` | `ByCode`: a standard timing is its DMT entry by the 2-byte code, the standard | `SizeAndRateReducedWhenSupported`: by size and rate, reduced blanking first when the monitor supports it, as Linux DRM does; `SizeAndRateNormalFirst`: by size and rate, reduced blanking second, as NVIDIA does |
+| `cvt_3_byte_unused` | `AllZeroAfterFirst`: a CVT 3 Byte Code descriptor's codes #2–#4 of `00 00 00` are unused, as the standard pads them; code #1 is always read (edid-decode, libdisplay-info) | `AllZero`: any `00 00 00` code, as Linux DRM reads it; `FirstByteZero`: any code whose byte 0 is `00h`, as NVIDIA reads it |
+| `cvt_3_byte_codes` | `Read`: the codes are decoded into modes, the standard | `Ignore`: none decoded, as the X server decodes none; the timing bits stay as read |
+| `interface_content_protection` | `Bits2To0`: a DisplayID Display Interface block's content protection is bits 2:0, the standard (DisplayID 1.3), as NVIDIA reads it | `Bits3To0`: bits 3:0, as edid-decode reads it |
+| `stereo_dual_interface_eye` | `Bit0Left`: a Stereo Display Interface block's dual interface bit 0 = 1 is the left eye, the standard (DisplayID 1.3, 2.x) | `Bit0Right`: the right eye, as edid-decode reads it |
+| `stereo_stacked_frame` | `Reserved`: stacked frame bit 0 = 1 is reserved, the standard | `RightOnTop`: the top is the right eye, as edid-decode reads it; `NotRead`: no parameter, as NVIDIA keeps the code |
+| `stereo_timing_codes` | `Read`: the timing-code lists are read, the standard | `Ignore`: as NVIDIA does |
+| `stereo_reserved_code_type` | `Keep`: a reserved code type's codes are kept as reserved | `Drop`: as edid-decode drops them |
+| `stereo_blocks` | `Every`: every block, in order, as the standard allows | `LastOnly`: the last of each tag, as NVIDIA keeps it |
+| `displayid_type_i_bit_7` | `Preferred`: a Type I timing's byte 3 bit 7 is preferred in every block revision, the standard (DisplayID 1.3 §4.4.1), as libdisplay-info, Linux and NVIDIA read it | `Ycbcr420FromRevision2`: from revision 2 it is 4:2:0 support (not recorded as preferred, `y420` set), as edid-decode reads it |
+| `displayid_short_preferred` | `Read`: Type III and Type V timings' preferred bit (byte 0 bit 7) is read, the standard | `Ignore`: neither is, as NVIDIA reads them |
+| `t7vtdb_bit_7` | `Ycbcr420`: the Type VII descriptor in a CTA-861 T7VTDB reads byte 3 bit 7 as 4:2:0 support (`y420`), as edid-decode reads it, at any pixel clock | `Preferred`: as libdisplay-info reads it; the source is recorded as preferred, no `y420`. `Ycbcr420AboveMinimumPixelClock`: as NVIDIA reads it, 4:2:0 only above 590,000 kHz, otherwise neither |
+| `displayid_type_vii_bit_7` | `ByRevision`: a DisplayID 2 Type VII timing's byte 3 bit 7 is preferred in revisions 0 and 1 and 4:2:0 support from revision 2, the standard (DisplayID 2.1a §4.3.1), edid-decode and NVIDIA | `AlwaysPreferred`: preferred in every revision, as Linux reads it |
+| `svd_221_to_235` | `AsByte`: a Short Video Descriptor byte from 221 to 235 is that VIC, which names no timing (Linux, NVIDIA, libdisplay-info, edid-decode) | `LowSevenBits`: VICs 93–107, as Qualcomm's msm8998 driver reads them |
+| `y420_vdb_native_svd` | `Read`: bytes 129–192 of a YCbCr 4:2:0 Video Data Block are VICs 1–64 (Linux, NVIDIA, libdisplay-info) | `Invalid`: no timing, as HiSilicon's driver reads them |
+| `svd_zero_byte` | `KeepsPosition`: a 00h byte in a Video Data Block takes a position, which the Capability Map's bits count (Linux, NVIDIA, edid-decode) | `Skipped`: it takes none, as HiSilicon's driver has it |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no
@@ -260,48 +275,50 @@ hold the front porch and sync, and `v_blank` stays `None`.
 it is `Interlaced(FieldRule::Unknown)` with no `v_blank`, and a stored frame rate is doubled
 to the field rate. A Type IX timing whose algorithm gives a computed timing has its
 `v_blank` from it. The established 1024 × 768 @ 87 Hz timing (byte `0x24`, bit 4) is
-VESA DMT 0x0F, without a source.
+VESA DMT 0x0F.
 
 **Established timings.** An Established Timings I or II bit that is a DMT entry, and every
 Established Timings III bit (E-EDID A.2 Table 3.36, reduced blanking included), is its DMT
-mode with its timing, without a source: an established timing is not a DMT ID reference.
-The five Established Timings I and II formats DMT does not list carry size and rate only,
-Linux's timings, or no mode, under `established_non_dmt`.
+mode with its timing. The five Established Timings I and II formats DMT does not list carry
+size and rate only, Linux's timings, or no mode, under `established_non_dmt`. An
+established mode's source is its bit: `ModeSource::Established { timing }` for
+Established Timings I or II, whatever the options decode it as, and
+`ModeSource::EstablishedIii { slot, timing }` for Established Timings III, `slot` being the
+descriptor's (0–3).
 
 **Standard timings.** A standard timing, in bytes `0x26`–`0x35` or a Standard Timing
 Identifier descriptor (`0xFA`), whose 2-byte code VESA DMT lists (DMT 1.13 Table 2-1,
-display-types' `dmt_id_from_std_code`) is that DMT mode, with its timing and without a
-source, in every EDID version: the code names the entry, so `(81, 00)h` is 0x1C, not the
-reduced-blanking 0x1B. Any other code is its size and rate only, its height from the aspect
+display-types' `dmt_id_from_std_code`) is that DMT mode, with its timing, in every EDID
+version: the code names the entry, so `(81, 00)h` is 0x1C, not the reduced-blanking 0x1B.
+Its source is `ModeSource::Standard { place, index, dmt_id }`: `place` `None` for bytes
+`0x26`–`0x35` or the FAh descriptor's slot, `index` the code's position there (unused codes
+counted), and `dmt_id` the code's Table 2-1 entry, whatever the settings below decode the
+code as. Any other code is its size and rate only, its height from the aspect
 bits, `00` being 1:1 before EDID 1.3 and 16:10 from 1.3. `01 01` and `00 00` are unused. By
 default a first byte `00` is unused too, and a first byte `01` with another second byte is
 256 pixels; the settings above (`standard_248_pixels`, `standard_256_pixels`,
 `standard_ascii_spaces`, `standard_aspect_00` and `standard_dmt_match`) give the other
 readings.
 
-**Merging.** Two modes are one mode when their width, height and scan are equal, their
-rates round to the same hertz, and their frame totals are equal where both are known. A
-DTD's 60.004 Hz and the established 60 Hz entry merge when their frame totals agree (DMT
-0x10's 1344 × 806 and a DTD of that timing); VIC 20 (1125 lines) and VIC 39 (1250)
-stay apart, and so do VIC 20 and a VIC 39 DTD the EDID does not list as VIC 39 (1251 lines,
-49.96 Hz), whose scans and rounded rates are equal; an interlaced mode whose field rule is
-unknown merges with the same mode with a known rule. An interlaced DTD takes over its VIC's
-entry as a progressive DTD does: the mode's `source` becomes the DTD's. The rule is
-applied everywhere a mode is added, in both pipelines: where DTDs upgrade entries in place,
-where CTA entries are added, and in `ModeSink::push_mode` for `DisplayCapabilities` and the
-static pipeline's mode list. The first entry for a mode is kept and a later one dropped,
-unless the later one is a DTD and the entry is not, the later one has a timing (a pixel
-clock) and the entry, an established or standard timing known by its size and rate only,
-has none, or both have a timing and only the later one has a source (a VIC or a DMT ID
-reference over an established or standard timing's DMT entry, which has none); then the
-later one takes the entry's place. So the DMT timing of an established
-timing and a standard timing naming the same mode are one entry, whichever comes first;
-Established Timings III's 1920 × 1200 @ 60 Hz with and without reduced blanking (frame
-totals 1235 and 1245) stay two beside a standard timing naming that size and rate; and two
-declarations of one mode that both carry a timing, such as an established timing and the
-same DMT entry coded in DisplayID, are one entry: the first, unless only the later one has
-a source, as the DisplayID entry (`ModeSource::DmtId`) does. So a standard timing's DMT
-1920 × 1080 @ 60 Hz and VIC 16 are one entry with `ModeSource::Vic(16)`.
+**CVT 3-byte codes.** A CVT 3 Byte Code descriptor (`0xF8`, E-EDID A.2 §3.10.3.8, Table 3.35)
+holds four codes. By default a code is unused when it is #2–#4 and `00 00 00`, as the
+standard pads an undefined one; code #1 is always read. An unused code is neither in
+`timing_bits` nor decoded. A code that is read whose byte 0 is `00h`, the lines value's low
+byte the standard reserves, is decoded with `Cvt3ByteReservedLines`. Each supported-rate bit
+is a declaration of its own (`ModeSource::Cvt3Byte`). `cvt_3_byte_unused` and
+`cvt_3_byte_codes` give the other implementations' readings.
+
+**Every declaration.** `supported_modes` holds one entry per declaration, in both
+pipelines and every build: a mode the EDID declares as an established timing, a standard
+timing, a DTD and an SVD is four entries, each with its source and its own timing (the
+table's for a code, the descriptor's for a DTD). piaf merges nothing: everywhere a mode is
+added (`ModeSink::push_mode`, the DTD decoder, the CTA paths) it is kept, appended to
+`DisplayCapabilities` and, in the static pipeline, stored where the caller's `ModeOrder`
+ranks it (a mode added after the parse too: `insert_mode` refuses one given with another
+order than the list's). Which declarations are one mode is a rule the caller chooses, with `mode_groups`
+on either output (display-types' `group_modes`) and `ExactTiming` or a rule of its own:
+whether a DTD's 60.004 Hz and the established 60 Hz entry are one mode, or VIC 20 and a VIC
+39 DTD the EDID does not list as VIC 39, is that rule's answer, not the parser's.
 
 **DisplayID Type II.** The vertical blanking is byte 9 plus one, and the front porch and
 sync width are the nibbles of byte 10, each plus one (DisplayID 1.3 §4.4.2; edid-decode
@@ -319,7 +336,7 @@ Diagnostics should distinguish between:
 - **hard errors**, which prevent useful parsing,
 - **warnings**, which indicate malformed, unsupported, or suspicious but non-fatal data.
 
-This distinction is important because real display data is often imperfect. Warnings are collected from both the parser and the extension handlers and surfaced on the output structures.
+This distinction is important because real display data is often imperfect. Warnings are collected from both the parser and the extension handlers and surfaced on the output structures, in the order they occurred: the parser's first, then each handler's in the order it found them, the same in every pipeline.
 
 The parser's warnings are `EdidWarning` values in every build, behind the same accessors
 (`warnings()`, `iter_warnings()`, `warnings_dropped()`) on `ParsedEdidRef` and `ParsedEdid`.

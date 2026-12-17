@@ -265,14 +265,17 @@ fn main() {
                                 );
                             }
                             if let Some(ps) = caps.power_sequencing {
+                                let ms = |us: u32| f64::from(us) / 1000.0;
                                 println!(
-                                    "  Power seq:    T1={}ms T2={}ms T3={}ms T4={}ms T5={}ms T6={}ms",
-                                    ps.t1_power_to_signal as u16 * 2,
-                                    ps.t2_signal_to_backlight as u16 * 2,
-                                    ps.t3_backlight_to_signal_off as u16 * 2,
-                                    ps.t4_signal_to_power_off as u16 * 2,
-                                    ps.t5_power_off_min as u16 * 2,
-                                    ps.t6_backlight_off_min as u16 * 2,
+                                    "  Power seq:    T1={:.1}-{:.1}ms T2<={:.1}ms T3<={:.1}ms \
+                                     T4>={:.1}ms T5>={:.1}ms T6>={:.1}ms",
+                                    ms(ps.t1_min_us()),
+                                    ms(ps.t1_max_us()),
+                                    ms(ps.t2_max_us()),
+                                    ms(ps.t3_max_us()),
+                                    ms(ps.t4_min_us()),
+                                    ms(ps.t5_min_us()),
+                                    ms(ps.t6_min_us()),
                                 );
                             }
                             if let Some(tc) = &caps.transfer_characteristic {
@@ -294,36 +297,39 @@ fn main() {
                                 println!("  DisplayID TC: {} encoding, {}", enc_str, point_info);
                             }
                             if let Some(iface) = &caps.display_id_interface {
-                                println!(
-                                    "  DisplayID IF: {:?} lanes={} SS={} clk={}-{} kHz prot={:?}",
-                                    iface.interface_type,
-                                    iface.num_lanes,
-                                    iface.spread_spectrum,
-                                    iface.min_pixel_clock_10khz * 10,
-                                    iface.max_pixel_clock_10khz * 10,
-                                    iface.content_protection,
-                                );
-                            }
-                            if let Some(stereo) = &caps.stereo_interface {
-                                let polarity = if matches!(
-                                    stereo.viewing_mode,
-                                    piaf::StereoViewingMode::FieldSequential
-                                ) {
-                                    format!(
-                                        " polarity={}",
-                                        if stereo.sync_polarity_positive {
-                                            "+"
-                                        } else {
-                                            "-"
-                                        }
-                                    )
-                                } else {
-                                    String::new()
+                                let depths = |d: piaf::InterfaceColorDepths| {
+                                    d.iter()
+                                        .map(|b| b.to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(",")
                                 };
                                 println!(
-                                    "  Stereo:       {:?} sync={:?}{}",
-                                    stereo.viewing_mode, stereo.sync_interface, polarity
+                                    "  DisplayID IF: {:?} links={} v{}.{} RGB=[{}] 444=[{}] \
+                                     422=[{}] prot={:?} spread={:?} {:.1}%",
+                                    iface.interface_type,
+                                    iface.links,
+                                    iface.interface_version,
+                                    iface.interface_revision,
+                                    depths(iface.rgb_depths),
+                                    depths(iface.ycbcr444_depths),
+                                    depths(iface.ycbcr422_depths),
+                                    iface.content_protection,
+                                    iface.spread_spectrum,
+                                    f64::from(iface.spread_tenths_percent) / 10.0,
                                 );
+                            }
+                            if let Some(did) =
+                                caps.get_extension_data::<DisplayIdCapabilities>(0x70)
+                            {
+                                for stereo in &did.stereo_interfaces {
+                                    println!(
+                                        "  Stereo:       tag {:#04x} {:?} {:?} codes={}",
+                                        stereo.tag,
+                                        stereo.method,
+                                        stereo.timing_scope,
+                                        stereo.timing_codes.len()
+                                    );
+                                }
                             }
                             if let Some(topo) = &caps.tiled_topology {
                                 let bezel_str = topo.bezel.map(|b| {
@@ -631,13 +637,14 @@ fn main() {
                                         cea.y420_vics.iter().map(|v| v.to_string()).collect();
                                     println!("  Y420-only VICs: {}", vics.join(", "));
                                 }
-                                if !cea.y420_capability_map.is_empty() {
-                                    let bytes: Vec<String> = cea
-                                        .y420_capability_map
-                                        .iter()
-                                        .map(|b| format!("0x{:02X}", b))
-                                        .collect();
-                                    println!("  Y420 cap map: {}", bytes.join(" "));
+                                if let Some(map) = &cea.y420_capability_map {
+                                    let bytes: Vec<String> =
+                                        map.iter().map(|b| format!("0x{:02X}", b)).collect();
+                                    if bytes.is_empty() {
+                                        println!("  Y420 cap map: no bitmap (every SVD)");
+                                    } else {
+                                        println!("  Y420 cap map: {}", bytes.join(" "));
+                                    }
                                 }
                                 if let Some(ha) = &cea.hdmi_audio {
                                     println!(
@@ -747,11 +754,10 @@ fn main() {
                                     println!("  T7VTDB ({}):", cea.t7_vtdb.len());
                                     for t7 in &cea.t7_vtdb {
                                         println!(
-                                            "    {}x{}@{}Hz{}",
+                                            "    {}x{}@{}Hz",
                                             t7.mode.width,
                                             t7.mode.height,
                                             rate(t7.mode.refresh_rate),
-                                            if t7.y420 { " (Y420)" } else { "" }
                                         );
                                     }
                                 }

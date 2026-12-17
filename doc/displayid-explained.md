@@ -11,8 +11,8 @@ display device technology, timing details and manufacturer information.
 Data blocks are identified with a unique tag. The length of each block
 can be variable or fixed to a specific number of [bytes](https://everything.explained.today/bytes/ "The byte is a unit of digital information that most commonly consists of eight bit s.").
 Only the base data block is mandatory, while all extension blocks are
-optional. This variable structure is based on CEA EDID Extension Block
-Version 3 first defined in CEA-861-B.
+optional. This variable structure is based on the CEA EDID Extension Block,
+version 3.
 
 The DisplayID standard is [freely available](https://everything.explained.today/open_license/ "A free license is a license that allows copyrighted work to be reused, modified, and redistributed.") and is [royalty-free](https://everything.explained.today/royalty-free/) to implement.
 
@@ -407,7 +407,7 @@ multifunctional display.
 | 2 | 3–248 | Number of payload bytes |
 | 3 | CTA Block 1 Tag Code and Block 1 Length | |
 | Bits 4:0 | Block 1 Length (L1) |
-| Bits 7:5 | Tag code (CTA-861-G) |
+| Bits 7:5 | Tag code (a CTA data block's) |
 | 4-L1 | CTA Block 1 Descriptor #L1 | |
 | (L1+2) |  | CTA Block 2 Tag Code and Block 2 Length |  |
 
