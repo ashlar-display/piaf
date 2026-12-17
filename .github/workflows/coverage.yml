@@ -1,0 +1,95 @@
+name: Coverage
+
+# A workflow of its own, not a job of ci.yml: it writes (the ratchet PR), and publish.yml
+# calls ci.yml with read access only. Release Tag waits for both.
+
+on:
+  push:
+    branches: [main, develop]
+  # Not main, as in ci.yml.
+  pull_request:
+    branches: [develop]
+
+# Read-only by default; the coverage job widens its own permissions to open its PR.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install stable toolchain
+        id: toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          # The Rust version is in the key: a cache restored from another version holds
+          # instrumented binaries that `cargo llvm-cov clean --workspace` leaves behind, and
+          # the report would count their lines as uncovered.
+          key: ${{ runner.os }}-coverage-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-coverage-${{ steps.toolchain.outputs.cachekey }}-
+
+      - name: Measure coverage
+        run: |
+          cargo llvm-cov clean --workspace
+          cargo llvm-cov --no-report --locked
+          cargo llvm-cov --no-report --locked --features serde
+          LINES=$(cargo llvm-cov report --json --summary-only \
+            | python3 -c "import sys,json; d=json.load(sys.stdin); print(round(d['data'][0]['totals']['lines']['percent'], 2))")
+          echo "COVERAGE=${LINES}" >> "$GITHUB_ENV"
+
+      - name: Check coverage
+        run: |
+          BASELINE=$(cat .coverage-baseline)
+          echo "Coverage: ${COVERAGE}%  Baseline: ${BASELINE}%"
+          python3 -c "import sys; sys.exit(0 if float('${COVERAGE}') >= float('${BASELINE}') - 0.1 else 1)" \
+            || { echo "Coverage dropped below baseline"; exit 1; }
+
+      - name: Update baseline if improved
+        if: github.event_name == 'push'
+        run: |
+          BASELINE=$(cat .coverage-baseline)
+          if awk "BEGIN { exit !(${COVERAGE} > ${BASELINE}) }"; then
+            LC_NUMERIC=C printf '%.2f\n' "${COVERAGE}" > .coverage-baseline
+            echo "Baseline updated: ${BASELINE} -> ${COVERAGE}"
+          else
+            echo "No update needed (${COVERAGE} <= ${BASELINE})"
+          fi
+
+      - name: Open PR if baseline changed
+        if: github.event_name == 'push'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: ci/coverage-ratchet
+          commit-message: "ci: ratchet coverage baseline to ${{ env.COVERAGE }}%"
+          title: "ci: ratchet coverage baseline to ${{ env.COVERAGE }}%"
+          body: |
+            Coverage improved to `${{ env.COVERAGE }}%`. Updated `.coverage-baseline`.
+
+            *Opened automatically by the coverage CI job.*
+          add-paths: .coverage-baseline
