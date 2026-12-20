@@ -6,7 +6,7 @@ use crate::model::options::{
     DecodeEnv, InterlaceDecoding, InterlaceReading, TypeIiiInterlace, TypeIiiRate,
     TypeIiiRatePolicy,
 };
-use display_types::compute_type_ix_timing;
+use display_types::{AspectCode, compute_type_ix_timing};
 
 fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
     match (byte0 >> 5) & 0x03 {
@@ -32,7 +32,6 @@ fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
 /// with reserved or undefined aspect ratios (code > 7) are silently skipped, as are
 /// descriptors where the height calculation does not yield a whole number of lines.
 pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, env: DecodeEnv) {
-    let aspect_code = d[0] & 0x0F;
     let h_active = ((d[1] as u16) + 1) * 8;
     let flagged_interlaced = (d[2] & 0x80) != 0;
     let refresh_rate = (d[2] & 0x7F) as u16 + 1;
@@ -41,18 +40,13 @@ pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, e
         flagged_interlaced && env.options.type_iii_interlace != TypeIiiInterlace::Ignore;
 
     // Compute v_active from the aspect ratio (width:height → v = h × height / width).
-    // Aspect code 8 = undefined; codes 9–15 = reserved; both are skipped.
-    let (ar_h, ar_w): (u32, u32) = match aspect_code {
-        0 => (1, 1),     // 1:1
-        1 => (4, 5),     // 5:4
-        2 => (3, 4),     // 4:3
-        3 => (9, 15),    // 15:9
-        4 => (9, 16),    // 16:9
-        5 => (10, 16),   // 16:10
-        6 => (27, 64),   // 64:27
-        7 => (135, 256), // 256:135
-        _ => return,     // undefined or reserved
+    // Aspect code 8 = undefined; codes 9–15 = reserved; both are skipped: the height is
+    // derived from the aspect, so a Type III timing without one has none.
+    let AspectCode::Ratio(aspect) = AspectCode::from_byte(d[0]) else {
+        return;
     };
+    let (ar_w, ar_h) = aspect.ratio();
+    let (ar_w, ar_h) = (u32::from(ar_w), u32::from(ar_h));
     let v_raw = (h_active as u32) * ar_h;
     if v_raw % ar_w != 0 {
         return; // h_active is not a valid value for this aspect ratio
