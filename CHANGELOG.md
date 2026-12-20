@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `preferred_image_size_mm` is `None` when the preferred timing's image size is 16 × 9 mm or
+  4 × 3 mm: those sizes declare a 16:9 or 4:3 picture aspect and are no size (VESA E-EDID).
+  It reported them as sizes before; `DecodeOptions::with_dtd_aspect_image_size(
+  DtdAspectImageSize::AsMillimetres)` restores that.
+
 ### Added
+
+- `VideoMode::picture_aspect` is set from a Detailed Timing Descriptor's image size of 16 × 9
+  mm (16:9) or 4 × 3 mm (4:3), in the base block and in CTA extensions.
+  `DecodeOptions::dtd_aspect_image_size` (`DtdAspectImageSize`) reads those two sizes as
+  millimetres instead (`AsMillimetres`), as Linux, NVIDIA and edid-decode read every size.
 
 - `VideoMode::picture_aspect` is filled where the data declares an aspect: a DisplayID Type
   I, Type III or Type VII timing's aspect code (the eight ratios), and the CTA video timing

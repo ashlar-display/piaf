@@ -132,7 +132,10 @@ extend beyond the 8-bit range.
 source `Dtd { block: 0, area: DtdArea::Descriptors, index: 0 }`: EDID 1.4 and later always
 have one, EDID 1.3 and earlier only with the preferred-timing feature bit set (as
 edid-decode, libdisplay-info and Linux's DRM read it). `preferred_image_size_mm` is that
-descriptor's image size, under the same rule. Known gap until each descriptor's own size is
+descriptor's image size, under the same rule, except a size of 16 × 9 or 4 × 3 mm: that
+declares the mode's `picture_aspect` and is no size (`dtd_aspect_image_size`, which reads such a
+size as millimetres instead). Every timing descriptor, in the base block or a CTA extension,
+declares its aspect so. Known gap until each descriptor's own size is
 decoded: an EDID 1.3 or earlier without the feature bit reports no size, even when its first
 timing descriptor gives one; the field's documentation in display-types says where to read
 it meanwhile. Extension blocks never fill either. Only the base block's handler sets them; a

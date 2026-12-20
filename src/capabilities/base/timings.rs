@@ -4,11 +4,13 @@ use crate::model::capabilities::{
 };
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
-    DecodeEnv, DecodeOptions, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy,
-    DtdInterlaceReading, Established1152x870, EstablishedInterlaced, EstablishedNonDmt, FieldRule,
-    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, Standard248Pixels,
-    Standard256Pixels, StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, Vic39Dtd,
+    DecodeEnv, DecodeOptions, DtdAspectImageSize, DtdBorderPolicy, DtdBorderReading,
+    DtdInterlacePolicy, DtdInterlaceReading, Established1152x870, EstablishedInterlaced,
+    EstablishedNonDmt, FieldRule, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
+    Scan, Standard248Pixels, Standard256Pixels, StandardAsciiSpaces, StandardAspect00,
+    StandardDmtMatch, Vic39Dtd,
 };
+use display_types::PictureAspect;
 use display_types::dmt::{dmt_id_from_std_code, dmt_to_mode};
 
 /// The base block's Established Timings I & II, bytes 23h–25h (VESA E-EDID A.2 §3.8,
@@ -809,6 +811,14 @@ pub(crate) fn build_dtd_mode(
         Some(v_blank) => mode.with_v_blank(v_blank),
         None => mode,
     };
+    // An image size of 16 × 9 or 4 × 3 mm declares the aspect, unless it is read as a size.
+    let (h_mm, v_mm) = dtd_image_size_mm(dtd);
+    let mode = match PictureAspect::from_dtd_image_size(h_mm, v_mm) {
+        Some(aspect) if env.options.dtd_aspect_image_size == DtdAspectImageSize::AsAspect => {
+            mode.with_picture_aspect(aspect)
+        }
+        _ => mode,
+    };
     Ok(Some(match policy {
         DtdBorderPolicy::Unsettled => mode,
         DtdBorderPolicy::Fixed(reading) => mode.with_dtd_border_reading(reading),
@@ -991,17 +1001,30 @@ pub(super) fn decode_preferred_timing(
     }
 }
 
+/// The image size a Detailed Timing Descriptor holds, in mm `(width, height)`: 12 bits each,
+/// the low bytes at 12 and 13 and the high nibbles together in byte 14 (VESA E-EDID A.2,
+/// Table 3.21). A size of 16 × 9 or 4 × 3 mm is an aspect and not a size; the caller reads it.
+fn dtd_image_size_mm(dtd: &[u8]) -> (u16, u16) {
+    let h_mm = (((dtd[14] as u16) & 0xF0) << 4) | (dtd[12] as u16);
+    let v_mm = (((dtd[14] as u16) & 0x0F) << 8) | (dtd[13] as u16);
+    (h_mm, v_mm)
+}
+
 /// The image size of the preferred timing, in mm: the size in its descriptor
 /// ([`preferred_timing_slot`]).
 ///
-/// `None` when the EDID has no preferred timing, or when either axis is 0 (undefined).
-pub(super) fn preferred_image_size_mm(base: &[u8; 128]) -> Option<(u16, u16)> {
+/// `None` when the EDID has no preferred timing, when either axis is 0 (undefined), or, under
+/// `dtd_aspect_image_size: AsAspect`, when the size is 16 × 9 or 4 × 3 mm, which declares an
+/// aspect and is no size (the mode has the aspect).
+pub(super) fn preferred_image_size_mm(
+    base: &[u8; 128],
+    options: &DecodeOptions,
+) -> Option<(u16, u16)> {
     let dtd = preferred_timing_slot(base)?;
-    // 12-bit H from byte 12 + upper nibble of byte 14, 12-bit V from byte 13 + lower
-    // nibble of byte 14.
-    let h_mm = (((dtd[14] as u16) & 0xF0) << 4) | (dtd[12] as u16);
-    let v_mm = (((dtd[14] as u16) & 0x0F) << 8) | (dtd[13] as u16);
-    (h_mm != 0 && v_mm != 0).then_some((h_mm, v_mm))
+    let (h_mm, v_mm) = dtd_image_size_mm(dtd);
+    let declares_aspect = options.dtd_aspect_image_size == DtdAspectImageSize::AsAspect
+        && PictureAspect::from_dtd_image_size(h_mm, v_mm).is_some();
+    (h_mm != 0 && v_mm != 0 && !declares_aspect).then_some((h_mm, v_mm))
 }
 
 /// Whether an 18-byte descriptor slot holds a timing (non-zero pixel clock), not a display
@@ -1604,6 +1627,80 @@ mod tests {
 
         base[0x36 + 12..0x36 + 15].copy_from_slice(&[0x0F, 0x28, 0x21]); // 527 × 296 mm
         assert_eq!(decode_base(&base).preferred_image_size_mm, Some((527, 296)));
+    }
+
+    /// Writes `(h_mm, v_mm)` into the image-size bytes of the 18-byte descriptor at `slot`.
+    fn set_image_size(base: &mut [u8; 128], slot: usize, h_mm: u16, v_mm: u16) {
+        base[slot + 12] = (h_mm & 0xFF) as u8;
+        base[slot + 13] = (v_mm & 0xFF) as u8;
+        base[slot + 14] = (((h_mm >> 8) as u8) << 4) | (v_mm >> 8) as u8;
+    }
+
+    #[test]
+    fn test_a_16_by_9_or_4_by_3_mm_size_declares_the_aspect_and_is_no_size() {
+        use display_types::PictureAspect;
+        for (h_mm, v_mm, aspect) in [(16, 9, PictureAspect::R16_9), (4, 3, PictureAspect::R4_3)] {
+            let mut base = base_with_sized_second_dtd();
+            set_image_size(&mut base, 0x36, h_mm, v_mm);
+            let caps = decode_base(&base);
+            assert_eq!(caps.preferred_image_size_mm, None, "{h_mm}x{v_mm}");
+            assert_eq!(
+                caps.preferred_timing.unwrap().picture_aspect,
+                Some(aspect),
+                "{h_mm}x{v_mm}"
+            );
+            assert_eq!(caps.supported_modes[0].picture_aspect, Some(aspect));
+            // The second descriptor, 600 x 340 mm, is a size and declares nothing.
+            assert_eq!(caps.supported_modes[1].picture_aspect, None);
+        }
+    }
+
+    #[test]
+    fn test_every_dtd_declares_its_aspect_not_only_the_preferred_one() {
+        use display_types::PictureAspect;
+        let mut base = base_with_sized_second_dtd();
+        set_image_size(&mut base, 0x48, 16, 9);
+        let caps = decode_base(&base);
+        assert_eq!(caps.supported_modes[0].picture_aspect, None);
+        assert_eq!(
+            caps.supported_modes[1].picture_aspect,
+            Some(PictureAspect::R16_9)
+        );
+    }
+
+    #[test]
+    fn test_a_size_of_the_same_shape_is_a_size() {
+        // 160 x 90 mm is a real panel's size; so are 9 x 16 and 3 x 4.
+        for (h_mm, v_mm) in [(160, 90), (9, 16), (3, 4)] {
+            let mut base = base_with_sized_second_dtd();
+            set_image_size(&mut base, 0x36, h_mm, v_mm);
+            let caps = decode_base(&base);
+            assert_eq!(caps.preferred_image_size_mm, Some((h_mm, v_mm)));
+            assert_eq!(caps.preferred_timing.unwrap().picture_aspect, None);
+        }
+    }
+
+    #[test]
+    fn test_dtd_aspect_image_size_as_millimetres_reads_the_two_sizes_as_sizes() {
+        use crate::model::options::{DecodeEnv, DecodeOptions, DtdAspectImageSize};
+        let options =
+            DecodeOptions::new().with_dtd_aspect_image_size(DtdAspectImageSize::AsMillimetres);
+        let mut base = base_with_sized_second_dtd();
+        set_image_size(&mut base, 0x36, 16, 9);
+        assert_eq!(
+            super::preferred_image_size_mm(&base, &options),
+            Some((16, 9))
+        );
+        // The default setting reports none, and the mode declares the aspect.
+        assert_eq!(
+            super::preferred_image_size_mm(&base, &DecodeOptions::new()),
+            None
+        );
+        let env = DecodeEnv::new(options, Default::default());
+        let mode = super::build_dtd_mode(&base[0x36..0x48], env, &mut |_| {})
+            .unwrap()
+            .unwrap();
+        assert_eq!(mode.picture_aspect, None);
     }
 
     #[test]
