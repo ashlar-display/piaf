@@ -2,8 +2,14 @@ use crate::model::capabilities::{ModeSink, RefreshRate, StereoMode, SyncDefiniti
 use crate::model::diagnostics::EdidWarning;
 use crate::model::options::{
     DecodeEnv, DisplayIdInterlacePolicy, DisplayIdInterlaceReading, DisplayIdTypeIBit7, FieldRule,
-    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan,
+    InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine, Scan, TypeViiAspectCode8,
 };
+use display_types::{AspectCode, PictureAspect};
+
+/// The `timing_type` of a Type I descriptor, which `decode_type_1_7_descriptor_body` reads.
+const TIMING_TYPE_I: u8 = 1;
+/// The `timing_type` of a Type VII descriptor.
+const TIMING_TYPE_VII: u8 = 7;
 
 /// An interlaced DisplayID detailed timing's vertical values, as one reading of the stored
 /// ones gives them.
@@ -281,7 +287,8 @@ pub(super) fn decode_type_i_descriptor(
     sink: &mut dyn ModeSink,
     env: DecodeEnv,
 ) {
-    let mode = decode_type_1_7_descriptor_body(d, 10, 1, env, &mut |w| sink.push_warning(w));
+    let mode =
+        decode_type_1_7_descriptor_body(d, 10, TIMING_TYPE_I, env, &mut |w| sink.push_warning(w));
     if let Some(mode) = mode {
         if type_i_bit_7_is_ycbcr420(revision, env) && type_i_vii_bit_7(d) {
             sink.push_mode(mode.with_y420(true));
@@ -360,26 +367,71 @@ fn decode_type_1_7_descriptor_body(
         warn,
     )?;
 
-    Some(
-        vertical
-            .mode(h_active)
-            .with_detailed_timing(
-                pixel_clock_khz,
-                h_front_porch,
-                h_sync_width,
-                vertical.v_front_porch,
-                vertical.v_sync_width,
-                0,
-                0,
-                StereoMode::None,
-                Some(SyncDefinition::DigitalSeparate {
-                    v_sync_positive,
-                    h_sync_positive,
-                }),
-            )
-            .with_h_blank(h_blank)
-            .with_vertical_timing(&vertical),
-    )
+    let aspect = type_i_vii_aspect(
+        d[TYPE_I_VII_OPTIONS_BYTE],
+        timing_type,
+        h_active,
+        v_active,
+        env,
+        warn,
+    );
+    let mode = vertical
+        .mode(h_active)
+        .with_detailed_timing(
+            pixel_clock_khz,
+            h_front_porch,
+            h_sync_width,
+            vertical.v_front_porch,
+            vertical.v_sync_width,
+            0,
+            0,
+            StereoMode::None,
+            Some(SyncDefinition::DigitalSeparate {
+                v_sync_positive,
+                h_sync_positive,
+            }),
+        )
+        .with_h_blank(h_blank)
+        .with_vertical_timing(&vertical);
+    Some(match aspect {
+        Some(aspect) => mode.with_picture_aspect(aspect),
+        None => mode,
+    })
+}
+
+/// The aspect a Type I or Type VII descriptor declares, from the code in bits 3:0 of its
+/// options byte.
+///
+/// Codes 0 to 7 are the eight ratios. Code 8 is undefined in DisplayID 1.x, so on a Type I
+/// timing it is no aspect; in 2.x it is "calculated from the active size", so on a Type VII
+/// timing `type_vii_aspect_code_8` says: `Calculate` reduces the active size to one of the
+/// eight, if it is one. A reserved code (9 to 15) is no aspect, and a warning.
+fn type_i_vii_aspect(
+    options_byte: u8,
+    timing_type: u8,
+    h_active: u16,
+    v_active: u16,
+    env: DecodeEnv,
+    warn: &mut dyn FnMut(EdidWarning),
+) -> Option<PictureAspect> {
+    match AspectCode::from_byte(options_byte) {
+        AspectCode::Ratio(aspect) => Some(aspect),
+        AspectCode::Undefined => {
+            let calculated = timing_type == TIMING_TYPE_VII
+                && env.options.type_vii_aspect_code_8 == TypeViiAspectCode8::Calculate;
+            if calculated {
+                PictureAspect::from_size(h_active, v_active)
+            } else {
+                None
+            }
+        }
+        AspectCode::Reserved(code) => {
+            warn(EdidWarning::DisplayIdAspectCodeUnusable { code });
+            None
+        }
+        // A code added to `AspectCode` later: no aspect, and nothing to report.
+        _ => None,
+    }
 }
 
 /// Decodes one 11-byte Type II Video Timing descriptor and pushes a mode to `sink`.
@@ -496,7 +548,7 @@ pub(crate) fn decode_type_vii_descriptor_to_mode(
     env: DecodeEnv,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<VideoMode> {
-    let mode = decode_type_1_7_descriptor_body(d, 1, 7, env, warn)?;
+    let mode = decode_type_1_7_descriptor_body(d, 1, TIMING_TYPE_VII, env, warn)?;
     if type_vii_bit_7_is_ycbcr420(revision) && type_i_vii_bit_7(d) {
         Some(mode.with_y420(true))
     } else {
@@ -1372,5 +1424,114 @@ mod tests {
             mode.refresh_rate,
             RefreshRate::from_ratio(74_250_000, 2200 * 562)
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // The aspect code of Type I and Type VII timings
+    // -----------------------------------------------------------------------
+
+    use crate::model::options::TypeViiAspectCode8;
+    use display_types::PictureAspect;
+
+    /// A progressive Type I descriptor of `width` by `height` whose options byte is `code`.
+    fn type_i_with_code(code: u8, width: u16, height: u16) -> [u8; 20] {
+        make_type_i_descriptor(14_850, width, 280, 88, 44, height, 45, 4, 5, code)
+    }
+
+    /// The same for Type VII (clock in 1 kHz units).
+    fn type_vii_with_code(code: u8, width: u16, height: u16) -> [u8; 20] {
+        let mut d = make_type_vii_descriptor(
+            148_500, width, 280, 88, true, 44, height, 45, 4, true, 5, false,
+        );
+        d[3] |= code;
+        d
+    }
+
+    /// Decodes one Type VII descriptor.
+    fn type_vii(d: &[u8; 20], options: DecodeOptions) -> (Option<VideoMode>, Vec<EdidWarning>) {
+        let mut warnings = Vec::new();
+        let env = DecodeEnv::new(options, Default::default());
+        let mode = decode_type_vii_descriptor_to_mode(d, 0, env, &mut |w| warnings.push(w));
+        (mode, warnings)
+    }
+
+    #[test]
+    fn type_i_and_type_vii_declare_the_aspect_their_code_names() {
+        for (code, aspect) in [
+            (0, PictureAspect::R1_1),
+            (1, PictureAspect::R5_4),
+            (2, PictureAspect::R4_3),
+            (3, PictureAspect::R15_9),
+            (4, PictureAspect::R16_9),
+            (5, PictureAspect::R16_10),
+            (6, PictureAspect::R64_27),
+            (7, PictureAspect::R256_135),
+        ] {
+            // The size is irrelevant to a declared code: 1920x1080 under every code.
+            let (mode, warnings) =
+                type_i(&type_i_with_code(code, 1920, 1080), DecodeEnv::default());
+            assert_eq!(mode.picture_aspect, Some(aspect), "Type I code {code}");
+            assert!(warnings.is_empty(), "Type I code {code}");
+            let (mode, warnings) =
+                type_vii(&type_vii_with_code(code, 1920, 1080), DecodeOptions::new());
+            assert_eq!(
+                mode.unwrap().picture_aspect,
+                Some(aspect),
+                "Type VII code {code}"
+            );
+            assert!(warnings.is_empty(), "Type VII code {code}");
+        }
+    }
+
+    #[test]
+    fn code_8_is_no_aspect_on_type_i_and_calculated_on_type_vii() {
+        // Type I (DisplayID 1.x): undefined, whatever the size, and not reported.
+        let (mode, warnings) = type_i(&type_i_with_code(8, 1920, 1080), DecodeEnv::default());
+        assert_eq!(mode.picture_aspect, None);
+        assert!(warnings.is_empty());
+        // Type VII (2.x): calculated from the active size, kept when it is one of the eight.
+        let calculate = DecodeOptions::new();
+        for (width, height, aspect) in [
+            (1920, 1080, Some(PictureAspect::R16_9)),
+            (1280, 1024, Some(PictureAspect::R5_4)),
+            (4096, 2160, Some(PictureAspect::R256_135)),
+            // 720x480 is 3:2, which is none of the eight.
+            (720, 480, None),
+        ] {
+            let (mode, warnings) = type_vii(&type_vii_with_code(8, width, height), calculate);
+            assert_eq!(mode.unwrap().picture_aspect, aspect, "{width}x{height}");
+            assert!(warnings.is_empty(), "{width}x{height}");
+        }
+        // The setting reads 8 as undefined, as edid-decode and libdisplay-info do.
+        let undefined =
+            DecodeOptions::new().with_type_vii_aspect_code_8(TypeViiAspectCode8::Undefined);
+        let (mode, warnings) = type_vii(&type_vii_with_code(8, 1920, 1080), undefined);
+        assert_eq!(mode.unwrap().picture_aspect, None);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn a_reserved_aspect_code_is_no_aspect_and_a_warning() {
+        for code in 9..=15 {
+            let expected = [EdidWarning::DisplayIdAspectCodeUnusable { code }];
+            let (mode, warnings) =
+                type_i(&type_i_with_code(code, 1920, 1080), DecodeEnv::default());
+            assert_eq!(mode.picture_aspect, None, "Type I code {code}");
+            assert_eq!(warnings, expected, "Type I code {code}");
+            let (mode, warnings) =
+                type_vii(&type_vii_with_code(code, 1920, 1080), DecodeOptions::new());
+            assert_eq!(mode.unwrap().picture_aspect, None, "Type VII code {code}");
+            assert_eq!(warnings, expected, "Type VII code {code}");
+        }
+    }
+
+    #[test]
+    fn the_aspect_code_does_not_disturb_the_other_options_bits() {
+        // Interlaced (bit 4) with code 4 (16:9): both are read.
+        let mut d = type_i_with_code(4, 1920, 1080);
+        d[3] |= 0x10;
+        let (mode, _) = type_i(&d, DecodeEnv::default());
+        assert!(mode.is_interlaced());
+        assert_eq!(mode.picture_aspect, Some(PictureAspect::R16_9));
     }
 }

@@ -40,6 +40,8 @@ pub struct DecodeOptions {
     pub interlaced_rate_half_line: InterlacedRateHalfLine,
     /// Whether the interlace flag of a DisplayID Type III timing is honoured.
     pub type_iii_interlace: TypeIiiInterlace,
+    /// What aspect code 8 means on a DisplayID Type VII timing and a CTA video timing block's.
+    pub type_vii_aspect_code_8: TypeViiAspectCode8,
     /// Whether a standard timing whose first byte is `00h` (248 pixels wide) is decoded.
     pub standard_248_pixels: Standard248Pixels,
     /// Whether a standard timing whose first byte is `01h` (256 pixels wide) is decoded.
@@ -98,6 +100,7 @@ impl DecodeOptions {
             established_iii_version: EstablishedIiiVersion::AnyVersion,
             interlaced_rate_half_line: InterlacedRateHalfLine::Include,
             type_iii_interlace: TypeIiiInterlace::Honour,
+            type_vii_aspect_code_8: TypeViiAspectCode8::Calculate,
             standard_248_pixels: Standard248Pixels::Unused,
             standard_256_pixels: Standard256Pixels::Decode,
             standard_ascii_spaces: StandardAsciiSpaces::Decode,
@@ -326,6 +329,12 @@ impl DecodeOptions {
     /// Sets the Type III interlace setting, returning the updated options.
     pub const fn with_type_iii_interlace(mut self, setting: TypeIiiInterlace) -> Self {
         self.type_iii_interlace = setting;
+        self
+    }
+
+    /// Sets what aspect code 8 means on a Type VII timing, returning the updated options.
+    pub const fn with_type_vii_aspect_code_8(mut self, setting: TypeViiAspectCode8) -> Self {
+        self.type_vii_aspect_code_8 = setting;
         self
     }
 }
@@ -640,6 +649,30 @@ pub enum TypeIiiInterlace {
     Honour,
     /// The flag is ignored: the timing is progressive.
     Ignore,
+}
+
+/// What the aspect code 8 of a DisplayID Type VII timing, and of a CTA video timing block's,
+/// means.
+///
+/// DisplayID 2.1a (Table 4-18) defines the value as "calculated from the active size"; in
+/// DisplayID 1.x it is undefined, so a Type I timing's 8 is never read by this setting. The
+/// calculation is the timing's width and height reduced, kept when it is one of the eight
+/// ratios a timing can declare (`display_types::PictureAspect::from_size`) and no aspect when
+/// it is not.
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TypeViiAspectCode8 {
+    /// The aspect is calculated from the active size, as the standard defines it and NVIDIA
+    /// (open-gpu-kernel-modules `a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_displayid20.c:1670`–`:1681`) reads it.
+    #[default]
+    Calculate,
+    /// The timing has no aspect, as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:314`–`:316`) and libdisplay-info
+    /// (`548330bca9bd`, `displayid.c:143`–`:144`, `:183`–`:190`) read it.
+    Undefined,
 }
 
 /// Whether a standard timing whose first byte is `00h`, and second byte is not `00h`, is
@@ -1118,6 +1151,10 @@ mod tests {
             DisplayIdTypeViiBit7::ByRevision
         );
         assert_eq!(options.t7vtdb_bit_7, T7vtdbBit7::Ycbcr420);
+        assert_eq!(
+            options.type_vii_aspect_code_8,
+            TypeViiAspectCode8::Calculate
+        );
     }
 
     #[test]

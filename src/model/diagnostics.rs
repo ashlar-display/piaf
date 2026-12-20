@@ -453,6 +453,20 @@ pub enum EdidWarning {
         mode_source: Option<ModeSource>,
     },
 
+    /// A DisplayID timing whose aspect code is no ratio, where the decoder needs one or the
+    /// standard defines none: a reserved code (9 to 15) on a Type I, Type III or Type VII
+    /// timing, which is decoded without an aspect, and code 8 on a Type III timing, which
+    /// derives its height from the aspect and so is not decoded at all. Code 8 on a Type I
+    /// timing is undefined in the standard and never reported, and on a Type VII timing it
+    /// is `type_vii_aspect_code_8`'s. edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-displayid-block.cpp:319`) and libdisplay-info (`548330bca9bd`,
+    /// `displayid.c:186`–`:188`) report a reserved code.
+    #[error("DisplayID aspect code {code} is not a ratio")]
+    DisplayIdAspectCodeUnusable {
+        /// The 4-bit code, 8 to 15.
+        code: u8,
+    },
+
     /// A CVT 3 Byte Code descriptor's code whose byte 0, the 8 least significant bits of its
     /// lines value, is `00h`: a value VESA E-EDID A.2 Table 3.35 reserves ("Do not use"). The
     /// code is read anyway, as edid-decode (v4l-utils `d2e89246cefc`,

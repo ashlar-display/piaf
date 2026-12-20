@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `VideoMode::picture_aspect` is filled where the data declares an aspect: a DisplayID Type
+  I, Type III or Type VII timing's aspect code (the eight ratios), and the CTA video timing
+  block's. VIC- and HDMI-VIC-coded modes carry the aspect display-types' tables give them.
+  A mode with no declaration has none.
+- `DecodeOptions::type_vii_aspect_code_8` (`TypeViiAspectCode8`): what aspect code 8 means
+  on a Type VII timing. `Calculate` (the default, the standard's) reduces the active size to
+  one of the eight ratios when it is one; `Undefined` gives no aspect, as edid-decode and
+  libdisplay-info do. Code 8 on a Type I timing is undefined and gives none.
+- `EdidWarning::DisplayIdAspectCodeUnusable { code }`: a DisplayID timing's aspect code is no
+  ratio where one is needed: a reserved code (9 to 15) on a Type I, III or VII timing
+  (decoded without an aspect), and code 8 or a reserved code on a Type III timing, which
+  derives its height from the aspect and is not decoded. A Type III timing with such a code
+  was skipped without a warning before.
+
 ### Internal
 
 - Coverage runs the shared steps in `ashlar-display/.github`, and the ratchet commit is signed.
