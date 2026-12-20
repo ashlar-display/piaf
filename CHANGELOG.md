@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Internal
+
+- Coverage runs the shared steps in `ashlar-display/.github`, and the ratchet commit is signed.
+
 ## [0.10.0] - 2026-12-17
 
 ### Breaking changes
