@@ -29,8 +29,10 @@ fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
 /// `0`=1:1, `1`=5:4, `2`=4:3, `3`=15:9, `4`=16:9, `5`=16:10, `6`=64:27, `7`=256:135, `8`=undefined
 ///
 /// Vertical active is derived from horizontal active and the aspect ratio. Descriptors
-/// with reserved or undefined aspect ratios (code > 7) are silently skipped, as are
-/// descriptors where the height calculation does not yield a whole number of lines.
+/// with reserved or undefined aspect ratios (code > 7) are skipped with
+/// [`EdidWarning::DisplayIdAspectCodeUnusable`], and those where the height calculation does
+/// not yield a whole number of lines are silently skipped. A decoded descriptor sets
+/// `picture_aspect` from its code.
 pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, env: DecodeEnv) {
     let h_active = ((d[1] as u16) + 1) * 8;
     let flagged_interlaced = (d[2] & 0x80) != 0;

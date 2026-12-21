@@ -205,8 +205,10 @@ Per descriptor:
 ```
 
 Vertical active is computed as `h_active × height / width` using the aspect ratio fraction.
-Descriptors with aspect code 8 (undefined) or codes 9–15 (reserved) are silently skipped,
-as are descriptors where the height calculation does not yield a whole number of lines.
+Descriptors with aspect code 8 (undefined) or codes 9–15 (reserved) are skipped with
+`EdidWarning::DisplayIdAspectCodeUnusable { code }`; descriptors where the height calculation
+does not yield a whole number of lines are skipped silently. A descriptor that is decoded
+sets `picture_aspect` from its code.
 
 ### Timing Code Block — Type IV (`0x06`)
 

@@ -116,8 +116,6 @@ pub(super) fn decode_type_viii_block(
     }
 }
 
-/// Returns the `VideoMode` for an HDMI VIC code (1–4), or `None`.
-///
 /// Iterates the VESA Video Timing Block presence bitmap and pushes supported modes to `sink`.
 ///
 /// The payload is a bitmap of up to 10 bytes (80 bits). Bit `i` (0-indexed, LSB-first within

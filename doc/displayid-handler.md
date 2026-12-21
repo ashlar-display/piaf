@@ -247,8 +247,10 @@ rate; vertical active is derived from the aspect ratio:
 | `h_front_porch`, `h_sync_width`, `v_front_porch`, `v_sync_width` | 0 (not encoded)                                          |
 | `sync`                                                           | `None` (not encoded)                                     |
 
-Descriptors with undefined or reserved aspect ratio codes are silently skipped, as are those
-where the derived vertical active is not a whole number of lines.
+Descriptors with undefined or reserved aspect ratio codes are skipped with
+`EdidWarning::DisplayIdAspectCodeUnusable { code }`; those where the derived vertical active is
+not a whole number of lines are skipped silently. A decoded descriptor sets `picture_aspect`
+from its code.
 
 **Type IV Timing Code blocks** (tag `0x06`) are decoded in both the dynamic and static
 pipelines. Each payload byte is a timing identifier resolved via a lookup table. The code
