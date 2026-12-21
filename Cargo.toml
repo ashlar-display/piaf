@@ -46,6 +46,10 @@ name = "static_pipeline"
 required-features = ["alloc"]
 
 [[test]]
+name = "vic_corpus"
+required-features = ["alloc"]
+
+[[test]]
 name = "serde"
 required-features = ["serde", "alloc"]
 
