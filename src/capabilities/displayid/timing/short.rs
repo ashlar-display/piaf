@@ -6,7 +6,7 @@ use crate::model::options::{
     DecodeEnv, InterlaceDecoding, InterlaceReading, TypeIiiInterlace, TypeIiiRate,
     TypeIiiRatePolicy,
 };
-use display_types::compute_type_ix_timing;
+use display_types::{AspectCode, compute_type_ix_timing};
 
 fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
     match (byte0 >> 5) & 0x03 {
@@ -29,10 +29,11 @@ fn decode_type_v_ix_stereo(byte0: u8) -> TypeIxStereoMode {
 /// `0`=1:1, `1`=5:4, `2`=4:3, `3`=15:9, `4`=16:9, `5`=16:10, `6`=64:27, `7`=256:135, `8`=undefined
 ///
 /// Vertical active is derived from horizontal active and the aspect ratio. Descriptors
-/// with reserved or undefined aspect ratios (code > 7) are silently skipped, as are
-/// descriptors where the height calculation does not yield a whole number of lines.
+/// with reserved or undefined aspect ratios (code > 7) are skipped with
+/// [`EdidWarning::DisplayIdAspectCodeUnusable`], and those where the height calculation does
+/// not yield a whole number of lines are silently skipped. A decoded descriptor sets
+/// `picture_aspect` from its code.
 pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, env: DecodeEnv) {
-    let aspect_code = d[0] & 0x0F;
     let h_active = ((d[1] as u16) + 1) * 8;
     let flagged_interlaced = (d[2] & 0x80) != 0;
     let refresh_rate = (d[2] & 0x7F) as u16 + 1;
@@ -41,18 +42,25 @@ pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, e
         flagged_interlaced && env.options.type_iii_interlace != TypeIiiInterlace::Ignore;
 
     // Compute v_active from the aspect ratio (width:height → v = h × height / width).
-    // Aspect code 8 = undefined; codes 9–15 = reserved; both are skipped.
-    let (ar_h, ar_w): (u32, u32) = match aspect_code {
-        0 => (1, 1),     // 1:1
-        1 => (4, 5),     // 5:4
-        2 => (3, 4),     // 4:3
-        3 => (9, 15),    // 15:9
-        4 => (9, 16),    // 16:9
-        5 => (10, 16),   // 16:10
-        6 => (27, 64),   // 64:27
-        7 => (135, 256), // 256:135
-        _ => return,     // undefined or reserved
+    // Aspect code 8 = undefined; codes 9–15 = reserved; both are skipped: the height is
+    // derived from the aspect, so a Type III timing without one has none.
+    let aspect = match AspectCode::from_byte(d[0]) {
+        AspectCode::Ratio(aspect) => aspect,
+        AspectCode::Undefined => {
+            sink.push_warning(EdidWarning::DisplayIdAspectCodeUnusable {
+                code: AspectCode::UNDEFINED_VALUE,
+            });
+            return;
+        }
+        AspectCode::Reserved(code) => {
+            sink.push_warning(EdidWarning::DisplayIdAspectCodeUnusable { code });
+            return;
+        }
+        // A code added to `AspectCode` later has no height to derive.
+        _ => return,
     };
+    let (ar_w, ar_h) = aspect.ratio();
+    let (ar_w, ar_h) = (u32::from(ar_w), u32::from(ar_h));
     let v_raw = (h_active as u32) * ar_h;
     if v_raw % ar_w != 0 {
         return; // h_active is not a valid value for this aspect ratio
@@ -63,7 +71,9 @@ pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, e
     }
 
     if !interlaced {
-        sink.push_mode(VideoMode::new(h_active, v_active, refresh_rate, false));
+        sink.push_mode(
+            VideoMode::new(h_active, v_active, refresh_rate, false).with_picture_aspect(aspect),
+        );
         return;
     }
 
@@ -89,7 +99,9 @@ pub(super) fn decode_type_iii_descriptor(d: &[u8; 3], sink: &mut dyn ModeSink, e
         _ => u32::from(refresh_rate),
     };
     sink.push_mode(
-        VideoMode::new(h_active, v_active, field_rate, true).with_interlace_reading(recorded),
+        VideoMode::new(h_active, v_active, field_rate, true)
+            .with_interlace_reading(recorded)
+            .with_picture_aspect(aspect),
     );
 }
 
@@ -636,5 +648,63 @@ mod tests {
         let mode = &caps.supported_modes[0];
         assert_eq!(mode.cvt_algorithm, Some(CvtAlgorithm::Reserved(3)));
         assert_eq!(mode.pixel_clock_khz, None);
+    }
+
+    use crate::model::prelude::Vec;
+    use display_types::PictureAspect;
+
+    /// The warnings a Type III descriptor gave, as `EdidWarning`s.
+    fn type_iii_warnings(caps: &DisplayCapabilities) -> Vec<EdidWarning> {
+        caps.warnings
+            .iter()
+            .map(|w| *(**w).downcast_ref::<EdidWarning>().expect("an EdidWarning"))
+            .collect()
+    }
+
+    #[test]
+    fn test_type_iii_declares_its_aspect() {
+        // 1920 wide at each code, with the aspect the code names, by hand. h_raw 239 is 1920.
+        // 1:1 gives 1920 lines; 5:4 1536; 4:3 1440; 15:9 1152; 16:9 1080; 16:10 1200;
+        // 64:27 810; 256:135 1012.5, which is no whole number of lines and is skipped.
+        for (code, aspect, height) in [
+            (0, PictureAspect::R1_1, 1920),
+            (1, PictureAspect::R5_4, 1536),
+            (2, PictureAspect::R4_3, 1440),
+            (3, PictureAspect::R15_9, 1152),
+            (4, PictureAspect::R16_9, 1080),
+            (5, PictureAspect::R16_10, 1200),
+            (6, PictureAspect::R64_27, 810),
+        ] {
+            let d = make_type_iii_descriptor(false, 0, code, 239, false, 59);
+            let mut caps = DisplayCapabilities::default();
+            decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
+            assert_eq!(caps.supported_modes.len(), 1, "code {code}");
+            assert_eq!(caps.supported_modes[0].height, height, "code {code}");
+            assert_eq!(
+                caps.supported_modes[0].picture_aspect,
+                Some(aspect),
+                "code {code}"
+            );
+            assert!(type_iii_warnings(&caps).is_empty(), "code {code}");
+        }
+        // Interlaced timings declare it too.
+        let (mode, _) = interlaced_type_iii(DecodeOptions::new());
+        assert_eq!(mode.picture_aspect, Some(PictureAspect::R16_9));
+    }
+
+    #[test]
+    fn test_type_iii_codes_without_a_ratio_are_skipped_with_a_warning() {
+        // 8 is undefined and 9 to 15 are reserved: no ratio, so no height; the code is named.
+        for code in 8..=15 {
+            let d = make_type_iii_descriptor(false, 0, code, 239, false, 59);
+            let mut caps = DisplayCapabilities::default();
+            decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
+            assert!(caps.supported_modes.is_empty(), "code {code}");
+            assert_eq!(
+                type_iii_warnings(&caps),
+                [EdidWarning::DisplayIdAspectCodeUnusable { code }],
+                "code {code}"
+            );
+        }
     }
 }

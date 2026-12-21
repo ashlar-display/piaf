@@ -205,8 +205,10 @@ Per descriptor:
 ```
 
 Vertical active is computed as `h_active × height / width` using the aspect ratio fraction.
-Descriptors with aspect code 8 (undefined) or codes 9–15 (reserved) are silently skipped,
-as are descriptors where the height calculation does not yield a whole number of lines.
+Descriptors with aspect code 8 (undefined) or codes 9–15 (reserved) are skipped with
+`EdidWarning::DisplayIdAspectCodeUnusable { code }`; descriptors where the height calculation
+does not yield a whole number of lines are skipped silently. A descriptor that is decoded
+sets `picture_aspect` from its code.
 
 ### Timing Code Block — Type IV (`0x06`)
 
@@ -603,6 +605,9 @@ Per descriptor:
   Byte  12:   V-front-porch lines
   Byte  13:   bits 3:0 = V-sync width; bit 7 = interlaced (1=interlaced)
   Bytes 14–16 (optional): aspect/size info — present iff bit 22 of bytes 0–2 is set
+              byte 14 = aspect multiplier (ratio = multiplier × 3 / 256), read as a
+              picture aspect when it names one of the eight; bytes 15–16 (vertical
+              image size) are not decoded
 ```
 
 Null descriptors (pixel clock = 0) advance the cursor without emitting a mode.

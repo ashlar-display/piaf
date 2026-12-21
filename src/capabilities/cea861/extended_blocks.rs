@@ -1,6 +1,8 @@
 use super::t7vtdb::t7vtdb_descriptor;
 use super::{SvdByte, read_svd};
-use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
+use crate::capabilities::base::timings::{
+    build_dtd_mode, cvt_3_byte_aspect_bits, standard_source, standard_timing_aspect_bits,
+};
 use crate::capabilities::displayid::{
     TYPE_VII_YCC420_FIRST_REVISION, block_revision, decode_type_vii_descriptor_to_mode,
     displayid_source,
@@ -487,6 +489,7 @@ pub(super) fn parse_t7vtdb(
 // DisplayID Type VIII Video Timing Data Block (extended tag 0x23)
 // ---------------------------------------------------------------------------
 
+use display_types::PictureAspect;
 use display_types::dmt::dmt_to_mode;
 
 /// Parse a T8VTDB payload (`block_data` starts after the extended tag byte).
@@ -988,7 +991,7 @@ pub(super) fn parse_vtb_ext(
         let v_add = (lines_raw + 1) * 2;
         let h_add = {
             let v = v_add as u32;
-            let h = match (b1 >> 2) & 0x03 {
+            let h = match cvt_3_byte_aspect_bits(b1) {
                 0b00 => v * 4 / 3,
                 0b01 => v * 16 / 9,
                 0b10 => v * 16 / 10,
@@ -998,7 +1001,9 @@ pub(super) fn parse_vtb_ext(
         };
         // The third byte's supported rates, read as in the base block's F8h descriptor.
         for rate in CvtRates::from_byte(b2).rates() {
-            let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false);
+            let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false).with_picture_aspect(
+                PictureAspect::from_cvt_code_bits(cvt_3_byte_aspect_bits(b1)),
+            );
             keep(mode, &|block| ModeSource::Cvt3Byte {
                 place: DescriptorPlace::VtbExt { block },
                 index: i as u8,
@@ -1016,13 +1021,16 @@ pub(super) fn parse_vtb_ext(
             continue; // unused slot
         }
         let width = (b1 as u16 + 31) * 8;
-        let height = match (b2 >> 6) & 0x03 {
+        let height = match standard_timing_aspect_bits(b2) {
             0x00 => (width * 10) / 16, // 16:10
             0x01 => (width * 3) / 4,   // 4:3
             0x02 => (width * 4) / 5,   // 5:4
             _ => (width * 9) / 16,     // 16:9
         };
-        let mode = VideoMode::new(width, height, (b2 & 0x3F) as u16 + 60, false);
+        let mode =
+            VideoMode::new(width, height, (b2 & 0x3F) as u16 + 60, false).with_picture_aspect(
+                PictureAspect::from_standard_timing_bits(standard_timing_aspect_bits(b2), false),
+            );
         let place = |block| Some(DescriptorPlace::VtbExt { block });
         keep(mode, &|block| {
             standard_source(place(block), i as u8, [b1, b2])
@@ -1561,6 +1569,26 @@ mod tests {
         assert_eq!(vtb.timings.len(), 1);
         assert_eq!(vtb.timings[0].width, 1280);
         assert_eq!(vtb.timings[0].height, 800); // 1280 * 10 / 16 = 800
+        assert_eq!(
+            vtb.timings[0].picture_aspect,
+            Some(display_types::PictureAspect::R16_10)
+        );
+        // The other three codes of the aspect bits: 4:3 (01), 5:4 (10) and 16:9 (11).
+        let data = [0x01u8, 0x00, 0x00, 0x03, 0x81, 0x40, 0x81, 0x80, 0x81, 0xC0];
+        let vtb = parse_vtb_ext(&data, Some(1), DecodeEnv::default(), &mut |_| {}).unwrap();
+        assert_eq!(vtb.timings.len(), 3);
+        assert_eq!(
+            vtb.timings[0].picture_aspect,
+            Some(display_types::PictureAspect::R4_3)
+        );
+        assert_eq!(
+            vtb.timings[1].picture_aspect,
+            Some(display_types::PictureAspect::R5_4)
+        );
+        assert_eq!(
+            vtb.timings[2].picture_aspect,
+            Some(display_types::PictureAspect::R16_9)
+        );
         assert_eq!(vtb.timings[0].refresh_rate, Some(RefreshRate::integral(60)));
     }
 
@@ -1581,6 +1609,22 @@ mod tests {
         assert_eq!(t.height, 1080);
         // 16:9: h = (1080 * 16 / 9) rounded down to multiple of 8 = 1920
         assert_eq!(t.width, 1920);
+        assert_eq!(t.picture_aspect, Some(display_types::PictureAspect::R16_9));
+        // 4:3 (00), 16:10 (10) and the undecoded 11 at 600 lines (raw 0x12B), 60 Hz.
+        let data = [
+            0x01u8, 0x00, 0x03, 0x00, 0x2B, 0x10, 0x08, 0x2B, 0x18, 0x08, 0x2B, 0x1C, 0x08,
+        ];
+        let vtb = parse_vtb_ext(&data, Some(1), DecodeEnv::default(), &mut |_| {}).unwrap();
+        assert_eq!(vtb.timings.len(), 2);
+        let (a, b) = (&vtb.timings[0], &vtb.timings[1]);
+        assert_eq!(
+            (a.width, a.height, a.picture_aspect),
+            (800, 600, Some(display_types::PictureAspect::R4_3))
+        );
+        assert_eq!(
+            (b.width, b.height, b.picture_aspect),
+            (960, 600, Some(display_types::PictureAspect::R16_10))
+        );
     }
 
     #[test]

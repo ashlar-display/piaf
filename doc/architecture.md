@@ -212,6 +212,8 @@ warn.
 | `established_iii_version` | `AnyVersion`: Established Timings III in every EDID version | `FromEdid11`: from EDID 1.1, as Linux reads it; `FromEdid14`: from EDID 1.4, as NVIDIA reads it |
 | `interlaced_rate_half_line` | `Include`: the rate counts the half line of the frame total | `Omit`: the field total without the half line |
 | `type_iii_interlace` | `Honour`: the standard (DisplayID 1.3) | `Ignore`: the timing is progressive |
+| `type_vii_aspect_code_8` | `Calculate`: aspect code 8 on a DisplayID Type VII timing or a CTA video timing block's is the active size reduced, kept when it is one of the eight ratios, the standard (DisplayID 2.1a) and NVIDIA | `Undefined`: no aspect, as edid-decode and libdisplay-info read it |
+| `dtd_aspect_image_size` | `AsAspect`: a Detailed Timing Descriptor's image size of 16 × 9 mm or 4 × 3 mm declares the mode's `picture_aspect` (16:9, 4:3) and is no size, so `preferred_image_size_mm` is `None` for it; the standard (VESA E-EDID) and libdisplay-info (which discards the sizes) | `AsMillimetres`: they are sizes, no aspect, as Linux, NVIDIA and edid-decode read every size |
 | `standard_248_pixels` | `Unused`: a standard timing with first byte `00h` is unused, as the standard reserves it | `Decode`: 248 pixels wide, as Linux DRM, the X server and NVIDIA read it |
 | `standard_256_pixels` | `Decode`: a standard timing with first byte `01h` is 256 pixels wide, the standard (VESA E-EDID A.2) | `Skip`: as edid-decode, fbdev and NVIDIA skip it |
 | `standard_ascii_spaces` | `Decode`: the code `20h 20h` is a timing, the standard | `Unused`: as Linux and the X server treat it |

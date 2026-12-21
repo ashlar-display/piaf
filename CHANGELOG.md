@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-21
+
+### Breaking changes
+
+- `preferred_image_size_mm` is `None` when the preferred timing's image size is 16 × 9 mm or
+  4 × 3 mm: those sizes declare a 16:9 or 4:3 picture aspect and are no size (VESA E-EDID).
+  It reported them as sizes before; `DecodeOptions::with_dtd_aspect_image_size(
+  DtdAspectImageSize::AsMillimetres)` restores that.
+
+### Added
+
+- `VideoMode::picture_aspect` is set from the two aspect bits of a standard timing (the base
+  block's list, the FAh descriptor and a VTB-EXT block) and of a CVT 3-byte code (the F8h
+  descriptor and a VTB-EXT block), as they state it: 16:10, 4:3, 5:4 and 16:9 for a standard
+  timing, 4:3, 16:9, 16:10 and 15:9 for a code. Aspect `00` before EDID 1.3 is 1:1 (as
+  `standard_aspect_00` reads it), except for a code that is a DMT entry, which has its
+  entry's aspect. A VTB-EXT CVT code with aspect `11` is still not decoded.
+- `VideoMode::picture_aspect` is set from a DisplayID Type VI timing's aspect multiplier
+  (byte 14 of the 17-byte form) when it names one of the eight ratios: the multiplier is the
+  ratio in steps of 3/256, which none of the eight (but 1:1) is exactly, so the floor and
+  the ceiling of each ratio's value name it. Any other multiplier states no aspect. The
+  tolerance is a choice of this crate and display-types; the standard does not say how a
+  ratio is rounded into the field.
+- `VideoMode::picture_aspect` is set from a Detailed Timing Descriptor's image size of 16 × 9
+  mm (16:9) or 4 × 3 mm (4:3), in the base block and in CTA extensions.
+  `DecodeOptions::dtd_aspect_image_size` (`DtdAspectImageSize`) reads those two sizes as
+  millimetres instead (`AsMillimetres`), as Linux, NVIDIA and edid-decode read every size.
+
+- `VideoMode::picture_aspect` is filled where the data declares an aspect: a DisplayID Type
+  I, Type III or Type VII timing's aspect code (the eight ratios), and the CTA video timing
+  block's. VIC- and HDMI-VIC-coded modes carry the aspect display-types' tables give them.
+  A mode with no declaration has none.
+- `DecodeOptions::type_vii_aspect_code_8` (`TypeViiAspectCode8`): what aspect code 8 means
+  on a Type VII timing. `Calculate` (the default, the standard's) reduces the active size to
+  one of the eight ratios when it is one; `Undefined` gives no aspect, as edid-decode and
+  libdisplay-info do. Code 8 on a Type I timing is undefined and gives none.
+- `EdidWarning::DisplayIdAspectCodeUnusable { code }`: a DisplayID timing's aspect code is no
+  ratio where one is needed: a reserved code (9 to 15) on a Type I, III or VII timing
+  (decoded without an aspect), and code 8 or a reserved code on a Type III timing, which
+  derives its height from the aspect and is not decoded. A Type III timing with such a code
+  was skipped without a warning before.
+
+### Internal
+
+- Coverage runs the shared steps in `ashlar-display/.github`, and the ratchet commit is signed.
+
 ## [0.10.0] - 2026-12-17
 
 ### Breaking changes

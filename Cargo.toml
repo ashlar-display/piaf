@@ -1,6 +1,6 @@
 [package]
 name = "piaf"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 rust-version = "1.85"
 description = "A library for reading and interpreting display capability data (EDID)."
@@ -19,7 +19,7 @@ alloc = ["display-types/alloc", "serde?/alloc"]
 serde = ["dep:serde", "bitflags/serde", "display-types/serde"]
 
 [dependencies]
-display-types = { default-features = false, version = "0.8" }
+display-types = { default-features = false, version = "0.8.1" }
 serde = { version = "1.0", optional = true, default-features = false, features = ["derive"] }
 bitflags = "2.4"
 thiserror = { version = "2.0", default-features = false }
@@ -43,6 +43,10 @@ required-features = ["alloc"]
 
 [[test]]
 name = "static_pipeline"
+required-features = ["alloc"]
+
+[[test]]
+name = "vic_corpus"
 required-features = ["alloc"]
 
 [[test]]

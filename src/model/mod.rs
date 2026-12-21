@@ -25,13 +25,14 @@ pub mod options;
 pub use options::{
     Cvt3ByteCodes, Cvt3ByteUnused, DecodeOptions, DisplayIdInterlacePolicy,
     DisplayIdInterlaceReading, DisplayIdShortPreferred, DisplayIdTypeIBit7, DisplayIdTypeViiBit7,
-    DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading, EdidFacts,
-    Established1152x870, EstablishedIiiVersion, EstablishedInterlaced, EstablishedNonDmt,
-    FieldRule, InterfaceContentProtectionField, InterlaceDecoding, InterlaceReading,
-    InterlacedRateHalfLine, Scan, Standard248Pixels, Standard256Pixels, StandardAsciiSpaces,
-    StandardAspect00, StandardDmtMatch, StereoBlocks, StereoDualInterfaceEye,
+    DtdAspectImageSize, DtdBorderPolicy, DtdBorderReading, DtdInterlacePolicy, DtdInterlaceReading,
+    EdidFacts, Established1152x870, EstablishedIiiVersion, EstablishedInterlaced,
+    EstablishedNonDmt, FieldRule, InterfaceContentProtectionField, InterlaceDecoding,
+    InterlaceReading, InterlacedRateHalfLine, Scan, Standard248Pixels, Standard256Pixels,
+    StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, StereoBlocks, StereoDualInterfaceEye,
     StereoReservedCodeType, StereoStackedFrame, StereoTimingCodes, Svd221To235, SvdZeroByte,
-    T7vtdbBit7, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, Vic39Dtd, Y420VdbNativeSvd,
+    T7vtdbBit7, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, TypeViiAspectCode8, Vic39Dtd,
+    Y420VdbNativeSvd,
 };
 
 /// Private warning storage.
