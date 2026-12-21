@@ -620,6 +620,11 @@ const TYPE_VI_CLOCK_MASK: u32 = 0x003F_FFFF;
 /// more bytes (17 in all, not 14). Bit 23 is the preferred bit.
 const TYPE_VI_ASPECT_PRESENT_BIT: u32 = 1 << 22;
 
+/// The aspect multiplier of a Type VI descriptor: byte 14, the first of the three bytes
+/// present when bit 22 is set (DisplayID 1.3, Table 4-28). The bytes end at 17.
+const TYPE_VI_ASPECT_MULTIPLIER: usize = 14;
+const TYPE_VI_ASPECT_END: usize = 17;
+
 /// Whether a Type VI descriptor (at least 14 bytes) is padding: its pixel clock, the 22 bits
 /// of its first three bytes without the two flags above them, is zero. The decoder skips it,
 /// and its preferred bit is not read.
@@ -640,7 +645,9 @@ pub(super) fn type_vi_is_padding(d: &[u8]) -> bool {
 /// - Byte  11:   V-blank lines (8-bit)
 /// - Byte  12:   V-front-porch lines (8-bit)
 /// - Byte  13:   bits 3:0 = V-sync width; bit 7 = interlaced
-/// - Bytes 14–16 (optional, present iff bit 22): aspect/size info (not decoded)
+/// - Bytes 14–16 (optional, present iff bit 22): aspect and size. Byte 14, the aspect
+///   multiplier, sets the mode's `picture_aspect` when it names one of the eight
+///   ([`PictureAspect::from_aspect_multiplier`]); the size (bytes 15–16) is not decoded.
 ///
 /// Returns the number of bytes consumed (14 or 17).
 /// Returns 0 if `d` is too short for a minimal descriptor.
@@ -700,26 +707,33 @@ pub(super) fn decode_type_vi_descriptor(
         return descriptor_size;
     };
 
-    sink.push_mode(
-        vertical
-            .mode(h_active)
-            .with_detailed_timing(
-                pixel_clock_khz,
-                h_fp,
-                h_sync_width,
-                vertical.v_front_porch,
-                vertical.v_sync_width,
-                0,
-                0,
-                StereoMode::None,
-                Some(SyncDefinition::DigitalSeparate {
-                    h_sync_positive,
-                    v_sync_positive,
-                }),
-            )
-            .with_h_blank(h_blank)
-            .with_vertical_timing(&vertical),
-    );
+    let mode = vertical
+        .mode(h_active)
+        .with_detailed_timing(
+            pixel_clock_khz,
+            h_fp,
+            h_sync_width,
+            vertical.v_front_porch,
+            vertical.v_sync_width,
+            0,
+            0,
+            StereoMode::None,
+            Some(SyncDefinition::DigitalSeparate {
+                h_sync_positive,
+                v_sync_positive,
+            }),
+        )
+        .with_h_blank(h_blank)
+        .with_vertical_timing(&vertical);
+    // The aspect multiplier is byte 14, present when the flag says 17 bytes and the slice has
+    // them.
+    let aspect = (has_aspect && d.len() >= TYPE_VI_ASPECT_END)
+        .then(|| PictureAspect::from_aspect_multiplier(d[TYPE_VI_ASPECT_MULTIPLIER]))
+        .flatten();
+    sink.push_mode(match aspect {
+        Some(aspect) => mode.with_picture_aspect(aspect),
+        None => mode,
+    });
 
     descriptor_size
 }
@@ -1533,5 +1547,74 @@ mod tests {
         let (mode, _) = type_i(&d, DecodeEnv::default());
         assert!(mode.is_interlaced());
         assert_eq!(mode.picture_aspect, Some(PictureAspect::R16_9));
+    }
+
+    /// A Type VI descriptor of 1920 x 1080 @ 148.5 MHz: 17 bytes with `multiplier` in byte 14,
+    /// the flag in bit 22 of the first three bytes set when `with_aspect`. Without the flag
+    /// the descriptor is the first 14 bytes, and byte 14 is whatever follows it.
+    fn type_vi_1080p(with_aspect: bool, multiplier: u8) -> [u8; 17] {
+        let mut d = [0u8; 17];
+        d[..3].copy_from_slice(&148_500u32.to_le_bytes()[..3]);
+        if with_aspect {
+            d[2] |= 0x40; // bit 22: aspect and size present
+        }
+        d[3..5].copy_from_slice(&1920u16.to_le_bytes());
+        d[5..7].copy_from_slice(&1080u16.to_le_bytes());
+        d[7] = (280 & 0xFF) as u8; // H blank, low
+        d[8] = 88; // H front porch, low
+        d[9] = ((280 >> 8) & 0x0F) as u8; // H blank high, front porch high 0
+        d[10] = 44; // H sync width
+        d[11] = 45; // V blank
+        d[12] = 4; // V front porch
+        d[13] = 5; // V sync width, progressive
+        d[14] = multiplier;
+        d[15] = 0x38; // a vertical size, not decoded
+        d
+    }
+
+    fn decode_type_vi(d: &[u8]) -> (usize, DisplayCapabilities) {
+        let mut caps = DisplayCapabilities::default();
+        let used = decode_type_vi_descriptor(d, &mut caps, DecodeEnv::default());
+        (used, caps)
+    }
+
+    #[test]
+    fn a_type_vi_aspect_multiplier_sets_the_aspect_when_it_names_one() {
+        // 16:9 is 151.7 steps of 3/256: 151 and 152 name it.
+        for m in [151, 152] {
+            let (used, caps) = decode_type_vi(&type_vi_1080p(true, m));
+            assert_eq!(used, 17);
+            assert_eq!(caps.supported_modes.len(), 1);
+            assert_eq!(
+                caps.supported_modes[0].picture_aspect,
+                Some(PictureAspect::R16_9)
+            );
+        }
+        // 1.5 (128 steps) is none of the eight, and 0 is no ratio.
+        for m in [128, 0] {
+            let (_, caps) = decode_type_vi(&type_vi_1080p(true, m));
+            assert_eq!(caps.supported_modes.len(), 1);
+            assert_eq!(caps.supported_modes[0].picture_aspect, None, "{m}");
+        }
+    }
+
+    #[test]
+    fn a_type_vi_descriptor_without_the_aspect_flag_states_no_aspect() {
+        // Byte 14 of a 14-byte descriptor is the next descriptor's, and is not read.
+        let d = type_vi_1080p(false, 152);
+        let (used, caps) = decode_type_vi(&d);
+        assert_eq!(used, 14);
+        assert_eq!(caps.supported_modes[0].picture_aspect, None);
+    }
+
+    #[test]
+    fn a_type_vi_descriptor_cut_short_of_its_aspect_bytes_states_no_aspect() {
+        // The flag promises 17 bytes and 14 are there: the timing decodes, no byte is read
+        // past the slice.
+        let d = type_vi_1080p(true, 152);
+        let (used, caps) = decode_type_vi(&d[..14]);
+        assert_eq!(used, 17);
+        assert_eq!(caps.supported_modes.len(), 1);
+        assert_eq!(caps.supported_modes[0].picture_aspect, None);
     }
 }

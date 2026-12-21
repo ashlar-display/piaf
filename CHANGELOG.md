@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   timing, 4:3, 16:9, 16:10 and 15:9 for a code. Aspect `00` before EDID 1.3 is 1:1 (as
   `standard_aspect_00` reads it), except for a code that is a DMT entry, which has its
   entry's aspect. A VTB-EXT CVT code with aspect `11` is still not decoded.
+- `VideoMode::picture_aspect` is set from a DisplayID Type VI timing's aspect multiplier
+  (byte 14 of the 17-byte form) when it names one of the eight ratios: the multiplier is the
+  ratio in steps of 3/256, which none of the eight (but 1:1) is exactly, so the floor and
+  the ceiling of each ratio's value name it. Any other multiplier states no aspect. The
+  tolerance is a choice of this crate and display-types; the standard does not say how a
+  ratio is rounded into the field.
 - `VideoMode::picture_aspect` is set from a Detailed Timing Descriptor's image size of 16 × 9
   mm (16:9) or 4 × 3 mm (4:3), in the base block and in CTA extensions.
   `DecodeOptions::dtd_aspect_image_size` (`DtdAspectImageSize`) reads those two sizes as

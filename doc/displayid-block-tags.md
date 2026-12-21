@@ -603,6 +603,9 @@ Per descriptor:
   Byte  12:   V-front-porch lines
   Byte  13:   bits 3:0 = V-sync width; bit 7 = interlaced (1=interlaced)
   Bytes 14–16 (optional): aspect/size info — present iff bit 22 of bytes 0–2 is set
+              byte 14 = aspect multiplier (ratio = multiplier × 3 / 256), read as a
+              picture aspect when it names one of the eight; bytes 15–16 (vertical
+              image size) are not decoded
 ```
 
 Null descriptors (pixel clock = 0) advance the cursor without emitting a mode.
