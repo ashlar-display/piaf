@@ -117,7 +117,7 @@ pub(super) fn decode_base_block(
         warn.push_warning(EdidWarning::InvalidManufacturerId);
     }
     descriptors::decode_descriptors_meta(base, caps);
-    caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
+    caps.preferred_image_size_mm = timings::preferred_image_size_mm(base, options);
     caps.timing_bits = Some(timing_bits(base, options));
     timings::preferred_timing_warnings(base, &mut |w| warn.push_warning(w));
 }
@@ -160,7 +160,7 @@ impl ExtensionHandler for BaseBlockHandler {
             caps.push_warning(EdidWarning::InvalidManufacturerId);
         }
         descriptors::decode_descriptors_meta(base, caps);
-        caps.preferred_image_size_mm = timings::preferred_image_size_mm(base);
+        caps.preferred_image_size_mm = timings::preferred_image_size_mm(base, &env.options);
         caps.timing_bits = Some(timing_bits(base, &env.options));
         timings::preferred_timing_warnings(base, &mut |w| caps.push_warning(w));
         // The modes in byte order. The preferred timing is the first timing descriptor,

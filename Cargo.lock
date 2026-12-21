@@ -13,9 +13,9 @@ dependencies = [
 
 [[package]]
 name = "display-types"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66e520d196bf74b11c40342ed26f81466641e7f17fa1fb835b35714354f61505"
+checksum = "8c1395c0573b9aeb501f48de066c86a5a347fd0530813f9086e08d17ecd6f07e"
 dependencies = [
  "bitflags",
  "serde",

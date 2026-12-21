@@ -247,8 +247,10 @@ rate; vertical active is derived from the aspect ratio:
 | `h_front_porch`, `h_sync_width`, `v_front_porch`, `v_sync_width` | 0 (not encoded)                                          |
 | `sync`                                                           | `None` (not encoded)                                     |
 
-Descriptors with undefined or reserved aspect ratio codes are silently skipped, as are those
-where the derived vertical active is not a whole number of lines.
+Descriptors with undefined or reserved aspect ratio codes are skipped with
+`EdidWarning::DisplayIdAspectCodeUnusable { code }`; those where the derived vertical active is
+not a whole number of lines are skipped silently. A decoded descriptor sets `picture_aspect`
+from its code.
 
 **Type IV Timing Code blocks** (tag `0x06`) are decoded in both the dynamic and static
 pipelines. Each payload byte is a timing identifier resolved via a lookup table. The code
@@ -307,7 +309,7 @@ Descriptors with zero width or height are silently skipped.
 
 **Type VI Detailed Video Timing blocks** (tag `0x13`) are decoded in both the dynamic and static
 pipelines. Each descriptor is 14 or 17 bytes; the 17-byte form includes optional aspect/size
-bytes that are not currently decoded. Pixel clock is stored in 1 kHz steps (not 10 kHz like
+bytes, of which the aspect multiplier (byte 14) is decoded and the size (bytes 15–16) is not. Pixel clock is stored in 1 kHz steps (not 10 kHz like
 Types I and II), allowing higher precision up to ~4194 MHz.
 
 | `VideoMode` field | Source                                                                                  |
@@ -322,6 +324,7 @@ Types I and II), allowing higher precision up to ~4194 MHz.
 | `v_front_porch`   | Byte 12 (8-bit)                                                                         |
 | `v_sync_width`    | Byte 13 bits 3:0                                                                        |
 | `sync`            | `DigitalSeparate`; h_sync_positive = byte 3–4 bit 15, v_sync_positive = byte 5–6 bit 15 |
+| `picture_aspect`  | Byte 14 (17-byte form): the multiplier is the aspect in steps of 3/256, and names one of the eight when it is the floor or ceiling of that ratio's value (`PictureAspect::from_aspect_multiplier`); any other value, none |
 
 Null descriptors (pixel clock = 0) advance the cursor without emitting a mode. The descriptor
 size (14 or 17) is determined by byte 2 bit 22.

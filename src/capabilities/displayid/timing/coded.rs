@@ -4,6 +4,7 @@ use crate::model::capabilities::{
     DisplayIdTiming, DmtId, HdmiVic, ModeSink, TimingCode, Vic, VideoMode,
 };
 use crate::model::diagnostics::EdidWarning;
+use display_types::cea861::hdmi_vic_to_mode;
 use display_types::dmt::dmt_to_mode;
 
 /// The code types of a Type IV block (VESA DisplayID 1.3 §4.4.4) and a Type VIII block
@@ -113,33 +114,6 @@ pub(super) fn decode_type_viii_block(
         decode_code(code, DisplayIdTiming::TypeVIII, block, position, sink);
         i += stride;
     }
-}
-
-/// Returns the `VideoMode` for an HDMI VIC code (1–4), or `None`.
-///
-/// HDMI VICs 1–4 are four 4K/UHD timings, each the same timing as a CTA VIC: edid-decode maps
-/// them to VICs 95, 94, 93 and 98 (`parse-cta-block.cpp:269`), Linux's table repeats those
-/// VICs' timings (`drm_edid.c:1624`), and NVIDIA's has the same totals
-/// (`nvt_edidext_861.c:426`). The full timing (pixel clock, porches, sync, `h_blank`) is taken
-/// from the VIC:
-/// - 1: 3840×2160@30 Hz (CTA VIC 95)
-/// - 2: 3840×2160@25 Hz (CTA VIC 94)
-/// - 3: 3840×2160@24 Hz (CTA VIC 93)
-/// - 4: 4096×2160@24 Hz (CTA VIC 98)
-///
-/// The mode's `source` is left `None`: it is not the CTA VIC it borrows the timing from. The
-/// caller sources it.
-fn hdmi_vic_to_mode(code: u8) -> Option<VideoMode> {
-    let cta_vic = match code {
-        1 => 95,
-        2 => 94,
-        3 => 93,
-        4 => 98,
-        _ => return None,
-    };
-    let mut mode = vic_to_mode(cta_vic)?;
-    mode.source = None;
-    Some(mode)
 }
 
 /// Iterates the VESA Video Timing Block presence bitmap and pushes supported modes to `sink`.
@@ -286,9 +260,31 @@ mod tests {
     }
 
     #[test]
+    fn test_hdmi_vic_modes_state_their_picture_aspect() {
+        // Written by hand: the three 3840 x 2160 HDMI VICs are 16:9, 4096 x 2160 is 256:135.
+        for (hdmi_vic, aspect) in [
+            (1_u8, display_types::PictureAspect::R16_9),
+            (2, display_types::PictureAspect::R16_9),
+            (3, display_types::PictureAspect::R16_9),
+            (4, display_types::PictureAspect::R256_135),
+        ] {
+            let mut caps = DisplayCapabilities::default();
+            decode_type_iv_block(&[hdmi_vic], 2, None, &mut 0, &mut caps);
+            assert_eq!(
+                caps.supported_modes[0].picture_aspect,
+                Some(aspect),
+                "HDMI VIC {hdmi_vic}"
+            );
+        }
+    }
+
+    #[test]
     fn test_hdmi_vics_take_their_cta_timing() {
-        for (hdmi_vic, cta_vic) in [(1, 95), (2, 94), (3, 93), (4, 98)] {
-            let mode = hdmi_vic_to_mode(hdmi_vic).unwrap();
+        // Through the decoder, one HDMI VIC at a time: its mode is the CTA VIC's timing.
+        for (hdmi_vic, cta_vic) in [(1_u8, 95_u8), (2, 94), (3, 93), (4, 98)] {
+            let mut caps = DisplayCapabilities::default();
+            decode_type_iv_block(&[hdmi_vic], 2, None, &mut 0, &mut caps);
+            let mode = &caps.supported_modes[0];
             let cta = vic_to_mode(cta_vic).unwrap();
             assert_eq!(
                 (
@@ -308,8 +304,12 @@ mod tests {
                 "HDMI VIC {hdmi_vic}"
             );
         }
-        assert!(hdmi_vic_to_mode(0).is_none());
-        assert!(hdmi_vic_to_mode(5).is_none());
+        // 0 and 5 are no HDMI VIC: a warning, and no mode.
+        for code in [0_u8, 5] {
+            let mut caps = DisplayCapabilities::default();
+            decode_type_iv_block(&[code], 2, None, &mut 0, &mut caps);
+            assert!(caps.supported_modes.is_empty(), "HDMI VIC {code}");
+        }
     }
 
     #[test]
