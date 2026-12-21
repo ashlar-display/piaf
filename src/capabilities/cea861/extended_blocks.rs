@@ -1,6 +1,8 @@
 use super::t7vtdb::t7vtdb_descriptor;
 use super::{SvdByte, read_svd};
-use crate::capabilities::base::timings::{build_dtd_mode, standard_source};
+use crate::capabilities::base::timings::{
+    build_dtd_mode, cvt_3_byte_aspect_bits, standard_source, standard_timing_aspect_bits,
+};
 use crate::capabilities::displayid::{
     TYPE_VII_YCC420_FIRST_REVISION, block_revision, decode_type_vii_descriptor_to_mode,
     displayid_source,
@@ -989,7 +991,7 @@ pub(super) fn parse_vtb_ext(
         let v_add = (lines_raw + 1) * 2;
         let h_add = {
             let v = v_add as u32;
-            let h = match (b1 >> 2) & 0x03 {
+            let h = match cvt_3_byte_aspect_bits(b1) {
                 0b00 => v * 4 / 3,
                 0b01 => v * 16 / 9,
                 0b10 => v * 16 / 10,
@@ -999,8 +1001,9 @@ pub(super) fn parse_vtb_ext(
         };
         // The third byte's supported rates, read as in the base block's F8h descriptor.
         for rate in CvtRates::from_byte(b2).rates() {
-            let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false)
-                .with_picture_aspect(PictureAspect::from_cvt_code_bits(b1 >> 2));
+            let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false).with_picture_aspect(
+                PictureAspect::from_cvt_code_bits(cvt_3_byte_aspect_bits(b1)),
+            );
             keep(mode, &|block| ModeSource::Cvt3Byte {
                 place: DescriptorPlace::VtbExt { block },
                 index: i as u8,
@@ -1018,14 +1021,16 @@ pub(super) fn parse_vtb_ext(
             continue; // unused slot
         }
         let width = (b1 as u16 + 31) * 8;
-        let height = match (b2 >> 6) & 0x03 {
+        let height = match standard_timing_aspect_bits(b2) {
             0x00 => (width * 10) / 16, // 16:10
             0x01 => (width * 3) / 4,   // 4:3
             0x02 => (width * 4) / 5,   // 5:4
             _ => (width * 9) / 16,     // 16:9
         };
-        let mode = VideoMode::new(width, height, (b2 & 0x3F) as u16 + 60, false)
-            .with_picture_aspect(PictureAspect::from_standard_timing_bits(b2 >> 6, false));
+        let mode =
+            VideoMode::new(width, height, (b2 & 0x3F) as u16 + 60, false).with_picture_aspect(
+                PictureAspect::from_standard_timing_bits(standard_timing_aspect_bits(b2), false),
+            );
         let place = |block| Some(DescriptorPlace::VtbExt { block });
         keep(mode, &|block| {
             standard_source(place(block), i as u8, [b1, b2])

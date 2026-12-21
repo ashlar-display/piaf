@@ -372,7 +372,7 @@ pub(super) fn decode_descriptor_modes(
             // HAdd = 8 * floor((VAdd * AR) / 8)
             let h_add = {
                 let v = v_add as u32;
-                let h = match (b1 >> 2) & 0x03 {
+                let h = match super::timings::cvt_3_byte_aspect_bits(b1) {
                     0b00 => v * 4 / 3,   // 4:3
                     0b01 => v * 16 / 9,  // 16:9
                     0b10 => v * 16 / 10, // 16:10
@@ -386,7 +386,9 @@ pub(super) fn decode_descriptor_modes(
             // their sources (`rate`) tell them apart.
             for rate in CvtRates::from_byte(b2).rates() {
                 let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false)
-                    .with_picture_aspect(PictureAspect::from_cvt_code_bits(b1 >> 2));
+                    .with_picture_aspect(PictureAspect::from_cvt_code_bits(
+                        super::timings::cvt_3_byte_aspect_bits(b1),
+                    ));
                 sink.push_mode(mode.with_source(ModeSource::Cvt3Byte { place, index, rate }));
             }
         }

@@ -267,14 +267,15 @@ pub(super) fn decode_standard_timing_entry(
     // bits state as EDID 1.3 and later read them whatever the version (`00` is 16:10 for
     // `81 00`, the code of 1280 x 800); only a mode built from the bits reads `00` as 1:1
     // before 1.3.
-    let dmt_aspect = PictureAspect::from_standard_timing_bits(b2 >> 6, false);
+    let aspect_bits = standard_timing_aspect_bits(b2);
+    let dmt_aspect = PictureAspect::from_standard_timing_bits(aspect_bits, false);
     if options.standard_dmt_match == StandardDmtMatch::ByCode {
         if let Some(id) = dmt_id_from_std_code([b1, b2]) {
             return dmt_mode_without_source(id).map(|mode| mode.with_picture_aspect(dmt_aspect));
         }
     }
     let w = (b1 as u16 + 31) * 8;
-    let h = match (b2 >> 6) & 0x03 {
+    let h = match aspect_bits {
         0x00 if one_to_one => w, // 1:1
         0x00 => (w * 10) / 16,   // 16:10
         0x01 => (w * 3) / 4,     // 4:3
@@ -286,7 +287,7 @@ pub(super) fn decode_standard_timing_entry(
     {
         return dmt_mode_without_source(id).map(|mode| mode.with_picture_aspect(dmt_aspect));
     }
-    let aspect = PictureAspect::from_standard_timing_bits(b2 >> 6, one_to_one);
+    let aspect = PictureAspect::from_standard_timing_bits(aspect_bits, one_to_one);
     Some(VideoMode::new(w, h, rate, false).with_picture_aspect(aspect))
 }
 
@@ -368,6 +369,28 @@ fn linux_rate(m: &VideoMode) -> Option<u16> {
     let numerator = u64::from(m.pixel_clock_khz?) * 1000 * fields;
     let denominator = h_total * v_total;
     u16::try_from((numerator + denominator / 2) / denominator).ok()
+}
+
+/// The shift of the two aspect bits in a standard timing's second byte: bits 7:6 (VESA E-EDID
+/// A.2 §3.9, Table 3.19).
+const STANDARD_TIMING_ASPECT_SHIFT: u8 = 6;
+
+/// The shift of the two aspect bits in a CVT 3-byte code's second byte: bits 3:2.
+const CVT_3_BYTE_ASPECT_SHIFT: u8 = 2;
+
+/// The mask of a two-bit aspect field once shifted down.
+const ASPECT_BITS_MASK: u8 = 0b11;
+
+/// The two aspect bits of a standard timing, from its second byte, for
+/// `PictureAspect::from_standard_timing_bits`: where the layout is read, once.
+pub(crate) const fn standard_timing_aspect_bits(second_byte: u8) -> u8 {
+    (second_byte >> STANDARD_TIMING_ASPECT_SHIFT) & ASPECT_BITS_MASK
+}
+
+/// The two aspect bits of a CVT 3-byte code, from its second byte, for
+/// `PictureAspect::from_cvt_code_bits`.
+pub(crate) const fn cvt_3_byte_aspect_bits(second_byte: u8) -> u8 {
+    (second_byte >> CVT_3_BYTE_ASPECT_SHIFT) & ASPECT_BITS_MASK
 }
 
 /// The base block's eight standard timings, bytes 26h–35h, two bytes each (VESA E-EDID A.2
