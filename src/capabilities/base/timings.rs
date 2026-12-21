@@ -263,9 +263,14 @@ pub(super) fn decode_standard_timing_entry(
         StandardAspect00::ByVersion => version < (1, 3),
         StandardAspect00::SixteenTen => false,
     };
+    // The aspect the code's bits state. A mode that is a DMT entry has its aspect, which the
+    // bits state as EDID 1.3 and later read them whatever the version (`00` is 16:10 for
+    // `81 00`, the code of 1280 x 800); only a mode built from the bits reads `00` as 1:1
+    // before 1.3.
+    let dmt_aspect = PictureAspect::from_standard_timing_bits(b2 >> 6, false);
     if options.standard_dmt_match == StandardDmtMatch::ByCode {
         if let Some(id) = dmt_id_from_std_code([b1, b2]) {
-            return dmt_mode_without_source(id);
+            return dmt_mode_without_source(id).map(|mode| mode.with_picture_aspect(dmt_aspect));
         }
     }
     let w = (b1 as u16 + 31) * 8;
@@ -279,9 +284,10 @@ pub(super) fn decode_standard_timing_entry(
     let rate = (b2 & 0x3F) as u16 + 60;
     if let Some(id) = dmt_by_size_and_rate(w, h, rate, options.standard_dmt_match, reduced_blanking)
     {
-        return dmt_mode_without_source(id);
+        return dmt_mode_without_source(id).map(|mode| mode.with_picture_aspect(dmt_aspect));
     }
-    Some(VideoMode::new(w, h, rate, false))
+    let aspect = PictureAspect::from_standard_timing_bits(b2 >> 6, one_to_one);
+    Some(VideoMode::new(w, h, rate, false).with_picture_aspect(aspect))
 }
 
 /// Whether the monitor supports reduced blanking, as Linux DRM decides it
@@ -2173,10 +2179,10 @@ mod tests {
     #[test]
     fn a_standard_timing_dmt_lists_is_its_dmt_entry() {
         use super::{DecodeOptions, decode_standard_timing_entry, dmt_mode_without_source};
-        for (code, id) in [
-            ([0x61, 0x40], 0x10),
-            ([0xD1, 0xC0], 0x52),
-            ([0xE1, 0xC0], 0x54),
+        for (code, id, aspect) in [
+            ([0x61, 0x40], 0x10, display_types::PictureAspect::R4_3),
+            ([0xD1, 0xC0], 0x52, display_types::PictureAspect::R16_9),
+            ([0xE1, 0xC0], 0x54, display_types::PictureAspect::R16_9),
         ] {
             let mode = decode_standard_timing_entry(
                 code[0],
@@ -2188,7 +2194,9 @@ mod tests {
             .unwrap();
             assert_eq!(
                 mode,
-                dmt_mode_without_source(DmtId::new(id)).unwrap(),
+                dmt_mode_without_source(DmtId::new(id))
+                    .unwrap()
+                    .with_picture_aspect(aspect),
                 "{code:02x?}"
             );
             assert!(mode.pixel_clock_khz.is_some());
@@ -2197,7 +2205,13 @@ mod tests {
         // (81, 00)h is 1280 x 800 @ 60 Hz's code: DMT 0x1C, not the reduced-blanking 0x1B.
         let mode =
             decode_standard_timing_entry(0x81, 0x00, (1, 4), false, &DecodeOptions::new()).unwrap();
-        assert_eq!(mode, dmt_mode_without_source(DmtId::new(0x1C)).unwrap());
+        // The mode is DMT's and has DMT's aspect, though the bits `00` read 1:1 before 1.3.
+        assert_eq!(
+            mode,
+            dmt_mode_without_source(DmtId::new(0x1C))
+                .unwrap()
+                .with_picture_aspect(display_types::PictureAspect::R16_10)
+        );
     }
 
     #[test]
@@ -2206,7 +2220,13 @@ mod tests {
         // Aspect bits 00, which mean 1:1 before EDID 1.3; the code is DMT 0x1C's all the same.
         let mode =
             decode_standard_timing_entry(0x81, 0x00, (1, 2), false, &DecodeOptions::new()).unwrap();
-        assert_eq!(mode, dmt_mode_without_source(DmtId::new(0x1C)).unwrap());
+        // The mode is DMT's and has DMT's aspect, though the bits `00` read 1:1 before 1.3.
+        assert_eq!(
+            mode,
+            dmt_mode_without_source(DmtId::new(0x1C))
+                .unwrap()
+                .with_picture_aspect(display_types::PictureAspect::R16_10)
+        );
     }
 
     #[test]
@@ -2216,15 +2236,27 @@ mod tests {
         assert_eq!(dmt_id_from_std_code([0xA9, 0x00]), None);
         let at_1_3 =
             decode_standard_timing_entry(0xA9, 0x00, (1, 3), false, &DecodeOptions::new()).unwrap();
-        assert_eq!(at_1_3, VideoMode::new(1600, 1000, 60u32, false));
+        assert_eq!(
+            at_1_3,
+            VideoMode::new(1600, 1000, 60u32, false)
+                .with_picture_aspect(display_types::PictureAspect::R16_10)
+        );
         let at_1_2 =
             decode_standard_timing_entry(0xA9, 0x00, (1, 2), false, &DecodeOptions::new()).unwrap();
-        assert_eq!(at_1_2, VideoMode::new(1600, 1600, 60u32, false));
+        assert_eq!(
+            at_1_2,
+            VideoMode::new(1600, 1600, 60u32, false)
+                .with_picture_aspect(display_types::PictureAspect::R1_1)
+        );
         // 1280 x 1024 (5:4) @ 70 Hz: a size DMT has, at a rate it has no code for.
         let other_rate =
             decode_standard_timing_entry(0x81, 0x80 | 10, (1, 4), false, &DecodeOptions::new())
                 .unwrap();
-        assert_eq!(other_rate, VideoMode::new(1280, 1024, 70u32, false));
+        assert_eq!(
+            other_rate,
+            VideoMode::new(1280, 1024, 70u32, false)
+                .with_picture_aspect(display_types::PictureAspect::R5_4)
+        );
     }
 
     #[test]
@@ -2241,7 +2273,11 @@ mod tests {
         // Byte 1 01h with another byte 2 is 256 pixels (E-EDID Table 3.19).
         let mode =
             decode_standard_timing_entry(0x01, 0x40, (1, 4), false, &DecodeOptions::new()).unwrap();
-        assert_eq!(mode, VideoMode::new(256, 192, 60u32, false));
+        assert_eq!(
+            mode,
+            VideoMode::new(256, 192, 60u32, false)
+                .with_picture_aspect(display_types::PictureAspect::R4_3)
+        );
     }
 
     #[test]
@@ -2259,7 +2295,10 @@ mod tests {
         assert_eq!(decode(0x00, 0x40, (1, 4), &default), None);
         assert_eq!(
             decode(0x00, 0x40, (1, 4), &decode_248),
-            Some(VideoMode::new(248, 186, 60u32, false))
+            Some(
+                VideoMode::new(248, 186, 60u32, false)
+                    .with_picture_aspect(display_types::PictureAspect::R4_3)
+            )
         );
         assert_eq!(decode(0x00, 0x00, (1, 4), &decode_248), None);
         // Byte 1 01h: 256 pixels by default, skipped under `Skip`.
@@ -2270,14 +2309,20 @@ mod tests {
         let spaces = DecodeOptions::new().with_standard_ascii_spaces(StandardAsciiSpaces::Unused);
         assert_eq!(
             decode(0x20, 0x20, (1, 4), &default),
-            Some(VideoMode::new(504, 315, 92u32, false))
+            Some(
+                VideoMode::new(504, 315, 92u32, false)
+                    .with_picture_aspect(display_types::PictureAspect::R16_10)
+            )
         );
         assert_eq!(decode(0x20, 0x20, (1, 4), &spaces), None);
         // Aspect 00 before EDID 1.3: 1:1 by default, 16:10 under `SixteenTen`.
         let wide = DecodeOptions::new().with_standard_aspect_00(StandardAspect00::SixteenTen);
         assert_eq!(
             decode(0xA9, 0x00, (1, 2), &wide),
-            Some(VideoMode::new(1600, 1000, 60u32, false))
+            Some(
+                VideoMode::new(1600, 1000, 60u32, false)
+                    .with_picture_aspect(display_types::PictureAspect::R16_10)
+            )
         );
         // None of them touches a code DMT lists, or another code.
         let all = skip_256
@@ -2286,6 +2331,7 @@ mod tests {
         assert_eq!(
             decode(0x81, 0x00, (1, 2), &all),
             dmt_mode_without_source(DmtId::new(0x1C))
+                .map(|m| m.with_picture_aspect(display_types::PictureAspect::R16_10))
         );
         assert_eq!(
             decode(0x81, 0x80 | 10, (1, 4), &all),
@@ -2302,7 +2348,13 @@ mod tests {
             .with_standard_dmt_match(StandardDmtMatch::SizeAndRateReducedWhenSupported);
         let nvidia =
             DecodeOptions::new().with_standard_dmt_match(StandardDmtMatch::SizeAndRateNormalFirst);
-        let d = |b1, b2, rb, o: &DecodeOptions| decode_standard_timing_entry(b1, b2, (1, 4), rb, o);
+        // Which entry matches is the question here; the aspect has its own tests.
+        let d = |b1, b2, rb, o: &DecodeOptions| {
+            decode_standard_timing_entry(b1, b2, (1, 4), rb, o).map(|mut mode| {
+                mode.picture_aspect = None;
+                mode
+            })
+        };
         let dmt = |id: u16| dmt_mode_without_source(DmtId::new(id));
         // 1280 x 800 @ 60 (81 00): 0x1C by code; 0x1B (RB) under Linux when supported.
         assert_eq!(d(0x81, 0x00, true, &by_code), dmt(0x1C));
@@ -2354,15 +2406,20 @@ mod tests {
             index,
             dmt_id: id.map(DmtId::new),
         };
-        let dmt = |id| super::dmt_mode_without_source(DmtId::new(id)).unwrap();
+        let dmt = |id, aspect| {
+            super::dmt_mode_without_source(DmtId::new(id))
+                .unwrap()
+                .with_picture_aspect(aspect)
+        };
+        use display_types::PictureAspect::{R4_3, R16_9, R16_10};
         assert_eq!(
             caps.supported_modes,
             [
-                dmt(0x1C).with_source(standard(1, Some(0x1C))),
+                dmt(0x1C, R16_10).with_source(standard(1, Some(0x1C))),
                 // Linux's size-and-rate match finds the interlaced DMT 0x0F; the code is not
                 // its code, so the source has no DMT ID.
-                dmt(0x0F).with_source(standard(2, None)),
-                dmt(0x52).with_source(standard(7, Some(0x52))),
+                dmt(0x0F, R4_3).with_source(standard(2, None)),
+                dmt(0x52, R16_9).with_source(standard(7, Some(0x52))),
             ]
         );
     }

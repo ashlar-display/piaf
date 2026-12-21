@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `VideoMode::picture_aspect` is set from the two aspect bits of a standard timing (the base
+  block's list, the FAh descriptor and a VTB-EXT block) and of a CVT 3-byte code (the F8h
+  descriptor and a VTB-EXT block), as they state it: 16:10, 4:3, 5:4 and 16:9 for a standard
+  timing, 4:3, 16:9, 16:10 and 15:9 for a code. Aspect `00` before EDID 1.3 is 1:1 (as
+  `standard_aspect_00` reads it), except for a code that is a DMT entry, which has its
+  entry's aspect. A VTB-EXT CVT code with aspect `11` is still not decoded.
 - `VideoMode::picture_aspect` is set from a Detailed Timing Descriptor's image size of 16 × 9
   mm (16:9) or 4 × 3 mm (4:3), in the base block and in CTA extensions.
   `DecodeOptions::dtd_aspect_image_size` (`DtdAspectImageSize`) reads those two sizes as

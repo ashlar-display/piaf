@@ -15,6 +15,7 @@ use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
     TimingFormula,
 };
+use display_types::PictureAspect;
 use display_types::dmt::dmt_to_mode;
 
 fn decode_timing_formula(bytes: &[u8]) -> Option<TimingFormula> {
@@ -384,7 +385,8 @@ pub(super) fn decode_descriptor_modes(
             // has no blanking flag, so 60 Hz and 60 Hz reduced blanking give the same mode;
             // their sources (`rate`) tell them apart.
             for rate in CvtRates::from_byte(b2).rates() {
-                let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false);
+                let mode = VideoMode::new(h_add, v_add, rate.refresh_hz(), false)
+                    .with_picture_aspect(PictureAspect::from_cvt_code_bits(b1 >> 2));
                 sink.push_mode(mode.with_source(ModeSource::Cvt3Byte { place, index, rate }));
             }
         }
@@ -842,6 +844,7 @@ mod tests {
         for (index, id) in [(0, 0x52), (1, 0x55)] {
             let expected = dmt_mode_without_source(DmtId::new(id))
                 .unwrap()
+                .with_picture_aspect(display_types::PictureAspect::R16_9)
                 .with_source(standard_in_slot_0(index, Some(id)));
             assert!(caps.supported_modes.contains(&expected), "DMT ID {id:#04x}");
         }
@@ -863,10 +866,12 @@ mod tests {
 
         let dmt_0x1c = dmt_mode_without_source(DmtId::new(0x1C))
             .unwrap()
+            .with_picture_aspect(display_types::PictureAspect::R16_10)
             .with_source(standard_in_slot_0(0, Some(0x1C)));
         // 81 0A is no DMT code: no DMT ID on the source.
-        let one_to_one =
-            VideoMode::new(1280, 1280, 70u32, false).with_source(standard_in_slot_0(1, None));
+        let one_to_one = VideoMode::new(1280, 1280, 70u32, false)
+            .with_picture_aspect(display_types::PictureAspect::R1_1)
+            .with_source(standard_in_slot_0(1, None));
         assert!(caps.supported_modes.contains(&dmt_0x1c));
         assert!(caps.supported_modes.contains(&one_to_one));
         assert_eq!(caps.supported_modes.len(), 2);
@@ -1113,9 +1118,42 @@ mod tests {
         assert_eq!(
             caps.supported_modes,
             [
-                VideoMode::new(1920, 1080, 60u32, false).with_source(cvt(0, CvtRate::At60)),
-                VideoMode::new(1920, 1080, 60u32, false).with_source(cvt(0, CvtRate::At60Rb)),
-                VideoMode::new(1280, 720, 50u32, false).with_source(cvt(1, CvtRate::At50)),
+                VideoMode::new(1920, 1080, 60u32, false)
+                    .with_picture_aspect(display_types::PictureAspect::R16_9)
+                    .with_source(cvt(0, CvtRate::At60)),
+                VideoMode::new(1920, 1080, 60u32, false)
+                    .with_picture_aspect(display_types::PictureAspect::R16_9)
+                    .with_source(cvt(0, CvtRate::At60Rb)),
+                VideoMode::new(1280, 720, 50u32, false)
+                    .with_picture_aspect(display_types::PictureAspect::R16_9)
+                    .with_source(cvt(1, CvtRate::At50)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cvt_3_byte_code_states_the_aspect_of_its_bits() {
+        // 600 lines (raw 0x12B), 60 Hz, the four aspect values: 4:3, 16:9, 16:10 and 15:9.
+        let base = base_with_cvt_codes([
+            [0x2B, 0x10, 0x08],
+            [0x2B, 0x14, 0x08],
+            [0x2B, 0x18, 0x08],
+            [0x2B, 0x1C, 0x08],
+        ]);
+        let mut caps = DisplayCapabilities::default();
+        BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
+        let got: Vec<_> = caps
+            .supported_modes
+            .iter()
+            .map(|m| (m.width, m.height, m.picture_aspect))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (800, 600, Some(display_types::PictureAspect::R4_3)),
+                (1064, 600, Some(display_types::PictureAspect::R16_9)),
+                (960, 600, Some(display_types::PictureAspect::R16_10)),
+                (1000, 600, Some(display_types::PictureAspect::R15_9)),
             ]
         );
     }
