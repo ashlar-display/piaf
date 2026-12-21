@@ -260,6 +260,25 @@ mod tests {
     }
 
     #[test]
+    fn test_hdmi_vic_modes_state_their_picture_aspect() {
+        // Written by hand: the three 3840 x 2160 HDMI VICs are 16:9, 4096 x 2160 is 256:135.
+        for (hdmi_vic, aspect) in [
+            (1_u8, display_types::PictureAspect::R16_9),
+            (2, display_types::PictureAspect::R16_9),
+            (3, display_types::PictureAspect::R16_9),
+            (4, display_types::PictureAspect::R256_135),
+        ] {
+            let mut caps = DisplayCapabilities::default();
+            decode_type_iv_block(&[hdmi_vic], 2, None, &mut 0, &mut caps);
+            assert_eq!(
+                caps.supported_modes[0].picture_aspect,
+                Some(aspect),
+                "HDMI VIC {hdmi_vic}"
+            );
+        }
+    }
+
+    #[test]
     fn test_hdmi_vics_take_their_cta_timing() {
         // Through the decoder, one HDMI VIC at a time: its mode is the CTA VIC's timing.
         for (hdmi_vic, cta_vic) in [(1_u8, 95_u8), (2, 94), (3, 93), (4, 98)] {
