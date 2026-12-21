@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-21
+
 ### Breaking changes
 
 - `preferred_image_size_mm` is `None` when the preferred timing's image size is 16 × 9 mm or
