@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fuzzing runs the shared workflow in `ashlar-display/.github`, which also opens a weekly
   corpus PR with a signed commit, as the other crates do; it replaces each target's corpus,
   so inputs that minimisation drops are removed.
+- Mutation testing (cargo-mutants) runs the shared workflow in `ashlar-display/.github`: on
+  pull requests for the changed lines, weekly in full.
 
 ## [0.11.0] - 2026-12-21
 

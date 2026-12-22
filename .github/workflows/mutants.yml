@@ -1,0 +1,24 @@
+name: Mutants
+
+on:
+  # No path filter: the check is meant to be required, so it has to report on every PR.
+  pull_request:
+    branches: [develop]
+  schedule:
+    - cron: '0 3 * * 6'  # weekly, Saturday 03:00 UTC
+  workflow_dispatch:       # allow manual trigger
+
+permissions: {}
+
+jobs:
+  # The jobs are shared by the crates, in ashlar-display/.github: on a PR the mutants in its
+  # changed lines, failing on a miss; on the schedule or by hand all of them, with the misses
+  # kept in one issue.
+  mutants:
+    name: Mutants
+    permissions:
+      contents: read
+      issues: write # the mutants issue
+    uses: ashlar-display/.github/.github/workflows/mutants.yml@1d5328d09418e99be2fdd7cd5ce9a23bd6f46b77 # v1.5.2
+    with:
+      features: '["--all-features", "--no-default-features"]'
