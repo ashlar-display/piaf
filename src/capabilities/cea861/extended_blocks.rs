@@ -191,7 +191,7 @@ fn decode_luminance(raw: u8) -> f32 {
     LUMINANCE_BASE * EXP2_32NDS[usize::from(raw % LUMINANCE_CODES_PER_DOUBLING)] * whole
 }
 
-/// A luminance byte of the HDR static metadata block that states no value, unless
+/// A luminance byte of the HDR static metadata block that is read as no value, unless
 /// [`HdrLuminanceZero::ByFormula`] reads it as a code.
 const LUMINANCE_NOT_INDICATED: u8 = 0;
 

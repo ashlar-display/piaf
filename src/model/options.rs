@@ -10,7 +10,8 @@ pub use display_types::{
 /// the reading EDIDs follow in practice and warns where the readings give different
 /// results; set to `Fixed(reading)`, piaf applies that reading, records it where the output
 /// has room for it, and does not warn. A *setting* field chooses between behaviours that
-/// are all legitimate; piaf applies it and never warns, because nothing is assumed.
+/// are all legitimate; piaf applies it and never warns for its own sake, because nothing is
+/// assumed.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DecodeOptions {
@@ -698,42 +699,39 @@ pub enum DtdAspectImageSize {
 /// The block has three: the desired content maximum and maximum frame-average luminance,
 /// each `50 × 2^(raw / 32)` cd/m², and the minimum, a fraction of the maximum.
 ///
-/// A setting: choosing it raises no warning. Under [`NotIndicated`](Self::NotIndicated), a
+/// A setting: it never warns for its own sake. Under [`NotIndicated`](Self::NotIndicated), a
 /// minimum byte above 0 with a maximum byte of 0 is reported as
 /// [`EdidWarning::HdrMinLuminanceWithoutMax`](crate::EdidWarning::HdrMinLuminanceWithoutMax).
+///
+/// Some readers match neither value.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdrLuminanceZero {
     /// No value: the field is `None`, and there is no minimum without a maximum.
     ///
-    /// The maximum and frame average: libdisplay-info (`548330bca9bd`, `cta.c:1288`–`:1294`,
-    /// `:1333`–`:1336`; `include/libdisplay-info/cta.h:700`–`:703`), GStreamer
-    /// (`58282b257040`, `subprojects/gst-plugins-bad/sys/kms/gstkmsedid.c:72`–`:75`) and
-    /// NVIDIA open-gpu-kernel-modules (`a4b95f6a2db0`,
-    /// `src/nvidia-modeset/src/nvkms-hw-flip.c:2185`–`:2189`, `:2310`) read both so, Amlogic
-    /// (`44c281f03228`, `drivers/media/enhancement/amdolby_vision/amdv.c:8935`) the maximum,
-    /// and Qualcomm (`d152ec623891`, `drivers/video/fbdev/msm/mdss_hdmi_tx.c:2468`) the
-    /// frame average.
+    /// A maximum or frame average of 0 is read as no value by libdisplay-info
+    /// (`548330bca9bd`, `cta.c:1288`–`:1294`, `:1333`–`:1336`;
+    /// `include/libdisplay-info/cta.h:700`–`:703`), GStreamer (`58282b257040`,
+    /// `subprojects/gst-plugins-bad/sys/kms/gstkmsedid.c:72`–`:75`) and NVIDIA
+    /// open-gpu-kernel-modules (`a4b95f6a2db0`,
+    /// `src/nvidia-modeset/src/nvkms-hw-flip.c:2185`–`:2189`, `:2264`, `:2310`); a maximum of 0
+    /// also by Amlogic (`44c281f03228`, `drivers/media/enhancement/amdolby_vision/amdv.c:8935`),
+    /// and a frame average of 0 by Qualcomm (`d152ec623891`,
+    /// `drivers/video/fbdev/msm/mdss_hdmi_tx.c:2468`).
     ///
-    /// No minimum without a maximum: libdisplay-info (`cta.c:1337`–`:1342`), NVIDIA
-    /// (`nvkms-hw-flip.c:2311`–`:2316`) and Amlogic (`amdv.c:8935`–`:8948`) read the minimum
-    /// only under a maximum, and GStreamer's product is then 0 (`gstkmsedid.c:76`–`:78`).
+    /// The minimum is read only under a maximum by libdisplay-info (`cta.c:1337`–`:1342`),
+    /// NVIDIA (`nvkms-hw-flip.c:2311`–`:2316`) and Amlogic (`amdv.c:8935`–`:8948`).
     ///
-    /// A minimum byte of 0 under a maximum is `None` by choice. Code that works the minimum
-    /// as a fraction of the maximum gives 0 cd/m² from it (libdisplay-info,
-    /// `cta.c:1299`–`:1300`), and only two header comments call it unset: libdisplay-info's
-    /// (`cta.h:704`–`:705`) and that of NVIDIA's L4T kernel (`ea4853708c52`,
-    /// `nvidia/include/uapi/video/tegra_dc_ext.h:691`–`:695`).
+    /// A minimum byte of 0 under a maximum is `None` by choice: libdisplay-info gives it 0
+    /// (`cta.c:1299`–`:1300`), which its header calls unset (`cta.h:704`–`:705`).
     #[default]
     NotIndicated,
     /// A code like any other: a maximum or frame average of 0 is 50 cd/m², and a minimum is
     /// worked from the maximum, a byte of 0 giving 0 cd/m². edid-decode (v4l-utils
-    /// `d2e89246cefc`, `utils/edid-decode/parse-cta-block.cpp:2516`–`:2526`) reads all three
-    /// so; SDL (`4bfd37513cc0`, `src/video/x11/edid-parse.c:524`–`:528`) the maximum and
-    /// the frame average, and Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:5472`,
-    /// `:5491`–`:5493`) the frame average. Two read the minimum otherwise, as neither value
-    /// does: SDL gives it the maximum's formula (`edid-parse.c:530`–`:531`), and Linux's
-    /// integer arithmetic gives 0 for every byte (`drm_edid.c:5496`–`:5497`).
+    /// `d2e89246cefc`, `utils/edid-decode/parse-cta-block.cpp:2516`–`:2526`) reads the
+    /// three fields so; SDL (`4bfd37513cc0`, `src/video/x11/edid-parse.c:524`–`:528`) the
+    /// maximum and the frame average, and Linux (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:5472`, `:5491`–`:5493`) the frame average.
     ByFormula,
 }
 
