@@ -719,9 +719,11 @@ pub enum HdrLuminanceZero {
     /// (`nvkms-hw-flip.c:2311`–`:2316`) and Amlogic (`amdv.c:8935`–`:8948`) read the minimum
     /// only under a maximum, and GStreamer's product is then 0 (`gstkmsedid.c:76`–`:78`).
     ///
-    /// A minimum byte of 0 under a maximum is `None` by choice, on one source:
-    /// libdisplay-info, which gives it 0, its value for unset (`cta.c:1299`–`:1300`;
-    /// `cta.h:704`–`:705`).
+    /// A minimum byte of 0 under a maximum is `None` by choice. Code that works the minimum
+    /// as a fraction of the maximum gives 0 cd/m² from it (libdisplay-info,
+    /// `cta.c:1299`–`:1300`), and only two header comments call it unset: libdisplay-info's
+    /// (`cta.h:704`–`:705`) and that of NVIDIA's L4T kernel (`ea4853708c52`,
+    /// `nvidia/include/uapi/video/tegra_dc_ext.h:691`–`:695`).
     #[default]
     NotIndicated,
     /// A code like any other: a maximum or frame average of 0 is 50 cd/m², and a minimum is
@@ -729,8 +731,9 @@ pub enum HdrLuminanceZero {
     /// `d2e89246cefc`, `utils/edid-decode/parse-cta-block.cpp:2516`–`:2526`) reads all three
     /// so; SDL (`4bfd37513cc0`, `src/video/x11/edid-parse.c:524`–`:528`) the maximum and
     /// the frame average, and Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:5472`,
-    /// `:5491`–`:5493`) the frame average. SDL gives the minimum the maximum's formula
-    /// instead (`edid-parse.c:530`–`:531`), which neither value reads it as.
+    /// `:5491`–`:5493`) the frame average. Two read the minimum otherwise, as neither value
+    /// does: SDL gives it the maximum's formula (`edid-parse.c:530`–`:531`), and Linux's
+    /// integer arithmetic gives 0 for every byte (`drm_edid.c:5496`–`:5497`).
     ByFormula,
 }
 

@@ -137,8 +137,17 @@ pub(super) fn parse_colorimetry(block_data: &[u8]) -> Option<ColorimetryBlock> {
 // HDR Static Metadata Data Block (extended tag 0x06)
 // ---------------------------------------------------------------------------
 
+// The block's two luminance formulas, as libdisplay-info (`548330bca9bd`, `cta.c:1293`,
+// `:1301`) and edid-decode (v4l-utils `d2e89246cefc`,
+// `utils/edid-decode/parse-cta-block.cpp:2518`, `:2526`) have them: a maximum or frame average
+// is `50 × 2^(code / 32)` cd/m², and a minimum `maximum × (code / 255)² / 100`.
+const LUMINANCE_BASE: f32 = 50.0;
+const LUMINANCE_CODES_PER_DOUBLING: u8 = 32;
+const MIN_LUMINANCE_FULL_SCALE: f32 = 255.0;
+const MIN_LUMINANCE_DIVISOR: f32 = 100.0;
+
 /// `2^(k/32)` for `k` in `0..32`, rounded to `f32` (`k = 16` is √2).
-const EXP2_32NDS: [f32; 32] = [
+const EXP2_32NDS: [f32; LUMINANCE_CODES_PER_DOUBLING as usize] = [
     1.0,
     1.0218972,
     1.0442737,
@@ -175,11 +184,11 @@ const EXP2_32NDS: [f32; 32] = [
 
 /// Decodes the `50 × 2^(raw/32)` luminance encoding used in the HDR block.
 ///
-/// `2^(raw/32)` is `2^(raw >> 5)`, exact in `f32`, times a table entry: `core` has no
-/// `exp2` without `std`.
+/// `2^(raw/32)` is 2 to the whole part, exact in `f32`, times a table entry for the rest:
+/// `core` has no `exp2` without `std`.
 fn decode_luminance(raw: u8) -> f32 {
-    let whole = f32::from(1u8 << (raw >> 5));
-    50.0 * EXP2_32NDS[usize::from(raw & 31)] * whole
+    let whole = f32::from(1u8 << (raw / LUMINANCE_CODES_PER_DOUBLING));
+    LUMINANCE_BASE * EXP2_32NDS[usize::from(raw % LUMINANCE_CODES_PER_DOUBLING)] * whole
 }
 
 /// A luminance byte of the HDR static metadata block that states no value, unless
@@ -213,8 +222,8 @@ pub(super) fn parse_hdr_static_metadata(
     let max_fall = stated(HDR_MAX_FALL_BYTE).map(decode_luminance);
     // The minimum is a fraction of the maximum, so there is none without one.
     let min_luminance = stated(HDR_MIN_LUMINANCE_BYTE).and_then(|b| {
-        let ratio = f32::from(b) / 255.0;
-        let min = max_luminance.map(|max| max * (ratio * ratio) / 100.0);
+        let ratio = f32::from(b) / MIN_LUMINANCE_FULL_SCALE;
+        let min = max_luminance.map(|max| max * (ratio * ratio) / MIN_LUMINANCE_DIVISOR);
         if min.is_none() {
             warn(EdidWarning::HdrMinLuminanceWithoutMax);
         }
