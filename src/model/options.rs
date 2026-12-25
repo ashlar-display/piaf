@@ -705,14 +705,23 @@ pub enum DtdAspectImageSize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdrLuminanceZero {
     /// No value: the field is `None`, and there is no minimum without a maximum.
-    /// libdisplay-info (`548330bca9bd`, `cta.c:1288`–`:1301`;
-    /// `include/libdisplay-info/cta.h:700`–`:705`) reads all three so; GStreamer
+    ///
+    /// The maximum and frame average: libdisplay-info (`548330bca9bd`, `cta.c:1288`–`:1294`,
+    /// `:1333`–`:1336`; `include/libdisplay-info/cta.h:700`–`:703`), GStreamer
     /// (`58282b257040`, `subprojects/gst-plugins-bad/sys/kms/gstkmsedid.c:72`–`:75`) and
     /// NVIDIA open-gpu-kernel-modules (`a4b95f6a2db0`,
-    /// `src/nvidia-modeset/src/nvkms-hw-flip.c:2185`–`:2189`, `:2310`) the maximum and the
-    /// frame average, Amlogic (`44c281f03228`,
-    /// `drivers/media/enhancement/amdolby_vision/amdv.c:8935`) the maximum, and Qualcomm
-    /// (`d152ec623891`, `drivers/video/fbdev/msm/mdss_hdmi_tx.c:2468`) the frame average.
+    /// `src/nvidia-modeset/src/nvkms-hw-flip.c:2185`–`:2189`, `:2310`) read both so, Amlogic
+    /// (`44c281f03228`, `drivers/media/enhancement/amdolby_vision/amdv.c:8935`) the maximum,
+    /// and Qualcomm (`d152ec623891`, `drivers/video/fbdev/msm/mdss_hdmi_tx.c:2468`) the
+    /// frame average.
+    ///
+    /// No minimum without a maximum: libdisplay-info (`cta.c:1337`–`:1342`), NVIDIA
+    /// (`nvkms-hw-flip.c:2311`–`:2316`) and Amlogic (`amdv.c:8935`–`:8948`) read the minimum
+    /// only under a maximum, and GStreamer's product is then 0 (`gstkmsedid.c:76`–`:78`).
+    ///
+    /// A minimum byte of 0 under a maximum is `None` by choice, on one source:
+    /// libdisplay-info, which gives it 0, its value for unset (`cta.c:1299`–`:1300`;
+    /// `cta.h:704`–`:705`).
     #[default]
     NotIndicated,
     /// A code like any other: a maximum or frame average of 0 is 50 cd/m², and a minimum is
@@ -720,7 +729,8 @@ pub enum HdrLuminanceZero {
     /// `d2e89246cefc`, `utils/edid-decode/parse-cta-block.cpp:2516`–`:2526`) reads all three
     /// so; SDL (`4bfd37513cc0`, `src/video/x11/edid-parse.c:524`–`:528`) the maximum and
     /// the frame average, and Linux (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:5472`,
-    /// `:5491`–`:5493`) the frame average.
+    /// `:5491`–`:5493`) the frame average. SDL gives the minimum the maximum's formula
+    /// instead (`edid-parse.c:530`–`:531`), which neither value reads it as.
     ByFormula,
 }
 

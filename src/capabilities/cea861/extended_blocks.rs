@@ -186,14 +186,22 @@ fn decode_luminance(raw: u8) -> f32 {
 /// [`HdrLuminanceZero::ByFormula`] reads it as a code.
 const LUMINANCE_NOT_INDICATED: u8 = 0;
 
+// Where the HDR static metadata block's fields are, counting its extended tag as byte 0.
+// edid-decode (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-cta-block.cpp:2501`–`:2526`)
+// and libdisplay-info (`548330bca9bd`, `cta.c:1320`–`:1342`) count from the byte after it.
+const HDR_EOTF_BYTE: usize = 1;
+const HDR_DESCRIPTORS_BYTE: usize = 2;
+const HDR_MAX_LUMINANCE_BYTE: usize = 3;
+const HDR_MAX_FALL_BYTE: usize = 4;
+const HDR_MIN_LUMINANCE_BYTE: usize = 5;
+
 pub(super) fn parse_hdr_static_metadata(
     block_data: &[u8],
     zero: HdrLuminanceZero,
     warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<HdrStaticMetadata> {
-    // block_data[0] = extended tag; EOTF at [1], SMD at [2], luminance at [3-5].
-    let eotf = HdrEotf::from_bits_truncate(*block_data.get(1)?);
-    let static_metadata_descriptors = *block_data.get(2).unwrap_or(&0);
+    let eotf = HdrEotf::from_bits_truncate(*block_data.get(HDR_EOTF_BYTE)?);
+    let static_metadata_descriptors = *block_data.get(HDR_DESCRIPTORS_BYTE).unwrap_or(&0);
 
     let stated = |index: usize| {
         block_data
@@ -201,10 +209,10 @@ pub(super) fn parse_hdr_static_metadata(
             .copied()
             .filter(|&b| b != LUMINANCE_NOT_INDICATED || zero == HdrLuminanceZero::ByFormula)
     };
-    let max_luminance = stated(3).map(decode_luminance);
-    let max_fall = stated(4).map(decode_luminance);
+    let max_luminance = stated(HDR_MAX_LUMINANCE_BYTE).map(decode_luminance);
+    let max_fall = stated(HDR_MAX_FALL_BYTE).map(decode_luminance);
     // The minimum is a fraction of the maximum, so there is none without one.
-    let min_luminance = stated(5).and_then(|b| {
+    let min_luminance = stated(HDR_MIN_LUMINANCE_BYTE).and_then(|b| {
         let ratio = f32::from(b) / 255.0;
         let min = max_luminance.map(|max| max * (ratio * ratio) / 100.0);
         if min.is_none() {
