@@ -1143,6 +1143,23 @@ mod tests {
         assert_eq!(hdr.max_luminance, Some(400.0));
         assert_eq!(hdr.max_fall, None);
         assert_eq!(hdr.min_luminance, None);
+
+        // A frame average of 0 takes nothing from the minimum: 400 * (128/255)^2 / 100.
+        let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 96, 0, 128];
+        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).unwrap();
+        assert_eq!(hdr.max_fall, None);
+        let min = hdr.min_luminance.unwrap();
+        assert!((min - 1.008).abs() < 0.001, "min={min}");
+    }
+
+    #[test]
+    fn test_hdr_by_formula_works_the_minimum_from_a_maximum_of_zero() {
+        // A maximum of 0 is 50 cd/m², and the minimum is 50 * (128/255)^2 / 100.
+        let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 0, 0, 128];
+        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::ByFormula).unwrap();
+        assert_eq!(hdr.max_luminance, Some(50.0));
+        let min = hdr.min_luminance.unwrap();
+        assert!((min - 0.126).abs() < 0.001, "min={min}");
     }
 
     // The table gives what `std`'s `exp2` gave, for every code.

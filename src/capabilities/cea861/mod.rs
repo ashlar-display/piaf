@@ -1261,6 +1261,25 @@ mod tests {
         }
     }
 
+    /// Of two HDR static metadata blocks, the first is read.
+    #[test]
+    fn test_first_hdr_static_metadata_block_wins() {
+        let mut ext = [0u8; 128];
+        ext[0] = 0x02;
+        ext[1] = 3;
+        ext[2] = 18;
+        // Two blocks of 6 bytes: a maximum of 400 cd/m², then one of 200.
+        ext[4..11].copy_from_slice(&[(7 << 5) | 6, 0x06, 0x04, 0x01, 96, 0, 0]);
+        ext[11..18].copy_from_slice(&[(7 << 5) | 6, 0x06, 0x04, 0x01, 64, 0, 0]);
+
+        let mut caps = DisplayCapabilities::default();
+        ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
+
+        let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+        let hdr = cea.hdr_static_metadata.as_ref().unwrap();
+        assert_eq!(hdr.max_luminance, Some(400.0));
+    }
+
     /// `y420_vdb_native_svd` changes bytes 129–192 of the YCbCr 4:2:0 Video Data Block and
     /// no other, in both pipelines; the Video Data Block reads them natively either way.
     #[test]
