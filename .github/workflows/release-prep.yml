@@ -26,7 +26,7 @@ jobs:
     permissions:
       contents: write # the release branch
       pull-requests: write # the release PR
-    uses: ashlar-display/.github/.github/workflows/release-prep.yml@a5f0b404adee88240edf411b36caac133a6e0a40 # v1.2.1
+    uses: ashlar-display/.github/.github/workflows/release-prep.yml@1d5328d09418e99be2fdd7cd5ce9a23bd6f46b77 # v1.5.2
     with:
       bump: ${{ inputs.bump }}
       # Derives the error impls only: no thiserror type is in the API.
