@@ -499,7 +499,8 @@ fn handle_extended_tag_block(
             cea_caps.colorimetry = parse_colorimetry(block_data);
         }
         Some(EXT_TAG_HDR_STATIC_METADATA) if cea_caps.hdr_static_metadata.is_none() => {
-            cea_caps.hdr_static_metadata = parse_hdr_static_metadata(block_data);
+            cea_caps.hdr_static_metadata =
+                parse_hdr_static_metadata(block_data, env.options.hdr_luminance_zero);
         }
         Some(EXT_TAG_HDR_DYNAMIC_METADATA) => {
             cea_caps
@@ -1229,6 +1230,34 @@ mod tests {
             };
             cea861_process_into_sink(&ext, &mut sink, Some(1), &mut counts, env);
             assert_eq!(sink.1.len(), expected);
+        }
+    }
+
+    /// `hdr_luminance_zero` reaches the HDR static metadata block from the caller's options.
+    #[test]
+    fn test_hdr_luminance_zero_setting() {
+        use crate::model::options::{DecodeOptions, HdrLuminanceZero};
+        let mut ext = [0u8; 128];
+        ext[0] = 0x02;
+        ext[1] = 3;
+        ext[2] = 11;
+        // Extended tag block of 6 bytes: HDR static metadata, PQ, type 1, three zeros.
+        ext[4..11].copy_from_slice(&[(7 << 5) | 6, 0x06, 0x04, 0x01, 0, 0, 0]);
+
+        for (setting, luminance, minimum) in [
+            (HdrLuminanceZero::NotIndicated, None, None),
+            (HdrLuminanceZero::ByFormula, Some(50.0), Some(0.0)),
+        ] {
+            let options = DecodeOptions::new().with_hdr_luminance_zero(setting);
+            let mut caps = DisplayCapabilities::default();
+            let ctx = HandlerContext::new(options, &[1]);
+            Cea861Handler.process_in_context(&[&ext], &mut caps, &mut Vec::new(), &ctx);
+
+            let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+            let hdr = cea.hdr_static_metadata.as_ref().unwrap();
+            assert_eq!(hdr.max_luminance, luminance);
+            assert_eq!(hdr.max_fall, luminance);
+            assert_eq!(hdr.min_luminance, minimum);
         }
     }
 
