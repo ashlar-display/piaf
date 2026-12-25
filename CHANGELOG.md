@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DecodeOptions::hdr_luminance_zero` (`HdrLuminanceZero`): what a luminance byte of 0
   states. `NotIndicated` (the default), as libdisplay-info reads all three and GStreamer and
   NVIDIA the maximum and frame average; `ByFormula`, as edid-decode reads them.
+- `EdidWarning::HdrMinLuminanceWithoutMax`: under `NotIndicated`, a minimum luminance byte
+  above 0 with a maximum byte of 0, so no `min_luminance` is decoded.
 
 ### Internal
 

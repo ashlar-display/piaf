@@ -698,7 +698,9 @@ pub enum DtdAspectImageSize {
 /// The block has three: the desired content maximum and maximum frame-average luminance,
 /// each `50 × 2^(raw / 32)` cd/m², and the minimum, a fraction of the maximum.
 ///
-/// A setting: it never warns.
+/// A setting: choosing it raises no warning. Under [`NotIndicated`](Self::NotIndicated), a
+/// minimum byte above 0 with a maximum byte of 0 is reported as
+/// [`EdidWarning::HdrMinLuminanceWithoutMax`](crate::EdidWarning::HdrMinLuminanceWithoutMax).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HdrLuminanceZero {

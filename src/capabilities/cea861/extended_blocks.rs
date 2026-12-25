@@ -189,6 +189,7 @@ const LUMINANCE_NOT_INDICATED: u8 = 0;
 pub(super) fn parse_hdr_static_metadata(
     block_data: &[u8],
     zero: HdrLuminanceZero,
+    warn: &mut dyn FnMut(EdidWarning),
 ) -> Option<HdrStaticMetadata> {
     // block_data[0] = extended tag; EOTF at [1], SMD at [2], luminance at [3-5].
     let eotf = HdrEotf::from_bits_truncate(*block_data.get(1)?);
@@ -205,7 +206,11 @@ pub(super) fn parse_hdr_static_metadata(
     // The minimum is a fraction of the maximum, so there is none without one.
     let min_luminance = stated(5).and_then(|b| {
         let ratio = f32::from(b) / 255.0;
-        max_luminance.map(|max| max * (ratio * ratio) / 100.0)
+        let min = max_luminance.map(|max| max * (ratio * ratio) / 100.0);
+        if min.is_none() {
+            warn(EdidWarning::HdrMinLuminanceWithoutMax);
+        }
+        min
     });
 
     Some(HdrStaticMetadata::new(
@@ -1094,11 +1099,21 @@ mod tests {
         assert_eq!(cb.metadata_profiles, 0);
     }
 
+    /// [`parse_hdr_static_metadata`], with the warnings it raises.
+    fn hdr_static(
+        data: &[u8],
+        zero: HdrLuminanceZero,
+    ) -> (Option<HdrStaticMetadata>, Vec<EdidWarning>) {
+        let mut warnings = Vec::new();
+        let hdr = parse_hdr_static_metadata(data, zero, &mut |w| warnings.push(w));
+        (hdr, warnings)
+    }
+
     #[test]
     fn test_hdr_metadata_basic() {
         // SDR + ST2084, SMD type 1, no luminance bytes
         let data = [EXT_TAG_HDR_STATIC_METADATA, 0x05, 0x01];
-        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).unwrap();
+        let hdr = hdr_static(&data, HdrLuminanceZero::NotIndicated).0.unwrap();
         assert!(hdr.eotf.contains(HdrEotf::SDR));
         assert!(hdr.eotf.contains(HdrEotf::ST2084));
         assert!(!hdr.eotf.contains(HdrEotf::HLG));
@@ -1112,7 +1127,7 @@ mod tests {
         // raw=96 → 50 * 2^(96/32) = 50 * 8 = 400 cd/m²
         // min raw=128 → 400 * (128/255)^2 / 100 ≈ 1.006 cd/m²
         let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 96, 96, 128];
-        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).unwrap();
+        let hdr = hdr_static(&data, HdrLuminanceZero::NotIndicated).0.unwrap();
         let max = hdr.max_luminance.unwrap();
         assert!((max - 400.0).abs() < 0.1, "max={max}");
         let min = hdr.min_luminance.unwrap();
@@ -1122,7 +1137,7 @@ mod tests {
     #[test]
     fn test_hdr_luminance_bytes_of_zero_state_nothing() {
         let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 0, 0, 0];
-        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).unwrap();
+        let hdr = hdr_static(&data, HdrLuminanceZero::NotIndicated).0.unwrap();
         assert_eq!(hdr.max_luminance, None);
         assert_eq!(hdr.max_fall, None);
         assert_eq!(hdr.min_luminance, None);
@@ -1132,21 +1147,21 @@ mod tests {
     fn test_hdr_luminance_each_byte_of_zero_is_read_alone() {
         // No maximum: the frame average stands, and the minimum has nothing to be part of.
         let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 0, 96, 128];
-        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).unwrap();
+        let hdr = hdr_static(&data, HdrLuminanceZero::NotIndicated).0.unwrap();
         assert_eq!(hdr.max_luminance, None);
         assert_eq!(hdr.max_fall, Some(400.0));
         assert_eq!(hdr.min_luminance, None);
 
         // A maximum, no frame average and no minimum.
         let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 96, 0, 0];
-        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).unwrap();
+        let hdr = hdr_static(&data, HdrLuminanceZero::NotIndicated).0.unwrap();
         assert_eq!(hdr.max_luminance, Some(400.0));
         assert_eq!(hdr.max_fall, None);
         assert_eq!(hdr.min_luminance, None);
 
         // A frame average of 0 takes nothing from the minimum: 400 * (128/255)^2 / 100.
         let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 96, 0, 128];
-        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).unwrap();
+        let hdr = hdr_static(&data, HdrLuminanceZero::NotIndicated).0.unwrap();
         assert_eq!(hdr.max_fall, None);
         let min = hdr.min_luminance.unwrap();
         assert!((min - 1.008).abs() < 0.001, "min={min}");
@@ -1156,10 +1171,27 @@ mod tests {
     fn test_hdr_by_formula_works_the_minimum_from_a_maximum_of_zero() {
         // A maximum of 0 is 50 cd/m², and the minimum is 50 * (128/255)^2 / 100.
         let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 0, 0, 128];
-        let hdr = parse_hdr_static_metadata(&data, HdrLuminanceZero::ByFormula).unwrap();
+        let hdr = hdr_static(&data, HdrLuminanceZero::ByFormula).0.unwrap();
         assert_eq!(hdr.max_luminance, Some(50.0));
         let min = hdr.min_luminance.unwrap();
         assert!((min - 0.126).abs() < 0.001, "min={min}");
+    }
+
+    #[test]
+    fn test_hdr_minimum_without_a_maximum_is_reported() {
+        let dropped = [EdidWarning::HdrMinLuminanceWithoutMax];
+        // The maximum and minimum bytes, the setting, and what is reported.
+        for (max, min, zero, expected) in [
+            (0, 128, HdrLuminanceZero::NotIndicated, &dropped[..]),
+            // A minimum byte of 0 states nothing, so nothing is dropped.
+            (0, 0, HdrLuminanceZero::NotIndicated, &[]),
+            (96, 128, HdrLuminanceZero::NotIndicated, &[]),
+            (0, 128, HdrLuminanceZero::ByFormula, &[]),
+        ] {
+            let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, max, 96, min];
+            let (_, warnings) = hdr_static(&data, zero);
+            assert_eq!(warnings, expected, "max {max}, min {min}, {zero:?}");
+        }
     }
 
     // The table gives what `std`'s `exp2` gave, for every code.
@@ -1176,7 +1208,11 @@ mod tests {
     fn test_hdr_too_short_returns_none() {
         // Missing the EOTF byte
         let data = [EXT_TAG_HDR_STATIC_METADATA];
-        assert!(parse_hdr_static_metadata(&data, HdrLuminanceZero::NotIndicated).is_none());
+        assert!(
+            hdr_static(&data, HdrLuminanceZero::NotIndicated)
+                .0
+                .is_none()
+        );
     }
 
     #[test]

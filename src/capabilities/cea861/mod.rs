@@ -500,7 +500,9 @@ fn handle_extended_tag_block(
         }
         Some(EXT_TAG_HDR_STATIC_METADATA) if cea_caps.hdr_static_metadata.is_none() => {
             cea_caps.hdr_static_metadata =
-                parse_hdr_static_metadata(block_data, env.options.hdr_luminance_zero);
+                parse_hdr_static_metadata(block_data, env.options.hdr_luminance_zero, &mut |w| {
+                    caps.push_warning(w)
+                });
         }
         Some(EXT_TAG_HDR_DYNAMIC_METADATA) => {
             cea_caps
@@ -1278,6 +1280,24 @@ mod tests {
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
         let hdr = cea.hdr_static_metadata.as_ref().unwrap();
         assert_eq!(hdr.max_luminance, Some(400.0));
+    }
+
+    #[test]
+    fn test_hdr_minimum_without_a_maximum_reaches_the_warnings() {
+        let mut ext = [0u8; 128];
+        ext[0] = 0x02;
+        ext[1] = 3;
+        ext[2] = 11;
+        // A maximum of 0 and a minimum of 128.
+        ext[4..11].copy_from_slice(&[(7 << 5) | 6, 0x06, 0x04, 0x01, 0, 96, 128]);
+
+        let mut caps = DisplayCapabilities::default();
+        ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
+
+        assert_eq!(
+            edid_warnings(&caps),
+            [EdidWarning::HdrMinLuminanceWithoutMax]
+        );
     }
 
     /// `y420_vdb_native_svd` changes bytes 129–192 of the YCbCr 4:2:0 Video Data Block and
