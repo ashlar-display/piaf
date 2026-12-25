@@ -180,15 +180,34 @@ fn decode_luminance(raw: u8) -> f32 {
     50.0 * EXP2_32NDS[usize::from(raw & 31)] * whole
 }
 
+/// A luminance byte of the HDR static metadata block that states no value.
+///
+/// For the maximum and the frame average, as libdisplay-info (`548330bca9bd`, `cta.c:1288`),
+/// GStreamer (`58282b257040`, `subprojects/gst-plugins-bad/sys/kms/gstkmsedid.c:72`), NVIDIA
+/// open-gpu-kernel-modules (`a4b95f6a2db0`, `src/nvidia-modeset/src/nvkms-hw-flip.c:2185`)
+/// and, for the maximum, Amlogic (`44c281f03228`,
+/// `drivers/media/enhancement/amdolby_vision/amdv.c:8935`) read it; edid-decode (v4l-utils
+/// `d2e89246cefc`, `utils/edid-decode/parse-cta-block.cpp:2516`) and SDL (`4bfd37513cc0`,
+/// `src/video/x11/edid-parse.c:525`) work the formula and get 50 cd/m². For the minimum, as
+/// libdisplay-info reads it (`include/libdisplay-info/cta.h:704`).
+const LUMINANCE_NOT_INDICATED: u8 = 0;
+
 pub(super) fn parse_hdr_static_metadata(block_data: &[u8]) -> Option<HdrStaticMetadata> {
     // block_data[0] = extended tag; EOTF at [1], SMD at [2], luminance at [3-5].
     let eotf = HdrEotf::from_bits_truncate(*block_data.get(1)?);
     let static_metadata_descriptors = *block_data.get(2).unwrap_or(&0);
 
-    let max_luminance = block_data.get(3).map(|&b| decode_luminance(b));
-    let max_fall = block_data.get(4).map(|&b| decode_luminance(b));
-    let min_luminance = block_data.get(5).and_then(|&b| {
-        let ratio = b as f32 / 255.0;
+    let stated = |index: usize| {
+        block_data
+            .get(index)
+            .copied()
+            .filter(|&b| b != LUMINANCE_NOT_INDICATED)
+    };
+    let max_luminance = stated(3).map(decode_luminance);
+    let max_fall = stated(4).map(decode_luminance);
+    // The minimum is a fraction of the maximum, so there is none without one.
+    let min_luminance = stated(5).and_then(|b| {
+        let ratio = f32::from(b) / 255.0;
         max_luminance.map(|max| max * (ratio * ratio) / 100.0)
     });
 
@@ -1101,6 +1120,32 @@ mod tests {
         assert!((max - 400.0).abs() < 0.1, "max={max}");
         let min = hdr.min_luminance.unwrap();
         assert!(min > 0.9 && min < 1.1, "min={min}");
+    }
+
+    #[test]
+    fn test_hdr_luminance_bytes_of_zero_state_nothing() {
+        let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 0, 0, 0];
+        let hdr = parse_hdr_static_metadata(&data).unwrap();
+        assert_eq!(hdr.max_luminance, None);
+        assert_eq!(hdr.max_fall, None);
+        assert_eq!(hdr.min_luminance, None);
+    }
+
+    #[test]
+    fn test_hdr_luminance_each_byte_of_zero_is_read_alone() {
+        // No maximum: the frame average stands, and the minimum has nothing to be part of.
+        let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 0, 96, 128];
+        let hdr = parse_hdr_static_metadata(&data).unwrap();
+        assert_eq!(hdr.max_luminance, None);
+        assert_eq!(hdr.max_fall, Some(400.0));
+        assert_eq!(hdr.min_luminance, None);
+
+        // A maximum, no frame average and no minimum.
+        let data = [EXT_TAG_HDR_STATIC_METADATA, 0x04, 0x01, 96, 0, 0];
+        let hdr = parse_hdr_static_metadata(&data).unwrap();
+        assert_eq!(hdr.max_luminance, Some(400.0));
+        assert_eq!(hdr.max_fall, None);
+        assert_eq!(hdr.min_luminance, None);
     }
 
     // The table gives what `std`'s `exp2` gave, for every code.
