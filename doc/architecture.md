@@ -200,7 +200,7 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Thirty options choose between behaviours that are all legitimate; they never
+**Settings.** Thirty-six options choose between behaviours that are all legitimate; they never
 warn for their own sake.
 
 | Option | Default | Other |
