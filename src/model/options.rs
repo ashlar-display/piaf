@@ -910,9 +910,10 @@ pub enum RangeLimitZeroRate {
 pub enum RangeLimitZeroPixelClock {
     /// No maximum: `max_pixel_clock_mhz` is `None`, as Linux DRM (`4dce97c6c265`,
     /// `drivers/gpu/drm/drm_edid.c:3697`–`:3698`), edid-decode (v4l-utils `d2e89246cefc`,
-    /// `utils/edid-decode/parse-base-block.cpp:772`–`:779`), NVIDIA open-gpu-kernel-modules
-    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:3111`–`:3114`) and
-    /// libdisplay-info (`548330bca9bd`, `include/libdisplay-info/edid.h:595`) read it.
+    /// `utils/edid-decode/parse-base-block.cpp:772`–`:779`), the monitor limits of NVIDIA
+    /// open-gpu-kernel-modules (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:3111`–`:3114`) and libdisplay-info
+    /// (`548330bca9bd`, `include/libdisplay-info/edid.h:595`) read it.
     #[default]
     NotIndicated,
     /// The byte as a maximum: `Some(0)`, which no mode meets, as ST's driver holds a mode to
@@ -963,8 +964,10 @@ pub enum RangeLimitFfPixelClock {
     #[default]
     AsWritten,
     /// No maximum: `max_pixel_clock_mhz` is `None`, as Linux DRM (`4dce97c6c265`,
-    /// `drivers/gpu/drm/drm_edid.c:3697`–`:3698`) and the X server (`3e446104fe60`,
-    /// `hw/xfree86/ddc/interpret_edid.c:673`–`:674`) read it.
+    /// `drivers/gpu/drm/drm_edid.c:3697`–`:3698`) reads it, and the X server
+    /// (`3e446104fe60`, `hw/xfree86/ddc/interpret_edid.c:673`–`:674`) on a descriptor
+    /// without CVT support. On one with it the X server takes FFh as 2550 MHz less the CVT
+    /// adjustment (`:688`–`:690`).
     NotIndicated,
 }
 

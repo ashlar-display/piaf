@@ -67,7 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `DropDescriptor`, as libdisplay-info.
 - `DecodeOptions::range_limit_ff_pixel_clock` (`RangeLimitFfPixelClock`): what a maximum
   pixel clock byte of FFh states. `AsWritten` (the default, as before), 2550 MHz, as
-  edid-decode, libdisplay-info and NVIDIA; `NotIndicated`, as Linux DRM and the X server.
+  edid-decode, libdisplay-info and NVIDIA; `NotIndicated`, as Linux DRM, and the X server
+  on a descriptor without CVT support.
 
 ### Internal
 
