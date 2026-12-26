@@ -116,7 +116,8 @@ pub(super) fn decode_base_block(
     if !header::decode_header_fields(base, caps) {
         warn.push_warning(EdidWarning::InvalidManufacturerId);
     }
-    descriptors::decode_descriptors_meta(base, caps);
+    descriptors::decode_descriptors_meta(base, caps, options);
+    descriptors::range_limit_warnings(base, options, &mut |w| warn.push_warning(w));
     caps.preferred_image_size_mm = timings::preferred_image_size_mm(base, options);
     caps.timing_bits = Some(timing_bits(base, options));
     timings::preferred_timing_warnings(base, &mut |w| warn.push_warning(w));
@@ -159,7 +160,8 @@ impl ExtensionHandler for BaseBlockHandler {
         if !header::decode_header_fields(base, caps) {
             caps.push_warning(EdidWarning::InvalidManufacturerId);
         }
-        descriptors::decode_descriptors_meta(base, caps);
+        descriptors::decode_descriptors_meta(base, caps, &env.options);
+        descriptors::range_limit_warnings(base, &env.options, &mut |w| caps.push_warning(w));
         caps.preferred_image_size_mm = timings::preferred_image_size_mm(base, &env.options);
         caps.timing_bits = Some(timing_bits(base, &env.options));
         timings::preferred_timing_warnings(base, &mut |w| caps.push_warning(w));

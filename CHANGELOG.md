@@ -15,6 +15,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was `Some(50.0)`, the formula's value, with the minimum worked from a maximum of 50, and a
   minimum byte of 0 was `Some(0.0)`;
   `DecodeOptions::with_hdr_luminance_zero(HdrLuminanceZero::ByFormula)` restores that.
+- Four cases in the Display Range Limits descriptor, whose bytes piaf passed through, are no
+  longer taken as they stand:
+  - The rate offset flags are applied from EDID 1.4, which defines them. On an older EDID a
+    set flag added 255 to its rate.
+  - A minimum rate offset flag without its maximum's, a reserved combination, is not
+    applied. It added 255 to the minimum.
+  - A rate byte of 0, which is reserved, is `None` in `min_v_rate`, `max_v_rate`,
+    `min_h_rate_khz` or `max_h_rate_khz`. It was `Some(0)`, or `Some(255)` with its offset
+    flag. So one end of a range can now be present without the other: a minimum byte of 0
+    with a maximum of 60 Hz gives `None` and `Some(60)`. A consumer that checks a range only
+    when both ends are present enforces neither there; check each end by itself.
+  - A maximum pixel clock byte of 0, which is reserved, is `None` in `max_pixel_clock_mhz`.
+    It was `Some(0)`.
+
+  The old decoding takes all four settings together:
+  `DecodeOptions::with_range_limit_offsets(RangeLimitOffsets::AnyVersion)`,
+  `with_range_limit_lone_min_offset(RangeLimitLoneMinOffset::Apply)`,
+  `with_range_limit_zero_rate(RangeLimitZeroRate::AsWritten)` and
+  `with_range_limit_zero_pixel_clock(RangeLimitZeroPixelClock::AsWritten)`. Where two cases
+  meet in one descriptor, one setting alone does not restore it.
 
 ### Added
 
@@ -24,6 +44,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   edid-decode reads them.
 - `EdidWarning::HdrMinLuminanceWithoutMax`: under `NotIndicated`, a minimum luminance byte
   above 0 with a maximum byte of 0, so no `min_luminance` is decoded.
+- `DecodeOptions::range_limit_offsets` (`RangeLimitOffsets`): from which EDID version the
+  range limits rate offsets are applied. `FromEdid14` (the default), as Linux DRM,
+  edid-decode, NVIDIA and libdisplay-info; `AnyVersion`, as the X server; `Never`, as fbdev.
+- `EdidWarning::RangeLimitOffsetsBeforeEdid14`: offset flags set below EDID 1.4 and not
+  applied.
+- `DecodeOptions::range_limit_lone_min_offset` (`RangeLimitLoneMinOffset`): what a minimum
+  offset flag without its maximum's does. `Ignore` (the default), as edid-decode and NVIDIA;
+  `Apply`, as Linux DRM and the X server; `DropDescriptor`, as libdisplay-info.
+- `EdidWarning::RangeLimitMinOffsetWithoutMax`: such a flag, not applied.
+- `DecodeOptions::range_limit_zero_rate` (`RangeLimitZeroRate`): what a rate byte of 0
+  states. `NotIndicated` (the default), as NVIDIA, the X server and i915 read a maximum of 0,
+  and by choice for a minimum; `AsWritten`, the byte as a rate; `DropDescriptor`, as
+  libdisplay-info.
+- `EdidWarning::RangeLimitZeroRate`: a rate byte of 0 that is not given as a rate.
+- `DecodeOptions::range_limit_zero_pixel_clock` (`RangeLimitZeroPixelClock`): what a maximum
+  pixel clock byte of 0 states. `NotIndicated` (the default), as Linux DRM, edid-decode,
+  NVIDIA and libdisplay-info; `AsWritten`, a maximum of 0.
+- `EdidWarning::RangeLimitZeroPixelClock`: such a byte, not given as a maximum.
+- `EdidWarning::RangeLimitMinAboveMax`: a range limits minimum rate above its maximum. Both
+  are still given as they stand.
+- `DecodeOptions::range_limit_inverted_range` (`RangeLimitInvertedRange`): what such a range
+  does. `AsWritten` (the default), as Linux DRM, NVIDIA, the X server and edid-decode;
+  `DropDescriptor`, as libdisplay-info.
+- `DecodeOptions::range_limit_ff_pixel_clock` (`RangeLimitFfPixelClock`): what a maximum
+  pixel clock byte of FFh states. `AsWritten` (the default, as before), 2550 MHz, as
+  edid-decode, libdisplay-info and NVIDIA; `NotIndicated`, as Linux DRM, and the X server
+  on a descriptor without CVT support.
 
 ### Internal
 

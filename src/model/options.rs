@@ -88,6 +88,19 @@ pub struct DecodeOptions {
     pub svd_zero_byte: SvdZeroByte,
     /// What a luminance byte of 0 in the HDR static metadata block states.
     pub hdr_luminance_zero: HdrLuminanceZero,
+    /// From which EDID version the range limits descriptor's rate offset flags are applied.
+    pub range_limit_offsets: RangeLimitOffsets,
+    /// What a minimum rate offset flag without its maximum's does, which is reserved.
+    pub range_limit_lone_min_offset: RangeLimitLoneMinOffset,
+    /// What a rate byte of 0 in the range limits descriptor states, which is reserved.
+    pub range_limit_zero_rate: RangeLimitZeroRate,
+    /// What a maximum pixel clock byte of 0 in the range limits descriptor states, which is
+    /// reserved.
+    pub range_limit_zero_pixel_clock: RangeLimitZeroPixelClock,
+    /// What a range limits minimum rate above its maximum does.
+    pub range_limit_inverted_range: RangeLimitInvertedRange,
+    /// What a maximum pixel clock byte of FFh in the range limits descriptor states.
+    pub range_limit_ff_pixel_clock: RangeLimitFfPixelClock,
 }
 
 impl DecodeOptions {
@@ -128,7 +141,66 @@ impl DecodeOptions {
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
             hdr_luminance_zero: HdrLuminanceZero::NotIndicated,
+            range_limit_offsets: RangeLimitOffsets::FromEdid14,
+            range_limit_lone_min_offset: RangeLimitLoneMinOffset::Ignore,
+            range_limit_zero_rate: RangeLimitZeroRate::NotIndicated,
+            range_limit_zero_pixel_clock: RangeLimitZeroPixelClock::NotIndicated,
+            range_limit_inverted_range: RangeLimitInvertedRange::AsWritten,
+            range_limit_ff_pixel_clock: RangeLimitFfPixelClock::AsWritten,
         }
+    }
+
+    /// Sets what a range limits maximum pixel clock byte of FFh states, returning the updated
+    /// options.
+    pub const fn with_range_limit_ff_pixel_clock(
+        mut self,
+        setting: RangeLimitFfPixelClock,
+    ) -> Self {
+        self.range_limit_ff_pixel_clock = setting;
+        self
+    }
+
+    /// Sets what a range limits minimum rate above its maximum does, returning the updated
+    /// options.
+    pub const fn with_range_limit_inverted_range(
+        mut self,
+        setting: RangeLimitInvertedRange,
+    ) -> Self {
+        self.range_limit_inverted_range = setting;
+        self
+    }
+
+    /// Sets what a range limits maximum pixel clock byte of 0 states, returning the updated
+    /// options.
+    pub const fn with_range_limit_zero_pixel_clock(
+        mut self,
+        setting: RangeLimitZeroPixelClock,
+    ) -> Self {
+        self.range_limit_zero_pixel_clock = setting;
+        self
+    }
+
+    /// Sets what a range limits rate byte of 0 states, returning the updated options.
+    pub const fn with_range_limit_zero_rate(mut self, setting: RangeLimitZeroRate) -> Self {
+        self.range_limit_zero_rate = setting;
+        self
+    }
+
+    /// Sets what a range limits minimum offset flag without its maximum's does, returning the
+    /// updated options.
+    pub const fn with_range_limit_lone_min_offset(
+        mut self,
+        setting: RangeLimitLoneMinOffset,
+    ) -> Self {
+        self.range_limit_lone_min_offset = setting;
+        self
+    }
+
+    /// Sets from which EDID version the range limits rate offsets are applied, returning the
+    /// updated options.
+    pub const fn with_range_limit_offsets(mut self, setting: RangeLimitOffsets) -> Self {
+        self.range_limit_offsets = setting;
+        self
     }
 
     /// Sets what an HDR luminance byte of 0 states, returning the updated options.
@@ -735,6 +807,179 @@ pub enum HdrLuminanceZero {
     ByFormula,
 }
 
+/// From which EDID version the rate offset flags of the Display Range Limits descriptor
+/// (byte 4 of tag `0xFD`) are applied. A flag that is applied adds 255 Hz or kHz to its rate.
+///
+/// VESA E-EDID A.2 lists the offsets among Release A, Revision 2's additions, the release
+/// that defines EDID 1.4 (§3.10.3.3, Table 3.26).
+///
+/// A setting. Flags left unapplied below EDID 1.4 are reported as
+/// [`EdidWarning::RangeLimitOffsetsBeforeEdid14`][crate::EdidWarning::RangeLimitOffsetsBeforeEdid14].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitOffsets {
+    /// From EDID 1.4, as Linux DRM (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3665`–`:3687`,
+    /// `:6714`), edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:694`), NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:718`) and libdisplay-info
+    /// (`548330bca9bd`, `edid.c:519`) read them.
+    #[default]
+    FromEdid14,
+    /// In every EDID version, as the X server (`3e446104fe60`,
+    /// `hw/xfree86/ddc/edid.h:251`–`:262`) reads them.
+    AnyVersion,
+    /// In no version, as fbdev (Linux `4dce97c6c265`,
+    /// `drivers/video/fbdev/edid.h:127`–`:130`), ST's stmfb (`fb30ac72c9e5`,
+    /// `G6/src/stgfb-modules-15.2.5.32.14.12.4_p3/linux/kernel/drivers/stm/hdmi/hdmiedid.c:178`–`:181`)
+    /// and Xilinx (`5aebf0defbcc`,
+    /// `XilinxProcessorIPLib/drivers/video_common/src/xvidc_parse_edid.c:546`–`:547`) read the
+    /// rates.
+    Never,
+}
+
+/// What a minimum rate offset flag of the Display Range Limits descriptor does when the
+/// maximum's flag for that direction is clear.
+///
+/// VESA E-EDID A.2 reserves that combination (§3.10.3.3, Table 3.26). The setting has an
+/// effect only where [`RangeLimitOffsets`] reads the flags.
+///
+/// A setting. A flag it leaves unapplied is reported as
+/// [`EdidWarning::RangeLimitMinOffsetWithoutMax`][crate::EdidWarning::RangeLimitMinOffsetWithoutMax].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitLoneMinOffset {
+    /// Nothing: the minimum is its byte, as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:695`–`:706`) and NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:720`–`:735`) read it. The
+    /// default is chosen: no majority of implementations agrees.
+    #[default]
+    Ignore,
+    /// Adds 255 to the minimum, each flag by itself, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:6715`–`:6718`) and the X server (`3e446104fe60`,
+    /// `hw/xfree86/ddc/edid.h:251`–`:254`) apply it.
+    Apply,
+    /// The whole descriptor is dropped, its rates, maximum pixel clock and timing formula, as
+    /// libdisplay-info drops it (`548330bca9bd`, `edid.c:492`–`:496`, `:1081`–`:1083`).
+    ///
+    /// Its CVT reduced blanking declaration still counts, being read from the bytes into
+    /// [`EdidFacts::range_limits_cvt_reduced_blanking`] whatever the options drop.
+    DropDescriptor,
+}
+
+/// What a rate byte of 0 in the Display Range Limits descriptor states, in any of the four
+/// minimum and maximum, vertical and horizontal rates.
+///
+/// VESA E-EDID A.2 reserves 00h in all four, whatever the offset flags say (§3.10.3.3,
+/// Table 3.26).
+///
+/// A setting. A byte of 0 that it does not give as a rate is reported as
+/// [`EdidWarning::RangeLimitZeroRate`][crate::EdidWarning::RangeLimitZeroRate].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitZeroRate {
+    /// No rate: `None`, whether or not its offset flag is set.
+    ///
+    /// For a maximum, readers do not take 0 for a limit: NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:3093`–`:3106`), the X server
+    /// with RandR 1.2 (`3e446104fe60`, `hw/xfree86/modes/xf86Crtc.c:1629`, `:1636`) and
+    /// i915 (Linux `4dce97c6c265`, `drivers/gpu/drm/i915/display/intel_vrr.c:85`–`:89`).
+    /// For a minimum it is chosen: no minimum and a minimum of 0 bound the same. With an
+    /// offset flag set the byte is still the reserved one, by the standard; libdisplay-info
+    /// too judges the byte, not the sum (`548330bca9bd`, `edid.c:544`–`:545`), where
+    /// readers that add the offset first take 255.
+    #[default]
+    NotIndicated,
+    /// The byte as a rate, with any offset applied: 0, or 255. Linux DRM's inferred modes
+    /// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3673`, `:3690`), the X server's older
+    /// path (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:1149`–`:1152`) and ST's driver
+    /// (`fb30ac72c9e5`,
+    /// `G6/src/stgfb-modules-15.2.5.32.14.12.4_p3/linux/kernel/drivers/stm/hdmi/hdmisysfs.c:83`–`:84`)
+    /// hold a mode to it.
+    AsWritten,
+    /// The whole descriptor is dropped, its other rates, maximum pixel clock and timing
+    /// formula, as libdisplay-info drops it up to EDID 1.4 (`548330bca9bd`,
+    /// `edid.c:544`–`:548`, `:1081`–`:1083`).
+    ///
+    /// Its CVT reduced blanking declaration still counts, being read from the bytes into
+    /// [`EdidFacts::range_limits_cvt_reduced_blanking`] whatever the options drop.
+    DropDescriptor,
+}
+
+/// What a maximum pixel clock byte of 0 in the Display Range Limits descriptor states.
+///
+/// VESA E-EDID A.2 reserves 00h (§3.10.3.3, Table 3.26).
+///
+/// A setting. A byte of 0 that it does not give as a maximum is reported as
+/// [`EdidWarning::RangeLimitZeroPixelClock`][crate::EdidWarning::RangeLimitZeroPixelClock].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitZeroPixelClock {
+    /// No maximum: `max_pixel_clock_mhz` is `None`, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:3697`–`:3698`), edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:772`–`:779`), the monitor limits of NVIDIA
+    /// open-gpu-kernel-modules (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:3111`–`:3114`) and libdisplay-info
+    /// (`548330bca9bd`, `include/libdisplay-info/edid.h:595`) read it.
+    #[default]
+    NotIndicated,
+    /// The byte as a maximum: `Some(0)`, which no mode meets, as ST's driver holds a mode to
+    /// it (`fb30ac72c9e5`,
+    /// `G6/src/stgfb-modules-15.2.5.32.14.12.4_p3/linux/kernel/drivers/stm/hdmi/hdmitx/hdmitxkthread.c:469`–`:473`)
+    /// and Xilinx stores it (`5aebf0defbcc`,
+    /// `XilinxProcessorIPLib/drivers/video_common/src/xvidc_parse_edid.c:548`–`:549`).
+    AsWritten,
+}
+
+/// What a minimum rate above its maximum, vertical or horizontal, does in the Display Range
+/// Limits descriptor.
+///
+/// VESA E-EDID A.2 requires a minimum at or below its maximum (§3.10.3.3). The two are
+/// compared as decoded, with the offsets that are applied added and a byte of 0 counted only
+/// where [`RangeLimitZeroRate`] gives it as a rate.
+///
+/// A setting. An inverted range is reported under either value, as
+/// [`EdidWarning::RangeLimitMinAboveMax`][crate::EdidWarning::RangeLimitMinAboveMax].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitInvertedRange {
+    /// Both ends are given as they stand, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:6711`–`:6718`), NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:709`–`:712`), the X server
+    /// (`3e446104fe60`, `hw/xfree86/ddc/interpret_edid.c:668`–`:671`) and edid-decode
+    /// (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:747`–`:752`) hand
+    /// them on. What to do with such a range is the consumer's.
+    #[default]
+    AsWritten,
+    /// The whole descriptor is dropped, its rates, maximum pixel clock and timing formula, as
+    /// libdisplay-info drops it (`548330bca9bd`, `edid.c:555`–`:562`, `:1081`–`:1083`).
+    ///
+    /// Its CVT reduced blanking declaration still counts, being read from the bytes into
+    /// [`EdidFacts::range_limits_cvt_reduced_blanking`] whatever the options drop.
+    DropDescriptor,
+}
+
+/// What a maximum pixel clock byte of FFh in the Display Range Limits descriptor states.
+///
+/// VESA E-EDID A.2 gives the byte as 01h to FFh, in units of 10 MHz (§3.10.3.3, Table 3.26).
+///
+/// A setting: it never warns.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitFfPixelClock {
+    /// 2550 MHz, as the standard gives it and as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:772`–`:773`), libdisplay-info
+    /// (`548330bca9bd`, `edid.c:564`) and NVIDIA open-gpu-kernel-modules (`a4b95f6a2db0`,
+    /// `src/common/modeset/timing/nvt_edid.c:713`) read it.
+    #[default]
+    AsWritten,
+    /// No maximum: `max_pixel_clock_mhz` is `None`, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:3697`–`:3698`) reads it, and the X server
+    /// (`3e446104fe60`, `hw/xfree86/ddc/interpret_edid.c:673`–`:674`) on a descriptor
+    /// without CVT support. On one with it the X server takes FFh as 2550 MHz less the CVT
+    /// adjustment (`:688`–`:690`).
+    NotIndicated,
+}
+
 /// What the aspect code 8 of a DisplayID Type VII timing, and of a CTA video timing block's,
 /// means.
 ///
@@ -1142,7 +1387,8 @@ pub struct EdidFacts {
     /// native bit.
     pub cta_lists_vic_39: bool,
     /// A Display Range Limits descriptor declares CVT support and CVT reduced blanking, in one
-    /// of the slots Linux DRM looks in ([`edid_facts`][crate::edid_facts]).
+    /// of the slots Linux DRM looks in ([`edid_facts`][crate::edid_facts]). Read from the
+    /// bytes: a setting that drops the descriptor's limits does not change it.
     pub range_limits_cvt_reduced_blanking: bool,
     /// How many SVDs the CTA-861 extension blocks declare, in all: the SVDs of the CTA
     /// blocks inside DisplayID extensions are numbered from it on

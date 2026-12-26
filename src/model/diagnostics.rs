@@ -490,6 +490,48 @@ pub enum EdidWarning {
     /// reported under `HdrLuminanceZero::ByFormula`, which reads the maximum as 50 cd/m².
     #[error("HDR static metadata has a minimum luminance and no maximum; no minimum decoded")]
     HdrMinLuminanceWithoutMax,
+    /// A range limits descriptor sets rate offset flags (byte 4, bits 3–0) in an EDID older
+    /// than 1.4, which does not define them: the offsets are not applied.
+    ///
+    /// libdisplay-info (`548330bca9bd`, `edid.c:540`–`:541`) reports a failure here. Never
+    /// reported under `RangeLimitOffsets::AnyVersion`, which applies the flags.
+    #[error("range limits rate offset flags need EDID 1.4; not applied")]
+    RangeLimitOffsetsBeforeEdid14,
+    /// A range limits descriptor sets a minimum rate offset flag without its maximum's
+    /// (byte 4), a reserved combination: the flag is not applied, or under
+    /// `RangeLimitLoneMinOffset::DropDescriptor` nothing is decoded from the descriptor.
+    ///
+    /// libdisplay-info (`548330bca9bd`, `edid.c:492`–`:496`) reports a failure here. Never
+    /// reported under `RangeLimitLoneMinOffset::Apply`, which applies the flag, nor where the
+    /// offset flags are not read at all.
+    #[error("range limits set a minimum rate offset without the maximum's, which is reserved")]
+    RangeLimitMinOffsetWithoutMax,
+    /// A range limits descriptor has a rate byte of 0, which is reserved: that rate is
+    /// `None`, or under `RangeLimitZeroRate::DropDescriptor` nothing is decoded from the
+    /// descriptor.
+    ///
+    /// libdisplay-info (`548330bca9bd`, `edid.c:544`–`:547`) reports a failure here. Never
+    /// reported under `RangeLimitZeroRate::AsWritten`, which gives the byte as a rate.
+    #[error("range limits rate of 0, which is reserved")]
+    RangeLimitZeroRate,
+    /// A range limits descriptor has a maximum pixel clock byte of 0, which is reserved:
+    /// `max_pixel_clock_mhz` is `None`.
+    ///
+    /// edid-decode (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:777`–
+    /// `:778`) and libdisplay-info (`548330bca9bd`, `edid.c:565`–`:566`) report a failure
+    /// here from EDID 1.4. Never reported under `RangeLimitZeroPixelClock::AsWritten`, which
+    /// gives the byte as a maximum.
+    #[error("range limits maximum pixel clock of 0, which is reserved")]
+    RangeLimitZeroPixelClock,
+    /// A range limits descriptor has a minimum rate above its maximum, vertical or
+    /// horizontal, as decoded. piaf corrects neither: both are given as they stand, unless a
+    /// setting drops the descriptor, `RangeLimitInvertedRange::DropDescriptor` or another.
+    ///
+    /// edid-decode (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:747`–
+    /// `:752`) and libdisplay-info (`548330bca9bd`, `edid.c:555`–`:562`) report a failure
+    /// here.
+    #[error("range limits minimum rate above its maximum")]
+    RangeLimitMinAboveMax,
 }
 
 /// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its
