@@ -90,6 +90,8 @@ pub struct DecodeOptions {
     pub hdr_luminance_zero: HdrLuminanceZero,
     /// From which EDID version the range limits descriptor's rate offset flags are applied.
     pub range_limit_offsets: RangeLimitOffsets,
+    /// What a minimum rate offset flag without its maximum's does, which is reserved.
+    pub range_limit_lone_min_offset: RangeLimitLoneMinOffset,
 }
 
 impl DecodeOptions {
@@ -131,7 +133,18 @@ impl DecodeOptions {
             stereo_blocks: StereoBlocks::Every,
             hdr_luminance_zero: HdrLuminanceZero::NotIndicated,
             range_limit_offsets: RangeLimitOffsets::FromEdid14,
+            range_limit_lone_min_offset: RangeLimitLoneMinOffset::Ignore,
         }
+    }
+
+    /// Sets what a range limits minimum offset flag without its maximum's does, returning the
+    /// updated options.
+    pub const fn with_range_limit_lone_min_offset(
+        mut self,
+        setting: RangeLimitLoneMinOffset,
+    ) -> Self {
+        self.range_limit_lone_min_offset = setting;
+        self
     }
 
     /// Sets from which EDID version the range limits rate offsets are applied, returning the
@@ -773,6 +786,32 @@ pub enum RangeLimitOffsets {
     /// `XilinxProcessorIPLib/drivers/video_common/src/xvidc_parse_edid.c:546`–`:547`) read the
     /// rates.
     Never,
+}
+
+/// What a minimum rate offset flag of the Display Range Limits descriptor does when the
+/// maximum's flag for that direction is clear.
+///
+/// VESA E-EDID A.2 reserves that combination (§3.10.3.3, Table 3.26). The setting has an
+/// effect only where [`RangeLimitOffsets`] reads the flags.
+///
+/// A setting. A flag it leaves unapplied is reported as
+/// [`EdidWarning::RangeLimitMinOffsetWithoutMax`][crate::EdidWarning::RangeLimitMinOffsetWithoutMax].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitLoneMinOffset {
+    /// Nothing: the minimum is its byte, as edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:695`–`:706`) and NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:720`–`:735`) read it. The
+    /// default is chosen: no majority of implementations agrees.
+    #[default]
+    Ignore,
+    /// Adds 255 to the minimum, each flag by itself, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:6715`–`:6718`) and the X server (`3e446104fe60`,
+    /// `hw/xfree86/ddc/edid.h:251`–`:254`) apply it.
+    Apply,
+    /// The whole descriptor is dropped, its rates, maximum pixel clock and timing formula, as
+    /// libdisplay-info drops it (`548330bca9bd`, `edid.c:492`–`:496`, `:1081`–`:1083`).
+    DropDescriptor,
 }
 
 /// What the aspect code 8 of a DisplayID Type VII timing, and of a CTA video timing block's,

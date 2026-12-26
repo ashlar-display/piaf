@@ -10,7 +10,7 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::MonitorString;
 use crate::model::options::{
     Cvt3ByteCodes, Cvt3ByteUnused, DecodeEnv, DecodeOptions, EstablishedIiiVersion,
-    RangeLimitOffsets,
+    RangeLimitLoneMinOffset, RangeLimitOffsets,
 };
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
@@ -101,6 +101,8 @@ const RANGE_MIN_H_OFFSET: u8 = 0x04;
 const RANGE_MAX_H_OFFSET: u8 = 0x08;
 /// The four flags together, bits 3–0; bits 7–4 are reserved.
 const RANGE_OFFSET_FLAGS: u8 = 0x0F;
+/// The two minimum flags, bits 0 and 2. Each direction's maximum flag is the bit above.
+const RANGE_MIN_OFFSET_FLAGS: u8 = 0x05;
 
 /// What an offset flag adds to its rate, in Hz or kHz (VESA E-EDID A.2 Table 3.26).
 const RANGE_RATE_OFFSET: u16 = 255;
@@ -232,7 +234,9 @@ pub(super) fn decode_descriptors_meta(
 
         // Monitor Range Limits: tag 0xFD. Each applied offset flag adds 255 to its rate.
         if is_display_descriptor(descriptor, TAG_RANGE_LIMITS) {
-            let offsets = applied_range_offsets(base, descriptor, options.range_limit_offsets);
+            let Some(offsets) = applied_range_offsets(base, descriptor, options) else {
+                continue; // the options drop this descriptor
+            };
             let rate = |byte: usize, flag: u8| {
                 let offset = if offsets & flag != 0 {
                     RANGE_RATE_OFFSET
@@ -252,37 +256,66 @@ pub(super) fn decode_descriptors_meta(
     }
 }
 
-/// The rate offset flags of a range limits `descriptor` in `base` that `setting` applies.
-fn applied_range_offsets(base: &[u8; 128], descriptor: &[u8], setting: RangeLimitOffsets) -> u8 {
+/// Whether the range limits rate offset flags are read in `base`'s EDID version.
+fn reads_range_offsets(base: &[u8; 128], setting: RangeLimitOffsets) -> bool {
     // EDID version (byte 18) and revision (byte 19), compared together.
-    let applied = match setting {
+    match setting {
         RangeLimitOffsets::FromEdid14 => (base[18], base[19]) >= (1, 4),
         RangeLimitOffsets::AnyVersion => true,
         RangeLimitOffsets::Never => false,
-    };
-    if applied {
-        descriptor[DESCRIPTOR_BYTE_4] & RANGE_OFFSET_FLAGS
-    } else {
-        0
     }
 }
 
-/// Reports the base block's range limits offset flags that are set but not applied because
-/// the EDID is older than 1.4.
+/// The minimum flags in `flags` whose maximum's flag is clear, which is reserved.
+fn lone_min_offsets(flags: u8) -> u8 {
+    flags & !(flags >> 1) & RANGE_MIN_OFFSET_FLAGS
+}
+
+/// The rate offset flags of a range limits `descriptor` in `base` that `options` apply, or
+/// `None` where they drop the descriptor.
+fn applied_range_offsets(
+    base: &[u8; 128],
+    descriptor: &[u8],
+    options: &DecodeOptions,
+) -> Option<u8> {
+    if !reads_range_offsets(base, options.range_limit_offsets) {
+        return Some(0);
+    }
+    let flags = descriptor[DESCRIPTOR_BYTE_4] & RANGE_OFFSET_FLAGS;
+    let lone = lone_min_offsets(flags);
+    if lone == 0 {
+        return Some(flags);
+    }
+    match options.range_limit_lone_min_offset {
+        RangeLimitLoneMinOffset::Ignore => Some(flags & !lone),
+        RangeLimitLoneMinOffset::Apply => Some(flags),
+        RangeLimitLoneMinOffset::DropDescriptor => None,
+    }
+}
+
+/// Reports the base block's range limits offset flags that are set and not applied: in an
+/// EDID older than 1.4, and a minimum's without its maximum's.
 pub(super) fn range_limit_warnings(
     base: &[u8; 128],
     options: &DecodeOptions,
     warn: &mut dyn FnMut(EdidWarning),
 ) {
+    let read = reads_range_offsets(base, options.range_limit_offsets);
     for i in 0..4 {
         let offset = 0x36 + (i * 18);
         let descriptor = &base[offset..offset + 18];
-        if is_display_descriptor(descriptor, TAG_RANGE_LIMITS)
-            && (base[18], base[19]) < (1, 4)
-            && descriptor[DESCRIPTOR_BYTE_4] & RANGE_OFFSET_FLAGS != 0
-            && applied_range_offsets(base, descriptor, options.range_limit_offsets) == 0
-        {
+        if !is_display_descriptor(descriptor, TAG_RANGE_LIMITS) {
+            continue;
+        }
+        let flags = descriptor[DESCRIPTOR_BYTE_4] & RANGE_OFFSET_FLAGS;
+        if !read && flags != 0 && (base[18], base[19]) < (1, 4) {
             warn(EdidWarning::RangeLimitOffsetsBeforeEdid14);
+        }
+        if read
+            && lone_min_offsets(flags) != 0
+            && options.range_limit_lone_min_offset != RangeLimitLoneMinOffset::Apply
+        {
+            warn(EdidWarning::RangeLimitMinOffsetWithoutMax);
         }
     }
 }
@@ -1019,6 +1052,87 @@ mod tests {
                 &[]
             };
             assert_eq!(warnings, expected, "{case}");
+        }
+    }
+
+    /// What each setting does with a minimum offset flag whose maximum's is clear, and when
+    /// it is reported. Flags that are not read at all are reported for the version only.
+    #[test]
+    fn test_range_limit_lone_min_offset() {
+        use crate::model::diagnostics::EdidWarning::{
+            self, RangeLimitMinOffsetWithoutMax as LoneMin, RangeLimitOffsetsBeforeEdid14 as TooOld,
+        };
+        use crate::model::options::DecodeOptions;
+        use crate::model::options::RangeLimitLoneMinOffset::{Apply, DropDescriptor, Ignore};
+        use crate::model::options::RangeLimitOffsets::{AnyVersion, FromEdid14};
+
+        // [min_v, max_v, min_h, max_h]; `None` for a dropped descriptor.
+        type Expected = Option<[u16; 4]>;
+        let plain: Expected = Some([10, 20, 30, 40]);
+        let cases: &[(_, _, u8, u8, Expected, &[EdidWarning])] = &[
+            // Bit 0 alone is the vertical minimum's, bit 2 alone the horizontal's.
+            (FromEdid14, Ignore, 4, 0x01, plain, &[LoneMin]),
+            (FromEdid14, Ignore, 4, 0x04, plain, &[LoneMin]),
+            (FromEdid14, Ignore, 4, 0x05, plain, &[LoneMin]),
+            // The other direction's flags are applied all the same.
+            (
+                FromEdid14,
+                Ignore,
+                4,
+                0x0D,
+                Some([10, 20, 285, 295]),
+                &[LoneMin],
+            ),
+            (
+                FromEdid14,
+                Ignore,
+                4,
+                0x07,
+                Some([265, 275, 30, 40]),
+                &[LoneMin],
+            ),
+            (FromEdid14, Apply, 4, 0x05, Some([265, 20, 285, 40]), &[]),
+            (FromEdid14, DropDescriptor, 4, 0x01, None, &[LoneMin]),
+            (FromEdid14, DropDescriptor, 4, 0x04, None, &[LoneMin]),
+            // A maximum's flag alone, and both flags, are defined.
+            (FromEdid14, Ignore, 4, 0x0A, Some([10, 275, 30, 295]), &[]),
+            (
+                FromEdid14,
+                DropDescriptor,
+                4,
+                0x0F,
+                Some([265, 275, 285, 295]),
+                &[],
+            ),
+            (FromEdid14, DropDescriptor, 3, 0x01, plain, &[TooOld]),
+            (AnyVersion, Ignore, 3, 0x01, plain, &[LoneMin]),
+        ];
+        for &(offsets, lone, revision, flags, rates, warned) in cases {
+            let mut base = [0u8; 128];
+            base[18] = 1;
+            base[19] = revision;
+            base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, flags]);
+            // The four rates, a maximum pixel clock and "range limits only".
+            base[0x3B..0x41].copy_from_slice(&[10, 20, 30, 40, 60, 0x01]);
+            let options = DecodeOptions::new()
+                .with_range_limit_offsets(offsets)
+                .with_range_limit_lone_min_offset(lone);
+            let case = alloc::format!("{offsets:?}, {lone:?}, EDID 1.{revision}, {flags:#04x}");
+
+            let mut caps = DisplayCapabilities::default();
+            super::decode_descriptors_meta(&base, &mut caps, &options);
+            let [min_v, max_v, min_h, max_h] = rates.map_or([None; 4], |r| r.map(Some));
+            assert_eq!(caps.min_v_rate, min_v, "{case}");
+            assert_eq!(caps.max_v_rate, max_v, "{case}");
+            assert_eq!(caps.min_h_rate_khz, min_h, "{case}");
+            assert_eq!(caps.max_h_rate_khz, max_h, "{case}");
+            // A dropped descriptor gives nothing else either.
+            assert_eq!(caps.max_pixel_clock_mhz, rates.map(|_| 600), "{case}");
+            assert_eq!(caps.timing_formula.is_some(), rates.is_some(), "{case}");
+
+            let mut warnings = alloc::vec::Vec::new();
+            super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
+            assert_eq!(warnings, warned, "{case}");
         }
     }
 

@@ -18,7 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The range limits descriptor's rate offset flags are applied from EDID 1.4, which defines
   them. On an older EDID `min_v_rate`, `max_v_rate`, `min_h_rate_khz` and `max_h_rate_khz`
   are now the bytes as they stand, where a set flag added 255;
-  `DecodeOptions::with_range_limit_offsets(RangeLimitOffsets::AnyVersion)` restores that.
+  `DecodeOptions::with_range_limit_offsets(RangeLimitOffsets::AnyVersion)` restores that,
+  except for a minimum's flag without its maximum's (next entry).
+- A range limits minimum rate offset flag without its maximum's, a reserved combination, is
+  not applied: it added 255 to the minimum.
+  `DecodeOptions::with_range_limit_lone_min_offset(RangeLimitLoneMinOffset::Apply)` restores
+  that.
 
 ### Added
 
@@ -33,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   edid-decode, NVIDIA and libdisplay-info; `AnyVersion`, as the X server; `Never`, as fbdev.
 - `EdidWarning::RangeLimitOffsetsBeforeEdid14`: offset flags set below EDID 1.4 and not
   applied.
+- `DecodeOptions::range_limit_lone_min_offset` (`RangeLimitLoneMinOffset`): what a minimum
+  offset flag without its maximum's does. `Ignore` (the default), as edid-decode and NVIDIA;
+  `Apply`, as Linux DRM and the X server; `DropDescriptor`, as libdisplay-info.
+- `EdidWarning::RangeLimitMinOffsetWithoutMax`: such a flag, not applied.
 
 ### Internal
 
