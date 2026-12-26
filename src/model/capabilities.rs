@@ -372,6 +372,10 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     /// `None` when both bytes are zero (undefined).
     pub screen_size: Option<crate::model::screen::ScreenSize>,
     /// Minimum supported vertical refresh rate in Hz.
+    ///
+    /// `None` when nothing declares it. In the base block's range limits, by default a byte
+    /// of 0 declares none, for this and the three rates below
+    /// (`DecodeOptions::range_limit_zero_rate`).
     pub min_v_rate: Option<u16>,
     /// Maximum supported vertical refresh rate in Hz.
     pub max_v_rate: Option<u16>,
@@ -380,6 +384,9 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     /// Maximum supported horizontal scan rate in kHz.
     pub max_h_rate_khz: Option<u16>,
     /// Maximum pixel clock in MHz.
+    ///
+    /// `None` when nothing declares it; in the base block's range limits, by default a byte
+    /// of 0 declares none (`DecodeOptions::range_limit_zero_pixel_clock`).
     pub max_pixel_clock_mhz: Option<u16>,
     /// Image size of the preferred timing, in millimetres `(width_mm, height_mm)`: the size
     /// in the descriptor that [`preferred_timing`][Self::preferred_timing] is decoded from.
