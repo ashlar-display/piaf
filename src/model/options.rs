@@ -860,6 +860,9 @@ pub enum RangeLimitLoneMinOffset {
     Apply,
     /// The whole descriptor is dropped, its rates, maximum pixel clock and timing formula, as
     /// libdisplay-info drops it (`548330bca9bd`, `edid.c:492`–`:496`, `:1081`–`:1083`).
+    ///
+    /// Its CVT reduced blanking declaration still counts, being read from the bytes into
+    /// [`EdidFacts::range_limits_cvt_reduced_blanking`] whatever the options drop.
     DropDescriptor,
 }
 
@@ -896,6 +899,9 @@ pub enum RangeLimitZeroRate {
     /// The whole descriptor is dropped, its other rates, maximum pixel clock and timing
     /// formula, as libdisplay-info drops it up to EDID 1.4 (`548330bca9bd`,
     /// `edid.c:544`–`:548`, `:1081`–`:1083`).
+    ///
+    /// Its CVT reduced blanking declaration still counts, being read from the bytes into
+    /// [`EdidFacts::range_limits_cvt_reduced_blanking`] whatever the options drop.
     DropDescriptor,
 }
 
@@ -946,6 +952,9 @@ pub enum RangeLimitInvertedRange {
     AsWritten,
     /// The whole descriptor is dropped, its rates, maximum pixel clock and timing formula, as
     /// libdisplay-info drops it (`548330bca9bd`, `edid.c:555`–`:562`, `:1081`–`:1083`).
+    ///
+    /// Its CVT reduced blanking declaration still counts, being read from the bytes into
+    /// [`EdidFacts::range_limits_cvt_reduced_blanking`] whatever the options drop.
     DropDescriptor,
 }
 
@@ -1378,7 +1387,8 @@ pub struct EdidFacts {
     /// native bit.
     pub cta_lists_vic_39: bool,
     /// A Display Range Limits descriptor declares CVT support and CVT reduced blanking, in one
-    /// of the slots Linux DRM looks in ([`edid_facts`][crate::edid_facts]).
+    /// of the slots Linux DRM looks in ([`edid_facts`][crate::edid_facts]). Read from the
+    /// bytes: a setting that drops the descriptor's limits does not change it.
     pub range_limits_cvt_reduced_blanking: bool,
     /// How many SVDs the CTA-861 extension blocks declare, in all: the SVDs of the CTA
     /// blocks inside DisplayID extensions are numbered from it on
