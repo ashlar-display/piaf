@@ -1455,6 +1455,55 @@ mod tests {
         }
     }
 
+    /// A descriptor that a setting drops still gets every warning, the ones another rule
+    /// would raise included, and in each of the four descriptor slots.
+    #[test]
+    fn test_range_limit_warnings_of_a_dropped_descriptor_in_every_slot() {
+        use crate::model::diagnostics::EdidWarning::{
+            RangeLimitMinAboveMax, RangeLimitMinOffsetWithoutMax, RangeLimitZeroPixelClock,
+            RangeLimitZeroRate as ZeroRate,
+        };
+        use crate::model::options::{
+            DecodeOptions, RangeLimitInvertedRange, RangeLimitLoneMinOffset, RangeLimitZeroRate,
+        };
+
+        let drops = [
+            DecodeOptions::new()
+                .with_range_limit_lone_min_offset(RangeLimitLoneMinOffset::DropDescriptor),
+            DecodeOptions::new().with_range_limit_zero_rate(RangeLimitZeroRate::DropDescriptor),
+            DecodeOptions::new()
+                .with_range_limit_inverted_range(RangeLimitInvertedRange::DropDescriptor),
+        ];
+        for offset in [0x36, 0x48, 0x5A, 0x6C] {
+            // A lone vertical minimum flag, 50 to 40 Hz, a horizontal minimum of 0 and a
+            // pixel clock byte of 0.
+            let mut base = [0u8; 128];
+            base[18] = 1;
+            base[19] = 4;
+            base[offset..offset + 5].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, 0x01]);
+            base[offset + 5..offset + 11].copy_from_slice(&[50, 40, 0, 80, 0, 0x01]);
+            for options in &drops {
+                let mut caps = DisplayCapabilities::default();
+                super::decode_descriptors_meta(&base, &mut caps, options);
+                assert_eq!(caps.max_v_rate, None, "{offset:#04x}, {options:?}");
+                assert!(caps.timing_formula.is_none(), "{offset:#04x}, {options:?}");
+
+                let mut warnings = alloc::vec::Vec::new();
+                super::range_limit_warnings(&base, options, &mut |w| warnings.push(w));
+                assert_eq!(
+                    warnings,
+                    [
+                        RangeLimitMinOffsetWithoutMax,
+                        ZeroRate,
+                        RangeLimitZeroPixelClock,
+                        RangeLimitMinAboveMax,
+                    ],
+                    "{offset:#04x}, {options:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn test_range_limits_secondary_gtf() {
         use crate::model::timing::{GtfSecondaryParams, TimingFormula};
