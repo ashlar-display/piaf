@@ -10,8 +10,8 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::MonitorString;
 use crate::model::options::{
     Cvt3ByteCodes, Cvt3ByteUnused, DecodeEnv, DecodeOptions, EstablishedIiiVersion,
-    RangeLimitInvertedRange, RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroPixelClock,
-    RangeLimitZeroRate,
+    RangeLimitFfPixelClock, RangeLimitInvertedRange, RangeLimitLoneMinOffset, RangeLimitOffsets,
+    RangeLimitZeroPixelClock, RangeLimitZeroRate,
 };
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
@@ -104,6 +104,9 @@ const RANGE_MAX_H_OFFSET: u8 = 0x08;
 const RANGE_OFFSET_FLAGS: u8 = 0x0F;
 /// The two minimum flags, bits 0 and 2. Each direction's maximum flag is the bit above.
 const RANGE_MIN_OFFSET_FLAGS: u8 = 0x05;
+
+/// The maximum pixel clock byte that some readers take as not given.
+const RANGE_PIXEL_CLOCK_FFH: u8 = 0xFF;
 
 /// What an offset flag adds to its rate, in Hz or kHz (VESA E-EDID A.2 Table 3.26).
 const RANGE_RATE_OFFSET: u16 = 255;
@@ -244,8 +247,13 @@ pub(super) fn decode_descriptors_meta(
             caps.min_h_rate_khz = min_h;
             caps.max_h_rate_khz = max_h;
             let clock = descriptor[RANGE_MAX_PIXEL_CLOCK];
-            let given = clock != 0
-                || options.range_limit_zero_pixel_clock == RangeLimitZeroPixelClock::AsWritten;
+            let given = match clock {
+                0 => options.range_limit_zero_pixel_clock == RangeLimitZeroPixelClock::AsWritten,
+                RANGE_PIXEL_CLOCK_FFH => {
+                    options.range_limit_ff_pixel_clock == RangeLimitFfPixelClock::AsWritten
+                }
+                _ => true,
+            };
             caps.max_pixel_clock_mhz = given.then(|| u16::from(clock) * 10);
             caps.timing_formula = decode_timing_formula(descriptor);
         }
@@ -1353,6 +1361,34 @@ mod tests {
             warnings,
             [crate::model::diagnostics::EdidWarning::RangeLimitZeroPixelClock]
         );
+    }
+
+    /// A maximum pixel clock byte of FFh under each setting, and FEh under neither's effect;
+    /// nothing is reported.
+    #[test]
+    fn test_range_limit_ff_pixel_clock() {
+        use crate::model::options::DecodeOptions;
+        use crate::model::options::RangeLimitFfPixelClock::{AsWritten, NotIndicated};
+
+        for (setting, byte, clock) in [
+            (AsWritten, 0xFF, Some(2550)),
+            (NotIndicated, 0xFF, None),
+            (AsWritten, 0xFE, Some(2540)),
+            (NotIndicated, 0xFE, Some(2540)),
+        ] {
+            let mut base = [0u8; 128];
+            base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, 0x00]);
+            base[0x3B..0x41].copy_from_slice(&[10, 20, 30, 40, byte, 0x01]);
+            let options = DecodeOptions::new().with_range_limit_ff_pixel_clock(setting);
+
+            let mut caps = DisplayCapabilities::default();
+            super::decode_descriptors_meta(&base, &mut caps, &options);
+            assert_eq!(caps.max_pixel_clock_mhz, clock, "{setting:?}, {byte:#04x}");
+
+            let mut warnings = alloc::vec::Vec::new();
+            super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
+            assert_eq!(warnings, [], "{setting:?}, {byte:#04x}");
+        }
     }
 
     /// A maximum pixel clock byte of 0 under each setting; the rates are decoded either way.

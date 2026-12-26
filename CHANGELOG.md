@@ -65,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DecodeOptions::range_limit_inverted_range` (`RangeLimitInvertedRange`): what such a range
   does. `AsWritten` (the default), as Linux DRM, NVIDIA, the X server and edid-decode;
   `DropDescriptor`, as libdisplay-info.
+- `DecodeOptions::range_limit_ff_pixel_clock` (`RangeLimitFfPixelClock`): what a maximum
+  pixel clock byte of FFh states. `AsWritten` (the default, as before), 2550 MHz, as
+  edid-decode, libdisplay-info and NVIDIA; `NotIndicated`, as Linux DRM and the X server.
 
 ### Internal
 
