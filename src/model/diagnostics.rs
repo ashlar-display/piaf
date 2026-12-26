@@ -491,7 +491,7 @@ pub enum EdidWarning {
     #[error("HDR static metadata has a minimum luminance and no maximum; no minimum decoded")]
     HdrMinLuminanceWithoutMax,
     /// A range limits descriptor sets rate offset flags (byte 4, bits 3–0) in an EDID older
-    /// than 1.4, which does not define them; the rates are decoded without the offsets.
+    /// than 1.4, which does not define them: the offsets are not applied.
     ///
     /// libdisplay-info (`548330bca9bd`, `edid.c:540`–`:541`) reports a failure here. Never
     /// reported under `RangeLimitOffsets::AnyVersion`, which applies the flags.
@@ -524,8 +524,8 @@ pub enum EdidWarning {
     #[error("range limits maximum pixel clock of 0, which is reserved")]
     RangeLimitZeroPixelClock,
     /// A range limits descriptor has a minimum rate above its maximum, vertical or
-    /// horizontal, as decoded. Both are given as they stand, or under
-    /// `RangeLimitInvertedRange::DropDescriptor` nothing is decoded from the descriptor.
+    /// horizontal, as decoded. piaf corrects neither: both are given as they stand, unless a
+    /// setting drops the descriptor, `RangeLimitInvertedRange::DropDescriptor` or another.
     ///
     /// edid-decode (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:747`–
     /// `:752`) and libdisplay-info (`548330bca9bd`, `edid.c:555`–`:562`) report a failure

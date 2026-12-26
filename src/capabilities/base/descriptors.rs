@@ -383,11 +383,12 @@ pub(super) fn range_limit_warnings(
         {
             warn(EdidWarning::RangeLimitZeroPixelClock);
         }
-        // Under either setting of the inverted range, the dropping one included.
-        if applied_range_offsets(base, descriptor, options).is_some_and(|offsets| {
-            let zero = options.range_limit_zero_rate;
-            has_inverted_range(range_limit_rates(descriptor, offsets, zero))
-        }) {
+        // Judged for a descriptor the options drop too, as the warnings above are; one
+        // dropped for a lone minimum flag is read with that flag left off.
+        let offsets = applied_range_offsets(base, descriptor, options)
+            .unwrap_or(flags & !lone_min_offsets(flags));
+        let rates = range_limit_rates(descriptor, offsets, options.range_limit_zero_rate);
+        if has_inverted_range(rates) {
             warn(EdidWarning::RangeLimitMinAboveMax);
         }
     }
@@ -1274,6 +1275,30 @@ mod tests {
         let (rates, warnings) = decode(DropDescriptor, NotIndicated, [60, 60, 80, 80], 0x00);
         assert_eq!(rates, some([60, 60, 80, 80]));
         assert_eq!(warnings, []);
+
+        // Reported for a descriptor dropped for a lone minimum flag too, read without that
+        // flag and with the others: 90 to 30 kHz is inverted, and with the horizontal
+        // maximum's offset (bit 3) it is 90 to 285, which is not.
+        let lone_vertical_min: [(u8, &[EdidWarning]); 2] = [
+            (
+                0x01,
+                &[EdidWarning::RangeLimitMinOffsetWithoutMax, Inverted],
+            ),
+            (0x09, &[EdidWarning::RangeLimitMinOffsetWithoutMax]),
+        ];
+        for (flags, expected) in lone_vertical_min {
+            let mut base = [0u8; 128];
+            base[18] = 1;
+            base[19] = 4;
+            base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, flags]);
+            base[0x3B..0x41].copy_from_slice(&[10, 20, 90, 30, 60, 0x01]);
+            let options = DecodeOptions::new().with_range_limit_lone_min_offset(
+                crate::model::options::RangeLimitLoneMinOffset::DropDescriptor,
+            );
+            let mut warnings = alloc::vec::Vec::new();
+            super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
+            assert_eq!(warnings, expected, "{flags:#04x}");
+        }
 
         // The offsets count: 100 Hz above 30 Hz + 255 is a range.
         let (rates, warnings) = decode(DropDescriptor, NotIndicated, [100, 30, 30, 80], 0x02);
