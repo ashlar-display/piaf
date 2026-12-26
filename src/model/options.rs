@@ -92,6 +92,8 @@ pub struct DecodeOptions {
     pub range_limit_offsets: RangeLimitOffsets,
     /// What a minimum rate offset flag without its maximum's does, which is reserved.
     pub range_limit_lone_min_offset: RangeLimitLoneMinOffset,
+    /// What a rate byte of 0 in the range limits descriptor states, which is reserved.
+    pub range_limit_zero_rate: RangeLimitZeroRate,
 }
 
 impl DecodeOptions {
@@ -134,7 +136,14 @@ impl DecodeOptions {
             hdr_luminance_zero: HdrLuminanceZero::NotIndicated,
             range_limit_offsets: RangeLimitOffsets::FromEdid14,
             range_limit_lone_min_offset: RangeLimitLoneMinOffset::Ignore,
+            range_limit_zero_rate: RangeLimitZeroRate::NotIndicated,
         }
+    }
+
+    /// Sets what a range limits rate byte of 0 states, returning the updated options.
+    pub const fn with_range_limit_zero_rate(mut self, setting: RangeLimitZeroRate) -> Self {
+        self.range_limit_zero_rate = setting;
+        self
     }
 
     /// Sets what a range limits minimum offset flag without its maximum's does, returning the
@@ -811,6 +820,42 @@ pub enum RangeLimitLoneMinOffset {
     Apply,
     /// The whole descriptor is dropped, its rates, maximum pixel clock and timing formula, as
     /// libdisplay-info drops it (`548330bca9bd`, `edid.c:492`–`:496`, `:1081`–`:1083`).
+    DropDescriptor,
+}
+
+/// What a rate byte of 0 in the Display Range Limits descriptor states, in any of the four
+/// minimum and maximum, vertical and horizontal rates.
+///
+/// VESA E-EDID A.2 reserves 00h in all four, whatever the offset flags say (§3.10.3.3,
+/// Table 3.26).
+///
+/// A setting. A byte of 0 that it does not give as a rate is reported as
+/// [`EdidWarning::RangeLimitZeroRate`][crate::EdidWarning::RangeLimitZeroRate].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitZeroRate {
+    /// No rate: `None`, whether or not its offset flag is set.
+    ///
+    /// For a maximum, readers do not take 0 for a limit: NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:3093`–`:3106`), the X server
+    /// with RandR 1.2 (`3e446104fe60`, `hw/xfree86/modes/xf86Crtc.c:1629`, `:1636`) and
+    /// i915 (Linux `4dce97c6c265`, `drivers/gpu/drm/i915/display/intel_vrr.c:85`–`:89`).
+    /// For a minimum it is chosen: no minimum and a minimum of 0 bound the same. With an
+    /// offset flag set the byte is still the reserved one, by the standard; libdisplay-info
+    /// too judges the byte, not the sum (`548330bca9bd`, `edid.c:544`–`:545`), where
+    /// readers that add the offset first take 255.
+    #[default]
+    NotIndicated,
+    /// The byte as a rate, with any offset applied: 0, or 255. Linux DRM's inferred modes
+    /// (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3673`, `:3690`), the X server's older
+    /// path (`3e446104fe60`, `hw/xfree86/modes/xf86EdidModes.c:1149`–`:1152`) and ST's driver
+    /// (`fb30ac72c9e5`,
+    /// `G6/src/stgfb-modules-15.2.5.32.14.12.4_p3/linux/kernel/drivers/stm/hdmi/hdmisysfs.c:83`–`:84`)
+    /// hold a mode to it.
+    AsWritten,
+    /// The whole descriptor is dropped, its other rates, maximum pixel clock and timing
+    /// formula, as libdisplay-info drops it up to EDID 1.4 (`548330bca9bd`,
+    /// `edid.c:544`–`:548`, `:1081`–`:1083`).
     DropDescriptor,
 }
 

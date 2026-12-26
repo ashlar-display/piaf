@@ -10,7 +10,7 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::MonitorString;
 use crate::model::options::{
     Cvt3ByteCodes, Cvt3ByteUnused, DecodeEnv, DecodeOptions, EstablishedIiiVersion,
-    RangeLimitLoneMinOffset, RangeLimitOffsets,
+    RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroRate,
 };
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
@@ -237,19 +237,26 @@ pub(super) fn decode_descriptors_meta(
             let Some(offsets) = applied_range_offsets(base, descriptor, options) else {
                 continue; // the options drop this descriptor
             };
+            let zero = options.range_limit_zero_rate;
+            if zero == RangeLimitZeroRate::DropDescriptor && has_zero_rate(descriptor) {
+                continue;
+            }
             let rate = |byte: usize, flag: u8| {
+                if descriptor[byte] == 0 && zero == RangeLimitZeroRate::NotIndicated {
+                    return None;
+                }
                 let offset = if offsets & flag != 0 {
                     RANGE_RATE_OFFSET
                 } else {
                     0
                 };
-                u16::from(descriptor[byte]) + offset
+                Some(u16::from(descriptor[byte]) + offset)
             };
 
-            caps.min_v_rate = Some(rate(RANGE_MIN_V_RATE, RANGE_MIN_V_OFFSET));
-            caps.max_v_rate = Some(rate(RANGE_MAX_V_RATE, RANGE_MAX_V_OFFSET));
-            caps.min_h_rate_khz = Some(rate(RANGE_MIN_H_RATE, RANGE_MIN_H_OFFSET));
-            caps.max_h_rate_khz = Some(rate(RANGE_MAX_H_RATE, RANGE_MAX_H_OFFSET));
+            caps.min_v_rate = rate(RANGE_MIN_V_RATE, RANGE_MIN_V_OFFSET);
+            caps.max_v_rate = rate(RANGE_MAX_V_RATE, RANGE_MAX_V_OFFSET);
+            caps.min_h_rate_khz = rate(RANGE_MIN_H_RATE, RANGE_MIN_H_OFFSET);
+            caps.max_h_rate_khz = rate(RANGE_MAX_H_RATE, RANGE_MAX_H_OFFSET);
             caps.max_pixel_clock_mhz = Some(u16::from(descriptor[RANGE_MAX_PIXEL_CLOCK]) * 10);
             caps.timing_formula = decode_timing_formula(descriptor);
         }
@@ -293,8 +300,15 @@ fn applied_range_offsets(
     }
 }
 
-/// Reports the base block's range limits offset flags that are set and not applied: in an
-/// EDID older than 1.4, and a minimum's without its maximum's.
+/// Whether one of the four rate bytes of a range limits `descriptor` is 0, which is reserved
+/// whatever its offset flag says.
+fn has_zero_rate(descriptor: &[u8]) -> bool {
+    descriptor[RANGE_MIN_V_RATE..=RANGE_MAX_H_RATE].contains(&0)
+}
+
+/// Reports what the base block's range limits set and the options do not take as written:
+/// offset flags in an EDID older than 1.4, a minimum's flag without its maximum's, and a
+/// rate byte of 0.
 pub(super) fn range_limit_warnings(
     base: &[u8; 128],
     options: &DecodeOptions,
@@ -316,6 +330,11 @@ pub(super) fn range_limit_warnings(
             && options.range_limit_lone_min_offset != RangeLimitLoneMinOffset::Apply
         {
             warn(EdidWarning::RangeLimitMinOffsetWithoutMax);
+        }
+        if has_zero_rate(descriptor)
+            && options.range_limit_zero_rate != RangeLimitZeroRate::AsWritten
+        {
+            warn(EdidWarning::RangeLimitZeroRate);
         }
     }
 }
@@ -1134,6 +1153,73 @@ mod tests {
             super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
             assert_eq!(warnings, warned, "{case}");
         }
+    }
+
+    /// What each setting does with a rate byte of 0, in each of the four rates, with its
+    /// offset flag and without, and that nothing happens without one.
+    #[test]
+    fn test_range_limit_zero_rate() {
+        use crate::model::diagnostics::EdidWarning::RangeLimitZeroRate as ZeroRate;
+        use crate::model::options::DecodeOptions;
+        use crate::model::options::RangeLimitZeroRate::{
+            self, AsWritten, DropDescriptor, NotIndicated,
+        };
+
+        // Decodes an EDID 1.4 range limits descriptor with these rates, offset flags and
+        // maximum pixel clock byte.
+        let decode = |setting: RangeLimitZeroRate, bytes: [u8; 4], flags: u8, clock: u8| {
+            let mut base = [0u8; 128];
+            base[18] = 1;
+            base[19] = 4;
+            base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, flags]);
+            base[0x3B..0x3F].copy_from_slice(&bytes);
+            base[0x3F..0x41].copy_from_slice(&[clock, 0x01]);
+            let options = DecodeOptions::new().with_range_limit_zero_rate(setting);
+            let mut caps = DisplayCapabilities::default();
+            super::decode_descriptors_meta(&base, &mut caps, &options);
+            let mut warnings = alloc::vec::Vec::new();
+            super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
+            (caps, warnings)
+        };
+        let rates = |caps: &DisplayCapabilities| {
+            [
+                caps.min_v_rate,
+                caps.max_v_rate,
+                caps.min_h_rate_khz,
+                caps.max_h_rate_khz,
+            ]
+        };
+
+        for zero in 0..4 {
+            for (flags, offset) in [(0x00, 0), (0x0F, 255)] {
+                let mut bytes = [10, 20, 30, 40];
+                bytes[zero] = 0;
+                let written = bytes.map(|b| Some(u16::from(b) + offset));
+                let case = alloc::format!("rate {zero}, flags {flags:#04x}");
+
+                let (caps, warnings) = decode(NotIndicated, bytes, flags, 60);
+                let mut expected = written;
+                expected[zero] = None;
+                assert_eq!(rates(&caps), expected, "{case}");
+                assert_eq!(caps.max_pixel_clock_mhz, Some(600), "{case}");
+                assert_eq!(warnings, [ZeroRate], "{case}");
+
+                let (caps, warnings) = decode(AsWritten, bytes, flags, 60);
+                assert_eq!(rates(&caps), written, "{case}");
+                assert_eq!(warnings, [], "{case}");
+
+                let (caps, warnings) = decode(DropDescriptor, bytes, flags, 60);
+                assert_eq!(rates(&caps), [None; 4], "{case}");
+                assert_eq!(caps.max_pixel_clock_mhz, None, "{case}");
+                assert!(caps.timing_formula.is_none(), "{case}");
+                assert_eq!(warnings, [ZeroRate], "{case}");
+            }
+        }
+
+        // The maximum pixel clock byte and the offset flags byte are not rates.
+        let (caps, warnings) = decode(DropDescriptor, [10, 20, 30, 40], 0x00, 0);
+        assert_eq!(rates(&caps), [Some(10), Some(20), Some(30), Some(40)]);
+        assert_eq!(warnings, []);
     }
 
     #[test]

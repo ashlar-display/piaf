@@ -495,7 +495,7 @@ pub enum EdidWarning {
     ///
     /// libdisplay-info (`548330bca9bd`, `edid.c:540`–`:541`) reports a failure here. Never
     /// reported under `RangeLimitOffsets::AnyVersion`, which applies the flags.
-    #[error("range limits rate offset flags need EDID 1.4; rates decoded without them")]
+    #[error("range limits rate offset flags need EDID 1.4; not applied")]
     RangeLimitOffsetsBeforeEdid14,
     /// A range limits descriptor sets a minimum rate offset flag without its maximum's
     /// (byte 4), a reserved combination: the flag is not applied, or under
@@ -506,6 +506,14 @@ pub enum EdidWarning {
     /// offset flags are not read at all.
     #[error("range limits set a minimum rate offset without the maximum's, which is reserved")]
     RangeLimitMinOffsetWithoutMax,
+    /// A range limits descriptor has a rate byte of 0, which is reserved: that rate is
+    /// `None`, or under `RangeLimitZeroRate::DropDescriptor` nothing is decoded from the
+    /// descriptor.
+    ///
+    /// libdisplay-info (`548330bca9bd`, `edid.c:544`–`:547`) reports a failure here. Never
+    /// reported under `RangeLimitZeroRate::AsWritten`, which gives the byte as a rate.
+    #[error("range limits rate of 0, which is reserved")]
+    RangeLimitZeroRate,
 }
 
 /// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its

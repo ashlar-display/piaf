@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not applied: it added 255 to the minimum.
   `DecodeOptions::with_range_limit_lone_min_offset(RangeLimitLoneMinOffset::Apply)` restores
   that.
+- A range limits rate byte of 0, which is reserved, is read as no value: `min_v_rate`,
+  `max_v_rate`, `min_h_rate_khz` or `max_h_rate_khz` is `None` for it, where it was
+  `Some(0)`, or `Some(255)` with its offset flag;
+  `DecodeOptions::with_range_limit_zero_rate(RangeLimitZeroRate::AsWritten)` reads it as a
+  rate again.
 
 ### Added
 
@@ -42,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   offset flag without its maximum's does. `Ignore` (the default), as edid-decode and NVIDIA;
   `Apply`, as Linux DRM and the X server; `DropDescriptor`, as libdisplay-info.
 - `EdidWarning::RangeLimitMinOffsetWithoutMax`: such a flag, not applied.
+- `DecodeOptions::range_limit_zero_rate` (`RangeLimitZeroRate`): what a rate byte of 0
+  states. `NotIndicated` (the default), as NVIDIA, the X server and i915 read a maximum of 0,
+  and by choice for a minimum; `AsWritten`, the byte as a rate; `DropDescriptor`, as
+  libdisplay-info.
+- `EdidWarning::RangeLimitZeroRate`: a rate byte of 0 that is not given as a rate.
 
 ### Internal
 

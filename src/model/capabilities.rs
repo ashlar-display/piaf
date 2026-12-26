@@ -372,6 +372,10 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     /// `None` when both bytes are zero (undefined).
     pub screen_size: Option<crate::model::screen::ScreenSize>,
     /// Minimum supported vertical refresh rate in Hz.
+    ///
+    /// `None` when nothing declares it. In the base block's range limits, by default a byte
+    /// of 0 declares none, for this and the three rates below
+    /// (`DecodeOptions::range_limit_zero_rate`).
     pub min_v_rate: Option<u16>,
     /// Maximum supported vertical refresh rate in Hz.
     pub max_v_rate: Option<u16>,
