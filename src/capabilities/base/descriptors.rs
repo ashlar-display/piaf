@@ -10,7 +10,7 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::MonitorString;
 use crate::model::options::{
     Cvt3ByteCodes, Cvt3ByteUnused, DecodeEnv, DecodeOptions, EstablishedIiiVersion,
-    RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroRate,
+    RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroPixelClock, RangeLimitZeroRate,
 };
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
@@ -257,7 +257,10 @@ pub(super) fn decode_descriptors_meta(
             caps.max_v_rate = rate(RANGE_MAX_V_RATE, RANGE_MAX_V_OFFSET);
             caps.min_h_rate_khz = rate(RANGE_MIN_H_RATE, RANGE_MIN_H_OFFSET);
             caps.max_h_rate_khz = rate(RANGE_MAX_H_RATE, RANGE_MAX_H_OFFSET);
-            caps.max_pixel_clock_mhz = Some(u16::from(descriptor[RANGE_MAX_PIXEL_CLOCK]) * 10);
+            let clock = descriptor[RANGE_MAX_PIXEL_CLOCK];
+            let given = clock != 0
+                || options.range_limit_zero_pixel_clock == RangeLimitZeroPixelClock::AsWritten;
+            caps.max_pixel_clock_mhz = given.then(|| u16::from(clock) * 10);
             caps.timing_formula = decode_timing_formula(descriptor);
         }
     }
@@ -308,7 +311,7 @@ fn has_zero_rate(descriptor: &[u8]) -> bool {
 
 /// Reports what the base block's range limits set and the options do not take as written:
 /// offset flags in an EDID older than 1.4, a minimum's flag without its maximum's, and a
-/// rate byte of 0.
+/// rate or maximum pixel clock byte of 0.
 pub(super) fn range_limit_warnings(
     base: &[u8; 128],
     options: &DecodeOptions,
@@ -335,6 +338,11 @@ pub(super) fn range_limit_warnings(
             && options.range_limit_zero_rate != RangeLimitZeroRate::AsWritten
         {
             warn(EdidWarning::RangeLimitZeroRate);
+        }
+        if descriptor[RANGE_MAX_PIXEL_CLOCK] == 0
+            && options.range_limit_zero_pixel_clock != RangeLimitZeroPixelClock::AsWritten
+        {
+            warn(EdidWarning::RangeLimitZeroPixelClock);
         }
     }
 }
@@ -1046,7 +1054,8 @@ mod tests {
             base[19] = revision;
             // In the last of the four descriptor slots.
             base[0x6C..0x71].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, flags]);
-            base[0x71..0x75].copy_from_slice(&[10, 20, 30, 40]);
+            // The four rates and a maximum pixel clock.
+            base[0x71..0x76].copy_from_slice(&[10, 20, 30, 40, 60]);
             let options = DecodeOptions::new().with_range_limit_offsets(setting);
             let case = alloc::format!("{setting:?}, EDID 1.{revision}, flags {flags:#04x}");
 
@@ -1219,7 +1228,40 @@ mod tests {
         // The maximum pixel clock byte and the offset flags byte are not rates.
         let (caps, warnings) = decode(DropDescriptor, [10, 20, 30, 40], 0x00, 0);
         assert_eq!(rates(&caps), [Some(10), Some(20), Some(30), Some(40)]);
-        assert_eq!(warnings, []);
+        assert_eq!(
+            warnings,
+            [crate::model::diagnostics::EdidWarning::RangeLimitZeroPixelClock]
+        );
+    }
+
+    /// A maximum pixel clock byte of 0 under each setting; the rates are decoded either way.
+    #[test]
+    fn test_range_limit_zero_pixel_clock() {
+        use crate::model::diagnostics::EdidWarning::RangeLimitZeroPixelClock as ZeroClock;
+        use crate::model::options::DecodeOptions;
+        use crate::model::options::RangeLimitZeroPixelClock::{AsWritten, NotIndicated};
+
+        for (setting, byte, clock, warned) in [
+            (NotIndicated, 0, None, true),
+            (NotIndicated, 1, Some(10), false),
+            (AsWritten, 0, Some(0), false),
+            (AsWritten, 1, Some(10), false),
+        ] {
+            let mut base = [0u8; 128];
+            base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, 0x00]);
+            base[0x3B..0x41].copy_from_slice(&[10, 20, 30, 40, byte, 0x01]);
+            let options = DecodeOptions::new().with_range_limit_zero_pixel_clock(setting);
+
+            let mut caps = DisplayCapabilities::default();
+            super::decode_descriptors_meta(&base, &mut caps, &options);
+            assert_eq!(caps.max_pixel_clock_mhz, clock, "{setting:?}, {byte}");
+            assert_eq!(caps.min_v_rate, Some(10), "{setting:?}, {byte}");
+
+            let mut warnings = alloc::vec::Vec::new();
+            super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
+            let expected: &[_] = if warned { &[ZeroClock] } else { &[] };
+            assert_eq!(warnings, expected, "{setting:?}, {byte}");
+        }
     }
 
     #[test]

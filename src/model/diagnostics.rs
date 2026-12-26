@@ -514,6 +514,15 @@ pub enum EdidWarning {
     /// reported under `RangeLimitZeroRate::AsWritten`, which gives the byte as a rate.
     #[error("range limits rate of 0, which is reserved")]
     RangeLimitZeroRate,
+    /// A range limits descriptor has a maximum pixel clock byte of 0, which is reserved:
+    /// `max_pixel_clock_mhz` is `None`.
+    ///
+    /// edid-decode (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:777`–
+    /// `:778`) and libdisplay-info (`548330bca9bd`, `edid.c:565`–`:566`) report a failure
+    /// here from EDID 1.4. Never reported under `RangeLimitZeroPixelClock::AsWritten`, which
+    /// gives the byte as a maximum.
+    #[error("range limits maximum pixel clock of 0, which is reserved")]
+    RangeLimitZeroPixelClock,
 }
 
 /// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its

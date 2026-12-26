@@ -94,6 +94,9 @@ pub struct DecodeOptions {
     pub range_limit_lone_min_offset: RangeLimitLoneMinOffset,
     /// What a rate byte of 0 in the range limits descriptor states, which is reserved.
     pub range_limit_zero_rate: RangeLimitZeroRate,
+    /// What a maximum pixel clock byte of 0 in the range limits descriptor states, which is
+    /// reserved.
+    pub range_limit_zero_pixel_clock: RangeLimitZeroPixelClock,
 }
 
 impl DecodeOptions {
@@ -137,7 +140,18 @@ impl DecodeOptions {
             range_limit_offsets: RangeLimitOffsets::FromEdid14,
             range_limit_lone_min_offset: RangeLimitLoneMinOffset::Ignore,
             range_limit_zero_rate: RangeLimitZeroRate::NotIndicated,
+            range_limit_zero_pixel_clock: RangeLimitZeroPixelClock::NotIndicated,
         }
+    }
+
+    /// Sets what a range limits maximum pixel clock byte of 0 states, returning the updated
+    /// options.
+    pub const fn with_range_limit_zero_pixel_clock(
+        mut self,
+        setting: RangeLimitZeroPixelClock,
+    ) -> Self {
+        self.range_limit_zero_pixel_clock = setting;
+        self
     }
 
     /// Sets what a range limits rate byte of 0 states, returning the updated options.
@@ -857,6 +871,30 @@ pub enum RangeLimitZeroRate {
     /// formula, as libdisplay-info drops it up to EDID 1.4 (`548330bca9bd`,
     /// `edid.c:544`–`:548`, `:1081`–`:1083`).
     DropDescriptor,
+}
+
+/// What a maximum pixel clock byte of 0 in the Display Range Limits descriptor states.
+///
+/// VESA E-EDID A.2 reserves 00h (§3.10.3.3, Table 3.26).
+///
+/// A setting. A byte of 0 that it does not give as a maximum is reported as
+/// [`EdidWarning::RangeLimitZeroPixelClock`][crate::EdidWarning::RangeLimitZeroPixelClock].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitZeroPixelClock {
+    /// No maximum: `max_pixel_clock_mhz` is `None`, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:3697`–`:3698`), edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:772`–`:779`), NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:3111`–`:3114`) and
+    /// libdisplay-info (`548330bca9bd`, `include/libdisplay-info/edid.h:595`) read it.
+    #[default]
+    NotIndicated,
+    /// The byte as a maximum: `Some(0)`, which no mode meets, as ST's driver holds a mode to
+    /// it (`fb30ac72c9e5`,
+    /// `G6/src/stgfb-modules-15.2.5.32.14.12.4_p3/linux/kernel/drivers/stm/hdmi/hdmitx/hdmitxkthread.c:469`–`:473`)
+    /// and Xilinx stores it (`5aebf0defbcc`,
+    /// `XilinxProcessorIPLib/drivers/video_common/src/xvidc_parse_edid.c:548`–`:549`).
+    AsWritten,
 }
 
 /// What the aspect code 8 of a DisplayID Type VII timing, and of a CTA video timing block's,

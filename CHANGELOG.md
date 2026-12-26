@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Some(0)`, or `Some(255)` with its offset flag;
   `DecodeOptions::with_range_limit_zero_rate(RangeLimitZeroRate::AsWritten)` reads it as a
   rate again.
+- A range limits maximum pixel clock byte of 0, which is reserved, is read as no value:
+  `max_pixel_clock_mhz` is `None` for it, where it was `Some(0)`;
+  `DecodeOptions::with_range_limit_zero_pixel_clock(RangeLimitZeroPixelClock::AsWritten)`
+  restores that.
 
 ### Added
 
@@ -52,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and by choice for a minimum; `AsWritten`, the byte as a rate; `DropDescriptor`, as
   libdisplay-info.
 - `EdidWarning::RangeLimitZeroRate`: a rate byte of 0 that is not given as a rate.
+- `DecodeOptions::range_limit_zero_pixel_clock` (`RangeLimitZeroPixelClock`): what a maximum
+  pixel clock byte of 0 states. `NotIndicated` (the default), as Linux DRM, edid-decode,
+  NVIDIA and libdisplay-info; `AsWritten`, a maximum of 0.
+- `EdidWarning::RangeLimitZeroPixelClock`: such a byte, not given as a maximum.
 
 ### Internal
 
