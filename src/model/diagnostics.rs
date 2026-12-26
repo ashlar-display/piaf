@@ -480,6 +480,16 @@ pub enum EdidWarning {
         /// The code's position in the descriptor, 0–3.
         index: u8,
     },
+
+    /// An HDR Static Metadata Data Block states a minimum luminance and no maximum (a
+    /// maximum byte of 0). The minimum is a fraction of the maximum, so
+    /// `HdrStaticMetadata::min_luminance` is `None`.
+    ///
+    /// libdisplay-info (`548330bca9bd`, `cta.c:1337`–`:1339`) reports a failure here, and
+    /// also for a minimum byte of 0, where piaf drops nothing and reports nothing. Never
+    /// reported under `HdrLuminanceZero::ByFormula`, which reads the maximum as 50 cd/m².
+    #[error("HDR static metadata has a minimum luminance and no maximum; no minimum decoded")]
+    HdrMinLuminanceWithoutMax,
 }
 
 /// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its

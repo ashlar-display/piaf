@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- A luminance byte of 0 in the HDR Static Metadata Data Block is read as no value:
+  `HdrStaticMetadata`'s `max_luminance`, `max_fall` and `min_luminance` are `None` for it,
+  and there is no `min_luminance` without a `max_luminance`. A maximum or frame average of 0
+  was `Some(50.0)`, the formula's value, with the minimum worked from a maximum of 50, and a
+  minimum byte of 0 was `Some(0.0)`;
+  `DecodeOptions::with_hdr_luminance_zero(HdrLuminanceZero::ByFormula)` restores that.
+
+### Added
+
+- `DecodeOptions::hdr_luminance_zero` (`HdrLuminanceZero`): what a luminance byte of 0
+  states. `NotIndicated` (the default), as libdisplay-info, GStreamer and NVIDIA read a
+  maximum and frame average of 0, and by choice for a minimum of 0; `ByFormula`, as
+  edid-decode reads them.
+- `EdidWarning::HdrMinLuminanceWithoutMax`: under `NotIndicated`, a minimum luminance byte
+  above 0 with a maximum byte of 0, so no `min_luminance` is decoded.
+
 ### Internal
 
 - Fuzzing runs the shared workflow in `ashlar-display/.github`, which also opens a weekly

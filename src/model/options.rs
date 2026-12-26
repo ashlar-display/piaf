@@ -10,7 +10,8 @@ pub use display_types::{
 /// the reading EDIDs follow in practice and warns where the readings give different
 /// results; set to `Fixed(reading)`, piaf applies that reading, records it where the output
 /// has room for it, and does not warn. A *setting* field chooses between behaviours that
-/// are all legitimate; piaf applies it and never warns, because nothing is assumed.
+/// are all legitimate; piaf applies it and never warns for its own sake, because nothing is
+/// assumed.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DecodeOptions {
@@ -85,6 +86,8 @@ pub struct DecodeOptions {
     pub y420_vdb_native_svd: Y420VdbNativeSvd,
     /// Whether a 00h byte in a Video Data Block takes a position among the SVDs.
     pub svd_zero_byte: SvdZeroByte,
+    /// What a luminance byte of 0 in the HDR static metadata block states.
+    pub hdr_luminance_zero: HdrLuminanceZero,
 }
 
 impl DecodeOptions {
@@ -124,7 +127,14 @@ impl DecodeOptions {
             svd_zero_byte: SvdZeroByte::KeepsPosition,
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
+            hdr_luminance_zero: HdrLuminanceZero::NotIndicated,
         }
+    }
+
+    /// Sets what an HDR luminance byte of 0 states, returning the updated options.
+    pub const fn with_hdr_luminance_zero(mut self, setting: HdrLuminanceZero) -> Self {
+        self.hdr_luminance_zero = setting;
+        self
     }
 
     /// Sets which bits of the Display Interface content protection byte are read, returning
@@ -684,6 +694,47 @@ pub enum DtdAspectImageSize {
     AsMillimetres,
 }
 
+/// What a luminance byte of 0 in the HDR static metadata block states.
+///
+/// The block has three: the desired content maximum and maximum frame-average luminance,
+/// each `50 × 2^(raw / 32)` cd/m², and the minimum, a fraction of the maximum.
+///
+/// A setting: it never warns for its own sake. Under [`NotIndicated`](Self::NotIndicated), a
+/// minimum byte above 0 with a maximum byte of 0 is reported as
+/// [`EdidWarning::HdrMinLuminanceWithoutMax`](crate::EdidWarning::HdrMinLuminanceWithoutMax).
+///
+/// Some readers match neither value.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HdrLuminanceZero {
+    /// No value: the field is `None`, and there is no minimum without a maximum.
+    ///
+    /// A maximum or frame average of 0 is read as no value by libdisplay-info
+    /// (`548330bca9bd`, `cta.c:1288`–`:1294`, `:1333`–`:1336`;
+    /// `include/libdisplay-info/cta.h:700`–`:703`), GStreamer (`58282b257040`,
+    /// `subprojects/gst-plugins-bad/sys/kms/gstkmsedid.c:72`–`:75`) and NVIDIA
+    /// open-gpu-kernel-modules (`a4b95f6a2db0`,
+    /// `src/nvidia-modeset/src/nvkms-hw-flip.c:2185`–`:2189`, `:2264`, `:2310`); a maximum of 0
+    /// also by Amlogic (`44c281f03228`, `drivers/media/enhancement/amdolby_vision/amdv.c:8935`),
+    /// and a frame average of 0 by Qualcomm (`d152ec623891`,
+    /// `drivers/video/fbdev/msm/mdss_hdmi_tx.c:2468`).
+    ///
+    /// The minimum is read only under a maximum by libdisplay-info (`cta.c:1337`–`:1342`),
+    /// NVIDIA (`nvkms-hw-flip.c:2311`–`:2316`) and Amlogic (`amdv.c:8935`–`:8948`).
+    ///
+    /// A minimum byte of 0 under a maximum is `None` by choice: libdisplay-info gives it 0
+    /// (`cta.c:1299`–`:1300`), which its header calls unset (`cta.h:704`–`:705`).
+    #[default]
+    NotIndicated,
+    /// A code like any other: a maximum or frame average of 0 is 50 cd/m², and a minimum is
+    /// worked from the maximum, a byte of 0 giving 0 cd/m². edid-decode (v4l-utils
+    /// `d2e89246cefc`, `utils/edid-decode/parse-cta-block.cpp:2516`–`:2526`) reads the
+    /// three fields so; SDL (`4bfd37513cc0`, `src/video/x11/edid-parse.c:524`–`:528`) the
+    /// maximum and the frame average, and Linux (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:5472`, `:5491`–`:5493`) the frame average.
+    ByFormula,
+}
+
 /// What the aspect code 8 of a DisplayID Type VII timing, and of a CTA video timing block's,
 /// means.
 ///
@@ -1189,6 +1240,7 @@ mod tests {
             TypeViiAspectCode8::Calculate
         );
         assert_eq!(options.dtd_aspect_image_size, DtdAspectImageSize::AsAspect);
+        assert_eq!(options.hdr_luminance_zero, HdrLuminanceZero::NotIndicated);
     }
 
     #[test]
@@ -1215,7 +1267,9 @@ mod tests {
             .with_standard_256_pixels(Standard256Pixels::Skip)
             .with_standard_ascii_spaces(StandardAsciiSpaces::Unused)
             .with_standard_aspect_00(StandardAspect00::SixteenTen)
-            .with_standard_dmt_match(StandardDmtMatch::SizeAndRateNormalFirst);
+            .with_standard_dmt_match(StandardDmtMatch::SizeAndRateNormalFirst)
+            .with_hdr_luminance_zero(HdrLuminanceZero::ByFormula);
+        assert_eq!(options.hdr_luminance_zero, HdrLuminanceZero::ByFormula);
         assert_eq!(
             options.dtd_interlace_policy,
             DtdInterlacePolicy::Fixed(DtdInterlaceReading::FieldLinesAtCeaSizes)

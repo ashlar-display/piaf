@@ -200,8 +200,8 @@ the descriptor has no borders (Linux reads none, `hw/xfree86/modes/xf86EdidModes
 the X server it shares the conversion with); `InterlacedHalfLineDropped` reports an odd
 value, `InterlacedFrameLineDtdHasBorders` the borders.
 
-**Settings.** Twenty-seven options choose between behaviours that are all legitimate; they never
-warn.
+**Settings.** Thirty options choose between behaviours that are all legitimate; they never
+warn for their own sake.
 
 | Option | Default | Other |
 |---|---|---|
@@ -234,6 +234,7 @@ warn.
 | `svd_221_to_235` | `AsByte`: a Short Video Descriptor byte from 221 to 235 is that VIC, which names no timing (Linux, NVIDIA, libdisplay-info, edid-decode) | `LowSevenBits`: VICs 93–107, as Qualcomm's msm8998 driver reads them |
 | `y420_vdb_native_svd` | `Read`: bytes 129–192 of a YCbCr 4:2:0 Video Data Block are VICs 1–64 (Linux, NVIDIA, libdisplay-info) | `Invalid`: no timing, as HiSilicon's driver reads them |
 | `svd_zero_byte` | `KeepsPosition`: a 00h byte in a Video Data Block takes a position, which the Capability Map's bits count (Linux, NVIDIA, edid-decode) | `Skipped`: it takes none, as HiSilicon's driver has it |
+| `hdr_luminance_zero` | `NotIndicated`: a byte of 0 in the HDR static metadata block's maximum, frame-average or minimum luminance is `None`, and there is no minimum without a maximum, a minimum byte left so being reported as `EdidWarning::HdrMinLuminanceWithoutMax` (libdisplay-info; GStreamer and NVIDIA for the maximum and frame average; for a minimum byte of 0 it is chosen) | `ByFormula`: a maximum or frame average of 0 is 50 cd/m² and the minimum is worked from the maximum, as edid-decode reads them |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no
