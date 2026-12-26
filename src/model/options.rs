@@ -97,6 +97,8 @@ pub struct DecodeOptions {
     /// What a maximum pixel clock byte of 0 in the range limits descriptor states, which is
     /// reserved.
     pub range_limit_zero_pixel_clock: RangeLimitZeroPixelClock,
+    /// What a range limits minimum rate above its maximum does.
+    pub range_limit_inverted_range: RangeLimitInvertedRange,
 }
 
 impl DecodeOptions {
@@ -141,7 +143,18 @@ impl DecodeOptions {
             range_limit_lone_min_offset: RangeLimitLoneMinOffset::Ignore,
             range_limit_zero_rate: RangeLimitZeroRate::NotIndicated,
             range_limit_zero_pixel_clock: RangeLimitZeroPixelClock::NotIndicated,
+            range_limit_inverted_range: RangeLimitInvertedRange::AsWritten,
         }
+    }
+
+    /// Sets what a range limits minimum rate above its maximum does, returning the updated
+    /// options.
+    pub const fn with_range_limit_inverted_range(
+        mut self,
+        setting: RangeLimitInvertedRange,
+    ) -> Self {
+        self.range_limit_inverted_range = setting;
+        self
     }
 
     /// Sets what a range limits maximum pixel clock byte of 0 states, returning the updated
@@ -895,6 +908,31 @@ pub enum RangeLimitZeroPixelClock {
     /// and Xilinx stores it (`5aebf0defbcc`,
     /// `XilinxProcessorIPLib/drivers/video_common/src/xvidc_parse_edid.c:548`–`:549`).
     AsWritten,
+}
+
+/// What a minimum rate above its maximum, vertical or horizontal, does in the Display Range
+/// Limits descriptor.
+///
+/// VESA E-EDID A.2 requires a minimum at or below its maximum (§3.10.3.3). The two are
+/// compared as decoded, with the offsets that are applied added and a byte of 0 counted only
+/// where [`RangeLimitZeroRate`] gives it as a rate.
+///
+/// A setting. An inverted range is reported under either value, as
+/// [`EdidWarning::RangeLimitMinAboveMax`][crate::EdidWarning::RangeLimitMinAboveMax].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitInvertedRange {
+    /// Both ends are given as they stand, as Linux DRM (`4dce97c6c265`,
+    /// `drivers/gpu/drm/drm_edid.c:6711`–`:6718`), NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:709`–`:712`), the X server
+    /// (`3e446104fe60`, `hw/xfree86/ddc/interpret_edid.c:668`–`:671`) and edid-decode
+    /// (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:747`–`:752`) hand
+    /// them on. What to do with such a range is the consumer's.
+    #[default]
+    AsWritten,
+    /// The whole descriptor is dropped, its rates, maximum pixel clock and timing formula, as
+    /// libdisplay-info drops it (`548330bca9bd`, `edid.c:555`–`:562`, `:1081`–`:1083`).
+    DropDescriptor,
 }
 
 /// What the aspect code 8 of a DisplayID Type VII timing, and of a CTA video timing block's,

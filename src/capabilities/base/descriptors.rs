@@ -10,7 +10,8 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::MonitorString;
 use crate::model::options::{
     Cvt3ByteCodes, Cvt3ByteUnused, DecodeEnv, DecodeOptions, EstablishedIiiVersion,
-    RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroPixelClock, RangeLimitZeroRate,
+    RangeLimitInvertedRange, RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroPixelClock,
+    RangeLimitZeroRate,
 };
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
@@ -234,29 +235,14 @@ pub(super) fn decode_descriptors_meta(
 
         // Monitor Range Limits: tag 0xFD. Each applied offset flag adds 255 to its rate.
         if is_display_descriptor(descriptor, TAG_RANGE_LIMITS) {
-            let Some(offsets) = applied_range_offsets(base, descriptor, options) else {
+            let Some([min_v, max_v, min_h, max_h]) = decoded_range_rates(base, descriptor, options)
+            else {
                 continue; // the options drop this descriptor
             };
-            let zero = options.range_limit_zero_rate;
-            if zero == RangeLimitZeroRate::DropDescriptor && has_zero_rate(descriptor) {
-                continue;
-            }
-            let rate = |byte: usize, flag: u8| {
-                if descriptor[byte] == 0 && zero == RangeLimitZeroRate::NotIndicated {
-                    return None;
-                }
-                let offset = if offsets & flag != 0 {
-                    RANGE_RATE_OFFSET
-                } else {
-                    0
-                };
-                Some(u16::from(descriptor[byte]) + offset)
-            };
-
-            caps.min_v_rate = rate(RANGE_MIN_V_RATE, RANGE_MIN_V_OFFSET);
-            caps.max_v_rate = rate(RANGE_MAX_V_RATE, RANGE_MAX_V_OFFSET);
-            caps.min_h_rate_khz = rate(RANGE_MIN_H_RATE, RANGE_MIN_H_OFFSET);
-            caps.max_h_rate_khz = rate(RANGE_MAX_H_RATE, RANGE_MAX_H_OFFSET);
+            caps.min_v_rate = min_v;
+            caps.max_v_rate = max_v;
+            caps.min_h_rate_khz = min_h;
+            caps.max_h_rate_khz = max_h;
             let clock = descriptor[RANGE_MAX_PIXEL_CLOCK];
             let given = clock != 0
                 || options.range_limit_zero_pixel_clock == RangeLimitZeroPixelClock::AsWritten;
@@ -309,9 +295,54 @@ fn has_zero_rate(descriptor: &[u8]) -> bool {
     descriptor[RANGE_MIN_V_RATE..=RANGE_MAX_H_RATE].contains(&0)
 }
 
-/// Reports what the base block's range limits set and the options do not take as written:
-/// offset flags in an EDID older than 1.4, a minimum's flag without its maximum's, and a
-/// rate or maximum pixel clock byte of 0.
+/// The four rates of a range limits `descriptor`, minimum and maximum vertical then
+/// horizontal, with the offset flags in `offsets` added and a byte of 0 as `zero` reads it.
+fn range_limit_rates(descriptor: &[u8], offsets: u8, zero: RangeLimitZeroRate) -> [Option<u16>; 4] {
+    [
+        (RANGE_MIN_V_RATE, RANGE_MIN_V_OFFSET),
+        (RANGE_MAX_V_RATE, RANGE_MAX_V_OFFSET),
+        (RANGE_MIN_H_RATE, RANGE_MIN_H_OFFSET),
+        (RANGE_MAX_H_RATE, RANGE_MAX_H_OFFSET),
+    ]
+    .map(|(byte, flag)| {
+        let given = descriptor[byte] != 0 || zero == RangeLimitZeroRate::AsWritten;
+        let offset = if offsets & flag != 0 {
+            RANGE_RATE_OFFSET
+        } else {
+            0
+        };
+        given.then(|| u16::from(descriptor[byte]) + offset)
+    })
+}
+
+/// Whether a minimum of `rates`, as [`range_limit_rates`] orders them, is above its maximum.
+fn has_inverted_range([min_v, max_v, min_h, max_h]: [Option<u16>; 4]) -> bool {
+    let inverted = |min: Option<u16>, max| min.zip(max).is_some_and(|(min, max)| min > max);
+    inverted(min_v, max_v) || inverted(min_h, max_h)
+}
+
+/// The rates `options` decode from a range limits `descriptor` in `base`, or `None` where
+/// they drop the descriptor.
+fn decoded_range_rates(
+    base: &[u8; 128],
+    descriptor: &[u8],
+    options: &DecodeOptions,
+) -> Option<[Option<u16>; 4]> {
+    let offsets = applied_range_offsets(base, descriptor, options)?;
+    let zero = options.range_limit_zero_rate;
+    if zero == RangeLimitZeroRate::DropDescriptor && has_zero_rate(descriptor) {
+        return None;
+    }
+    let rates = range_limit_rates(descriptor, offsets, zero);
+    let drop_inverted =
+        options.range_limit_inverted_range == RangeLimitInvertedRange::DropDescriptor;
+    (!(drop_inverted && has_inverted_range(rates))).then_some(rates)
+}
+
+/// Reports what is wrong in the base block's range limits: offset flags in an EDID older than
+/// 1.4 and a minimum's flag without its maximum's where they are not applied, a rate or
+/// maximum pixel clock byte of 0 that is not given as written, and a minimum above its
+/// maximum.
 pub(super) fn range_limit_warnings(
     base: &[u8; 128],
     options: &DecodeOptions,
@@ -343,6 +374,13 @@ pub(super) fn range_limit_warnings(
             && options.range_limit_zero_pixel_clock != RangeLimitZeroPixelClock::AsWritten
         {
             warn(EdidWarning::RangeLimitZeroPixelClock);
+        }
+        // Under either setting of the inverted range, the dropping one included.
+        if applied_range_offsets(base, descriptor, options).is_some_and(|offsets| {
+            let zero = options.range_limit_zero_rate;
+            has_inverted_range(range_limit_rates(descriptor, offsets, zero))
+        }) {
+            warn(EdidWarning::RangeLimitMinAboveMax);
         }
     }
 }
@@ -1088,7 +1126,8 @@ mod tests {
     #[test]
     fn test_range_limit_lone_min_offset() {
         use crate::model::diagnostics::EdidWarning::{
-            self, RangeLimitMinOffsetWithoutMax as LoneMin, RangeLimitOffsetsBeforeEdid14 as TooOld,
+            self, RangeLimitMinAboveMax as Inverted, RangeLimitMinOffsetWithoutMax as LoneMin,
+            RangeLimitOffsetsBeforeEdid14 as TooOld,
         };
         use crate::model::options::DecodeOptions;
         use crate::model::options::RangeLimitLoneMinOffset::{Apply, DropDescriptor, Ignore};
@@ -1119,7 +1158,15 @@ mod tests {
                 Some([265, 275, 30, 40]),
                 &[LoneMin],
             ),
-            (FromEdid14, Apply, 4, 0x05, Some([265, 20, 285, 40]), &[]),
+            // Applying both gives inverted ranges, which is reported.
+            (
+                FromEdid14,
+                Apply,
+                4,
+                0x05,
+                Some([265, 20, 285, 40]),
+                &[Inverted],
+            ),
             (FromEdid14, DropDescriptor, 4, 0x01, None, &[LoneMin]),
             (FromEdid14, DropDescriptor, 4, 0x04, None, &[LoneMin]),
             // A maximum's flag alone, and both flags, are defined.
@@ -1164,11 +1211,83 @@ mod tests {
         }
     }
 
+    /// A minimum above its maximum, vertical or horizontal, as decoded: offsets added, and a
+    /// byte of 0 counted only where it is a rate.
+    #[test]
+    fn test_range_limit_inverted_range() {
+        use crate::model::diagnostics::EdidWarning::{self, RangeLimitMinAboveMax as Inverted};
+        use crate::model::options::DecodeOptions;
+        use crate::model::options::RangeLimitInvertedRange::{
+            self, AsWritten as Keep, DropDescriptor,
+        };
+        use crate::model::options::RangeLimitZeroRate::{self, AsWritten, NotIndicated};
+
+        // An EDID 1.4 descriptor with these rates and offset flags: the rates decoded, or
+        // `None` if the descriptor was dropped, and the warnings.
+        let decode = |inverted: RangeLimitInvertedRange,
+                      zero: RangeLimitZeroRate,
+                      bytes: [u8; 4],
+                      flags: u8| {
+            let mut base = [0u8; 128];
+            base[18] = 1;
+            base[19] = 4;
+            base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, flags]);
+            base[0x3B..0x3F].copy_from_slice(&bytes);
+            base[0x3F..0x41].copy_from_slice(&[60, 0x01]);
+            let options = DecodeOptions::new()
+                .with_range_limit_inverted_range(inverted)
+                .with_range_limit_zero_rate(zero);
+            let mut caps = DisplayCapabilities::default();
+            super::decode_descriptors_meta(&base, &mut caps, &options);
+            let mut warnings: alloc::vec::Vec<EdidWarning> = alloc::vec::Vec::new();
+            super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
+            let rates = caps.max_pixel_clock_mhz.map(|_| {
+                [
+                    caps.min_v_rate,
+                    caps.max_v_rate,
+                    caps.min_h_rate_khz,
+                    caps.max_h_rate_khz,
+                ]
+            });
+            (rates, warnings)
+        };
+        let some = |rates: [u16; 4]| Some(rates.map(Some));
+
+        // Vertical and horizontal, each alone. Equal ends are a range.
+        for bytes in [[61, 60, 30, 80], [50, 75, 81, 80]] {
+            let (rates, warnings) = decode(Keep, NotIndicated, bytes, 0x00);
+            assert_eq!(rates, some(bytes.map(u16::from)), "{bytes:?}");
+            assert_eq!(warnings, [Inverted], "{bytes:?}");
+
+            let (rates, warnings) = decode(DropDescriptor, NotIndicated, bytes, 0x00);
+            assert_eq!(rates, None, "{bytes:?}");
+            assert_eq!(warnings, [Inverted], "{bytes:?}");
+        }
+        let (rates, warnings) = decode(DropDescriptor, NotIndicated, [60, 60, 80, 80], 0x00);
+        assert_eq!(rates, some([60, 60, 80, 80]));
+        assert_eq!(warnings, []);
+
+        // The offsets count: 100 Hz above 30 Hz + 255 is a range.
+        let (rates, warnings) = decode(DropDescriptor, NotIndicated, [100, 30, 30, 80], 0x02);
+        assert_eq!(rates, some([100, 285, 30, 80]));
+        assert_eq!(warnings, []);
+
+        // A maximum of 0 is below the minimum only where it is a rate.
+        let (rates, warnings) = decode(DropDescriptor, NotIndicated, [50, 0, 30, 80], 0x00);
+        assert_eq!(rates, Some([Some(50), None, Some(30), Some(80)]));
+        assert_eq!(warnings, [EdidWarning::RangeLimitZeroRate]);
+        let (rates, warnings) = decode(Keep, AsWritten, [50, 0, 30, 80], 0x00);
+        assert_eq!(rates, some([50, 0, 30, 80]));
+        assert_eq!(warnings, [Inverted]);
+    }
+
     /// What each setting does with a rate byte of 0, in each of the four rates, with its
     /// offset flag and without, and that nothing happens without one.
     #[test]
     fn test_range_limit_zero_rate() {
-        use crate::model::diagnostics::EdidWarning::RangeLimitZeroRate as ZeroRate;
+        use crate::model::diagnostics::EdidWarning::{
+            RangeLimitMinAboveMax as Inverted, RangeLimitZeroRate as ZeroRate,
+        };
         use crate::model::options::DecodeOptions;
         use crate::model::options::RangeLimitZeroRate::{
             self, AsWritten, DropDescriptor, NotIndicated,
@@ -1215,7 +1334,9 @@ mod tests {
 
                 let (caps, warnings) = decode(AsWritten, bytes, flags, 60);
                 assert_eq!(rates(&caps), written, "{case}");
-                assert_eq!(warnings, [], "{case}");
+                // A maximum of 0 taken as a rate (255 with its offset) is below its minimum.
+                let inverted: &[_] = if zero % 2 == 1 { &[Inverted] } else { &[] };
+                assert_eq!(warnings, inverted, "{case}");
 
                 let (caps, warnings) = decode(DropDescriptor, bytes, flags, 60);
                 assert_eq!(rates(&caps), [None; 4], "{case}");

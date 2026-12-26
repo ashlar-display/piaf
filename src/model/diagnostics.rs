@@ -523,6 +523,15 @@ pub enum EdidWarning {
     /// gives the byte as a maximum.
     #[error("range limits maximum pixel clock of 0, which is reserved")]
     RangeLimitZeroPixelClock,
+    /// A range limits descriptor has a minimum rate above its maximum, vertical or
+    /// horizontal, as decoded. Both are given as they stand, or under
+    /// `RangeLimitInvertedRange::DropDescriptor` nothing is decoded from the descriptor.
+    ///
+    /// edid-decode (v4l-utils `d2e89246cefc`, `utils/edid-decode/parse-base-block.cpp:747`–
+    /// `:752`) and libdisplay-info (`548330bca9bd`, `edid.c:555`–`:562`) report a failure
+    /// here.
+    #[error("range limits minimum rate above its maximum")]
+    RangeLimitMinAboveMax,
 }
 
 /// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its

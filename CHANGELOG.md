@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pixel clock byte of 0 states. `NotIndicated` (the default), as Linux DRM, edid-decode,
   NVIDIA and libdisplay-info; `AsWritten`, a maximum of 0.
 - `EdidWarning::RangeLimitZeroPixelClock`: such a byte, not given as a maximum.
+- `EdidWarning::RangeLimitMinAboveMax`: a range limits minimum rate above its maximum. Both
+  are still given as they stand.
+- `DecodeOptions::range_limit_inverted_range` (`RangeLimitInvertedRange`): what such a range
+  does. `AsWritten` (the default), as Linux DRM, NVIDIA, the X server and edid-decode;
+  `DropDescriptor`, as libdisplay-info.
 
 ### Internal
 
