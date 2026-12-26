@@ -235,6 +235,7 @@ warn for their own sake.
 | `y420_vdb_native_svd` | `Read`: bytes 129–192 of a YCbCr 4:2:0 Video Data Block are VICs 1–64 (Linux, NVIDIA, libdisplay-info) | `Invalid`: no timing, as HiSilicon's driver reads them |
 | `svd_zero_byte` | `KeepsPosition`: a 00h byte in a Video Data Block takes a position, which the Capability Map's bits count (Linux, NVIDIA, edid-decode) | `Skipped`: it takes none, as HiSilicon's driver has it |
 | `hdr_luminance_zero` | `NotIndicated`: a byte of 0 in the HDR static metadata block's maximum, frame-average or minimum luminance is `None`, and there is no minimum without a maximum, a minimum byte left so being reported as `EdidWarning::HdrMinLuminanceWithoutMax` (libdisplay-info; GStreamer and NVIDIA for the maximum and frame average; for a minimum byte of 0 it is chosen) | `ByFormula`: a maximum or frame average of 0 is 50 cd/m² and the minimum is worked from the maximum, as edid-decode reads them |
+| `range_limit_offsets` | `FromEdid14`: the range limits descriptor's rate offset flags add 255 from EDID 1.4, which defines them (E-EDID A.2 §3.10.3.3); flags left unapplied below it are reported as `EdidWarning::RangeLimitOffsetsBeforeEdid14` (Linux DRM, edid-decode, NVIDIA, libdisplay-info) | `AnyVersion`: in every version, as the X server applies them; `Never`: in none, as fbdev, ST's driver and Xilinx read the rates |
 
 **VIC 39.** The timing of VIC 39 (1080i50 with 1250 lines: 1920 × 540 per field, 72.00 MHz,
 384 blanking pixels, front porch 32, sync 168, 85 blanking lines, front porch 23, sync 5, no

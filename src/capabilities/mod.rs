@@ -1105,6 +1105,38 @@ mod static_tests {
         assert!(caps.iter_modes().map(|m| m.source).eq(expected));
     }
 
+    /// The range limits offset setting and its warning reach the static pipeline, which
+    /// decodes the base block by another path without `alloc`.
+    #[test]
+    fn static_pipeline_applies_the_range_limit_offset_setting() {
+        use crate::model::options::RangeLimitOffsets;
+
+        // EDID 1.3 with a range limits descriptor that sets the maximum vertical offset.
+        let mut bytes = [0u8; 128];
+        bytes[0..8].copy_from_slice(&crate::parser::EDID_HEADER);
+        bytes[18..20].copy_from_slice(&[1, 3]);
+        bytes[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, 0x02]);
+        bytes[0x3B..0x3F].copy_from_slice(&[50, 75, 30, 80]);
+        let sum = bytes[..127].iter().fold(0u8, |a, &b| a.wrapping_add(b));
+        bytes[127] = 0u8.wrapping_sub(sum);
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let warning = EdidWarning::RangeLimitOffsetsBeforeEdid14;
+
+        for (setting, max_v_rate, warned) in [
+            (RangeLimitOffsets::FromEdid14, 75, true),
+            (RangeLimitOffsets::AnyVersion, 330, false),
+        ] {
+            let caps = capabilities_from_edid_static_with_options::<8, _, _>(
+                &parsed,
+                &[],
+                DecodeOptions::new().with_range_limit_offsets(setting),
+                &ListOrder,
+            );
+            assert_eq!(caps.max_v_rate, Some(max_v_rate), "{setting:?}");
+            assert_eq!(caps.warnings().contains(&warning), warned, "{setting:?}");
+        }
+    }
+
     #[test]
     fn test_static_pipeline_keeps_parse_warnings_first() {
         let bytes = edid_with_unknown_extensions();

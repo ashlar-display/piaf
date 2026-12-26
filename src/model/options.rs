@@ -88,6 +88,8 @@ pub struct DecodeOptions {
     pub svd_zero_byte: SvdZeroByte,
     /// What a luminance byte of 0 in the HDR static metadata block states.
     pub hdr_luminance_zero: HdrLuminanceZero,
+    /// From which EDID version the range limits descriptor's rate offset flags are applied.
+    pub range_limit_offsets: RangeLimitOffsets,
 }
 
 impl DecodeOptions {
@@ -128,7 +130,15 @@ impl DecodeOptions {
             stereo_reserved_code_type: StereoReservedCodeType::Keep,
             stereo_blocks: StereoBlocks::Every,
             hdr_luminance_zero: HdrLuminanceZero::NotIndicated,
+            range_limit_offsets: RangeLimitOffsets::FromEdid14,
         }
+    }
+
+    /// Sets from which EDID version the range limits rate offsets are applied, returning the
+    /// updated options.
+    pub const fn with_range_limit_offsets(mut self, setting: RangeLimitOffsets) -> Self {
+        self.range_limit_offsets = setting;
+        self
     }
 
     /// Sets what an HDR luminance byte of 0 states, returning the updated options.
@@ -733,6 +743,36 @@ pub enum HdrLuminanceZero {
     /// maximum and the frame average, and Linux (`4dce97c6c265`,
     /// `drivers/gpu/drm/drm_edid.c:5472`, `:5491`–`:5493`) the frame average.
     ByFormula,
+}
+
+/// From which EDID version the rate offset flags of the Display Range Limits descriptor
+/// (byte 4 of tag `0xFD`) are applied. A flag that is applied adds 255 Hz or kHz to its rate.
+///
+/// VESA E-EDID A.2 lists the offsets among Release A, Revision 2's additions, the release
+/// that defines EDID 1.4 (§3.10.3.3, Table 3.26).
+///
+/// A setting. Flags left unapplied below EDID 1.4 are reported as
+/// [`EdidWarning::RangeLimitOffsetsBeforeEdid14`][crate::EdidWarning::RangeLimitOffsetsBeforeEdid14].
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RangeLimitOffsets {
+    /// From EDID 1.4, as Linux DRM (`4dce97c6c265`, `drivers/gpu/drm/drm_edid.c:3665`–`:3687`,
+    /// `:6714`), edid-decode (v4l-utils `d2e89246cefc`,
+    /// `utils/edid-decode/parse-base-block.cpp:694`), NVIDIA open-gpu-kernel-modules
+    /// (`a4b95f6a2db0`, `src/common/modeset/timing/nvt_edid.c:718`) and libdisplay-info
+    /// (`548330bca9bd`, `edid.c:519`) read them.
+    #[default]
+    FromEdid14,
+    /// In every EDID version, as the X server (`3e446104fe60`,
+    /// `hw/xfree86/ddc/edid.h:251`–`:262`) reads them.
+    AnyVersion,
+    /// In no version, as fbdev (Linux `4dce97c6c265`,
+    /// `drivers/video/fbdev/edid.h:127`–`:130`), ST's stmfb (`fb30ac72c9e5`,
+    /// `G6/src/stgfb-modules-15.2.5.32.14.12.4_p3/linux/kernel/drivers/stm/hdmi/hdmiedid.c:178`–`:181`)
+    /// and Xilinx (`5aebf0defbcc`,
+    /// `XilinxProcessorIPLib/drivers/video_common/src/xvidc_parse_edid.c:546`–`:547`) read the
+    /// rates.
+    Never,
 }
 
 /// What the aspect code 8 of a DisplayID Type VII timing, and of a CTA video timing block's,

@@ -10,6 +10,7 @@ use crate::model::diagnostics::EdidWarning;
 use crate::model::manufacture::MonitorString;
 use crate::model::options::{
     Cvt3ByteCodes, Cvt3ByteUnused, DecodeEnv, DecodeOptions, EstablishedIiiVersion,
+    RangeLimitOffsets,
 };
 use crate::model::timing::{
     CvtAspectRatio, CvtAspectRatios, CvtScaling, CvtSupportParams, GtfSecondaryParams,
@@ -93,6 +94,25 @@ const TAG_ALPHANUMERIC_STRING: u8 = 0xFE;
 /// The Display Range Limits descriptor's tag (VESA E-EDID A.2 §3.10.3.3).
 const TAG_RANGE_LIMITS: u8 = 0xFD;
 
+/// The Display Range Limits rate offset flags, byte 4 (VESA E-EDID A.2 Table 3.26).
+const RANGE_MIN_V_OFFSET: u8 = 0x01;
+const RANGE_MAX_V_OFFSET: u8 = 0x02;
+const RANGE_MIN_H_OFFSET: u8 = 0x04;
+const RANGE_MAX_H_OFFSET: u8 = 0x08;
+/// The four flags together, bits 3–0; bits 7–4 are reserved.
+const RANGE_OFFSET_FLAGS: u8 = 0x0F;
+
+/// What an offset flag adds to its rate, in Hz or kHz (VESA E-EDID A.2 Table 3.26).
+const RANGE_RATE_OFFSET: u16 = 255;
+
+/// Where the Display Range Limits values are: the four rates, then the maximum pixel clock
+/// in units of 10 MHz (VESA E-EDID A.2 Table 3.26).
+const RANGE_MIN_V_RATE: usize = 5;
+const RANGE_MAX_V_RATE: usize = 6;
+const RANGE_MIN_H_RATE: usize = 7;
+const RANGE_MAX_H_RATE: usize = 8;
+const RANGE_MAX_PIXEL_CLOCK: usize = 9;
+
 /// The Display Product Name descriptor's tag (VESA E-EDID A.2 §3.10.3.4).
 const TAG_PRODUCT_NAME: u8 = 0xFC;
 
@@ -125,7 +145,11 @@ fn is_versioned_descriptor(descriptor: &[u8], tag: u8, version: u8) -> bool {
 /// and monitor range limits (`0xFD`).
 ///
 /// Mode-producing descriptors (`0xF7`, `0xF8`, `0xFA`) are handled by [`decode_descriptors_modes`].
-pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabilities) {
+pub(super) fn decode_descriptors_meta(
+    base: &[u8; 128],
+    caps: &mut DisplayCapabilities,
+    options: &DecodeOptions,
+) {
     let mut unspecified_slot = 0usize;
     for i in 0..4 {
         let offset = 0x36 + (i * 18);
@@ -206,23 +230,59 @@ pub(super) fn decode_descriptors_meta(base: &[u8; 128], caps: &mut DisplayCapabi
             }
         }
 
-        // Monitor Range Limits: tag 0xFD
-        // Byte 4 holds rate offset flags — bits 1:0 = vert offsets, bits 3:2 = horiz offsets.
-        // When a "max + 255" bit is set, add 255 to the encoded byte value for that field.
-        // When a "min + 255" bit is set, add 255 to the encoded byte value for that field.
+        // Monitor Range Limits: tag 0xFD. Each applied offset flag adds 255 to its rate.
         if is_display_descriptor(descriptor, TAG_RANGE_LIMITS) {
-            let offsets = descriptor[DESCRIPTOR_BYTE_4];
-            let min_v_off: u16 = if offsets & 0x01 != 0 { 255 } else { 0 };
-            let max_v_off: u16 = if offsets & 0x02 != 0 { 255 } else { 0 };
-            let min_h_off: u16 = if offsets & 0x04 != 0 { 255 } else { 0 };
-            let max_h_off: u16 = if offsets & 0x08 != 0 { 255 } else { 0 };
+            let offsets = applied_range_offsets(base, descriptor, options.range_limit_offsets);
+            let rate = |byte: usize, flag: u8| {
+                let offset = if offsets & flag != 0 {
+                    RANGE_RATE_OFFSET
+                } else {
+                    0
+                };
+                u16::from(descriptor[byte]) + offset
+            };
 
-            caps.min_v_rate = Some(descriptor[5] as u16 + min_v_off);
-            caps.max_v_rate = Some(descriptor[6] as u16 + max_v_off);
-            caps.min_h_rate_khz = Some(descriptor[7] as u16 + min_h_off);
-            caps.max_h_rate_khz = Some(descriptor[8] as u16 + max_h_off);
-            caps.max_pixel_clock_mhz = Some((descriptor[9] as u16) * 10);
+            caps.min_v_rate = Some(rate(RANGE_MIN_V_RATE, RANGE_MIN_V_OFFSET));
+            caps.max_v_rate = Some(rate(RANGE_MAX_V_RATE, RANGE_MAX_V_OFFSET));
+            caps.min_h_rate_khz = Some(rate(RANGE_MIN_H_RATE, RANGE_MIN_H_OFFSET));
+            caps.max_h_rate_khz = Some(rate(RANGE_MAX_H_RATE, RANGE_MAX_H_OFFSET));
+            caps.max_pixel_clock_mhz = Some(u16::from(descriptor[RANGE_MAX_PIXEL_CLOCK]) * 10);
             caps.timing_formula = decode_timing_formula(descriptor);
+        }
+    }
+}
+
+/// The rate offset flags of a range limits `descriptor` in `base` that `setting` applies.
+fn applied_range_offsets(base: &[u8; 128], descriptor: &[u8], setting: RangeLimitOffsets) -> u8 {
+    // EDID version (byte 18) and revision (byte 19), compared together.
+    let applied = match setting {
+        RangeLimitOffsets::FromEdid14 => (base[18], base[19]) >= (1, 4),
+        RangeLimitOffsets::AnyVersion => true,
+        RangeLimitOffsets::Never => false,
+    };
+    if applied {
+        descriptor[DESCRIPTOR_BYTE_4] & RANGE_OFFSET_FLAGS
+    } else {
+        0
+    }
+}
+
+/// Reports the base block's range limits offset flags that are set but not applied because
+/// the EDID is older than 1.4.
+pub(super) fn range_limit_warnings(
+    base: &[u8; 128],
+    options: &DecodeOptions,
+    warn: &mut dyn FnMut(EdidWarning),
+) {
+    for i in 0..4 {
+        let offset = 0x36 + (i * 18);
+        let descriptor = &base[offset..offset + 18];
+        if is_display_descriptor(descriptor, TAG_RANGE_LIMITS)
+            && (base[18], base[19]) < (1, 4)
+            && descriptor[DESCRIPTOR_BYTE_4] & RANGE_OFFSET_FLAGS != 0
+            && applied_range_offsets(base, descriptor, options.range_limit_offsets) == 0
+        {
+            warn(EdidWarning::RangeLimitOffsetsBeforeEdid14);
         }
     }
 }
@@ -884,6 +944,8 @@ mod tests {
         use crate::model::timing::TimingFormula;
 
         let mut base = [0u8; 128];
+        base[18] = 1;
+        base[19] = 4; // the offsets are read from EDID 1.4
         // 0xFD descriptor at 0x36
         // Byte 4 = 0x0B = 0b00001011: max_v+255, min_v+255, max_h+255, min_h not offset
         base[0x36..0x3B].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, 0x0B]);
@@ -903,6 +965,61 @@ mod tests {
         assert_eq!(caps.max_h_rate_khz, Some(295));
         assert_eq!(caps.max_pixel_clock_mhz, Some(600));
         assert_eq!(caps.timing_formula, Some(TimingFormula::RangeLimitsOnly));
+    }
+
+    /// Which EDID versions each setting applies the offset flags in, and when flags left
+    /// unapplied are reported.
+    #[test]
+    fn test_range_limit_offsets_by_version_and_setting() {
+        use crate::model::diagnostics::EdidWarning;
+        use crate::model::options::{DecodeOptions, RangeLimitOffsets};
+
+        // [min_v, max_v, min_h, max_h] as stored, and with 255 added to each.
+        let stored = [Some(10), Some(20), Some(30), Some(40)];
+        let offset = [Some(265), Some(275), Some(285), Some(295)];
+        let cases = [
+            (RangeLimitOffsets::FromEdid14, 3, 0x0F, stored, true),
+            (RangeLimitOffsets::FromEdid14, 4, 0x0F, offset, false),
+            (RangeLimitOffsets::AnyVersion, 3, 0x0F, offset, false),
+            (RangeLimitOffsets::AnyVersion, 4, 0x0F, offset, false),
+            (RangeLimitOffsets::Never, 3, 0x0F, stored, true),
+            (RangeLimitOffsets::Never, 4, 0x0F, stored, false),
+            // No flags, or only byte 4's reserved bits: nothing is left unapplied.
+            (RangeLimitOffsets::FromEdid14, 3, 0x00, stored, false),
+            (RangeLimitOffsets::FromEdid14, 3, 0xF0, stored, false),
+        ];
+        for (setting, revision, flags, rates, warned) in cases {
+            let mut base = [0u8; 128];
+            base[18] = 1;
+            base[19] = revision;
+            // In the last of the four descriptor slots.
+            base[0x6C..0x71].copy_from_slice(&[0x00, 0x00, 0x00, 0xFD, flags]);
+            base[0x71..0x75].copy_from_slice(&[10, 20, 30, 40]);
+            let options = DecodeOptions::new().with_range_limit_offsets(setting);
+            let case = alloc::format!("{setting:?}, EDID 1.{revision}, flags {flags:#04x}");
+
+            let mut caps = DisplayCapabilities::default();
+            super::decode_descriptors_meta(&base, &mut caps, &options);
+            assert_eq!(
+                [
+                    caps.min_v_rate,
+                    caps.max_v_rate,
+                    caps.min_h_rate_khz,
+                    caps.max_h_rate_khz
+                ],
+                rates,
+                "{case}"
+            );
+
+            let mut warnings = alloc::vec::Vec::new();
+            super::range_limit_warnings(&base, &options, &mut |w| warnings.push(w));
+            let expected: &[EdidWarning] = if warned {
+                &[EdidWarning::RangeLimitOffsetsBeforeEdid14]
+            } else {
+                &[]
+            };
+            assert_eq!(warnings, expected, "{case}");
+        }
     }
 
     #[test]

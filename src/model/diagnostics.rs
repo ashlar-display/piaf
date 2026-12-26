@@ -490,6 +490,13 @@ pub enum EdidWarning {
     /// reported under `HdrLuminanceZero::ByFormula`, which reads the maximum as 50 cd/m².
     #[error("HDR static metadata has a minimum luminance and no maximum; no minimum decoded")]
     HdrMinLuminanceWithoutMax,
+    /// A range limits descriptor sets rate offset flags (byte 4, bits 3–0) in an EDID older
+    /// than 1.4, which does not define them; the rates are decoded without the offsets.
+    ///
+    /// libdisplay-info (`548330bca9bd`, `edid.c:540`–`:541`) reports a failure here. Never
+    /// reported under `RangeLimitOffsets::AnyVersion`, which applies the flags.
+    #[error("range limits rate offset flags need EDID 1.4; rates decoded without them")]
+    RangeLimitOffsetsBeforeEdid14,
 }
 
 /// The declaration an [`EdidWarning::UnknownTimingCode`] is about, for its message: its

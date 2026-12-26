@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was `Some(50.0)`, the formula's value, with the minimum worked from a maximum of 50, and a
   minimum byte of 0 was `Some(0.0)`;
   `DecodeOptions::with_hdr_luminance_zero(HdrLuminanceZero::ByFormula)` restores that.
+- The range limits descriptor's rate offset flags are applied from EDID 1.4, which defines
+  them. On an older EDID `min_v_rate`, `max_v_rate`, `min_h_rate_khz` and `max_h_rate_khz`
+  are now the bytes as they stand, where a set flag added 255;
+  `DecodeOptions::with_range_limit_offsets(RangeLimitOffsets::AnyVersion)` restores that.
 
 ### Added
 
@@ -24,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   edid-decode reads them.
 - `EdidWarning::HdrMinLuminanceWithoutMax`: under `NotIndicated`, a minimum luminance byte
   above 0 with a maximum byte of 0, so no `min_luminance` is decoded.
+- `DecodeOptions::range_limit_offsets` (`RangeLimitOffsets`): from which EDID version the
+  range limits rate offsets are applied. `FromEdid14` (the default), as Linux DRM,
+  edid-decode, NVIDIA and libdisplay-info; `AnyVersion`, as the X server; `Never`, as fbdev.
+- `EdidWarning::RangeLimitOffsetsBeforeEdid14`: offset flags set below EDID 1.4 and not
+  applied.
 
 ### Internal
 
