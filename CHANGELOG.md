@@ -15,24 +15,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was `Some(50.0)`, the formula's value, with the minimum worked from a maximum of 50, and a
   minimum byte of 0 was `Some(0.0)`;
   `DecodeOptions::with_hdr_luminance_zero(HdrLuminanceZero::ByFormula)` restores that.
-- The range limits descriptor's rate offset flags are applied from EDID 1.4, which defines
-  them. On an older EDID `min_v_rate`, `max_v_rate`, `min_h_rate_khz` and `max_h_rate_khz`
-  are now the bytes as they stand, where a set flag added 255;
-  `DecodeOptions::with_range_limit_offsets(RangeLimitOffsets::AnyVersion)` restores that,
-  except for a minimum's flag without its maximum's (next entry).
-- A range limits minimum rate offset flag without its maximum's, a reserved combination, is
-  not applied: it added 255 to the minimum.
-  `DecodeOptions::with_range_limit_lone_min_offset(RangeLimitLoneMinOffset::Apply)` restores
-  that.
-- A range limits rate byte of 0, which is reserved, is read as no value: `min_v_rate`,
-  `max_v_rate`, `min_h_rate_khz` or `max_h_rate_khz` is `None` for it, where it was
-  `Some(0)`, or `Some(255)` with its offset flag;
-  `DecodeOptions::with_range_limit_zero_rate(RangeLimitZeroRate::AsWritten)` reads it as a
-  rate again.
-- A range limits maximum pixel clock byte of 0, which is reserved, is read as no value:
-  `max_pixel_clock_mhz` is `None` for it, where it was `Some(0)`;
-  `DecodeOptions::with_range_limit_zero_pixel_clock(RangeLimitZeroPixelClock::AsWritten)`
-  restores that.
+- Four cases in the Display Range Limits descriptor, whose bytes piaf passed through, are no
+  longer taken as they stand:
+  - The rate offset flags are applied from EDID 1.4, which defines them. On an older EDID a
+    set flag added 255 to its rate.
+  - A minimum rate offset flag without its maximum's, a reserved combination, is not
+    applied. It added 255 to the minimum.
+  - A rate byte of 0, which is reserved, is `None` in `min_v_rate`, `max_v_rate`,
+    `min_h_rate_khz` or `max_h_rate_khz`. It was `Some(0)`, or `Some(255)` with its offset
+    flag. So one end of a range can now be present without the other: a minimum byte of 0
+    with a maximum of 60 Hz gives `None` and `Some(60)`. A consumer that checks a range only
+    when both ends are present enforces neither there; check each end by itself.
+  - A maximum pixel clock byte of 0, which is reserved, is `None` in `max_pixel_clock_mhz`.
+    It was `Some(0)`.
+
+  The old decoding takes all four settings together:
+  `DecodeOptions::with_range_limit_offsets(RangeLimitOffsets::AnyVersion)`,
+  `with_range_limit_lone_min_offset(RangeLimitLoneMinOffset::Apply)`,
+  `with_range_limit_zero_rate(RangeLimitZeroRate::AsWritten)` and
+  `with_range_limit_zero_pixel_clock(RangeLimitZeroPixelClock::AsWritten)`. Where two cases
+  meet in one descriptor, one setting alone does not restore it.
 
 ### Added
 
