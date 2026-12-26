@@ -105,6 +105,10 @@ const RANGE_OFFSET_FLAGS: u8 = 0x0F;
 /// The two minimum flags, bits 0 and 2. Each direction's maximum flag is the bit above.
 const RANGE_MIN_OFFSET_FLAGS: u8 = 0x05;
 
+/// What E-EDID reserves in the four rate bytes and the maximum pixel clock byte (VESA E-EDID
+/// A.2 Table 3.26).
+const RANGE_RESERVED: u8 = 0x00;
+
 /// The maximum pixel clock byte that some readers take as not given.
 const RANGE_PIXEL_CLOCK_FFH: u8 = 0xFF;
 
@@ -248,7 +252,9 @@ pub(super) fn decode_descriptors_meta(
             caps.max_h_rate_khz = max_h;
             let clock = descriptor[RANGE_MAX_PIXEL_CLOCK];
             let given = match clock {
-                0 => options.range_limit_zero_pixel_clock == RangeLimitZeroPixelClock::AsWritten,
+                RANGE_RESERVED => {
+                    options.range_limit_zero_pixel_clock == RangeLimitZeroPixelClock::AsWritten
+                }
                 RANGE_PIXEL_CLOCK_FFH => {
                     options.range_limit_ff_pixel_clock == RangeLimitFfPixelClock::AsWritten
                 }
@@ -260,11 +266,16 @@ pub(super) fn decode_descriptors_meta(
     }
 }
 
+/// Whether `base` is older than EDID 1.4, which added the range limits rate offset flags:
+/// its version (byte 18) and revision (byte 19), compared together.
+fn predates_edid_1_4(base: &[u8; 128]) -> bool {
+    (base[18], base[19]) < (1, 4)
+}
+
 /// Whether the range limits rate offset flags are read in `base`'s EDID version.
 fn reads_range_offsets(base: &[u8; 128], setting: RangeLimitOffsets) -> bool {
-    // EDID version (byte 18) and revision (byte 19), compared together.
     match setting {
-        RangeLimitOffsets::FromEdid14 => (base[18], base[19]) >= (1, 4),
+        RangeLimitOffsets::FromEdid14 => !predates_edid_1_4(base),
         RangeLimitOffsets::AnyVersion => true,
         RangeLimitOffsets::Never => false,
     }
@@ -300,7 +311,7 @@ fn applied_range_offsets(
 /// Whether one of the four rate bytes of a range limits `descriptor` is 0, which is reserved
 /// whatever its offset flag says.
 fn has_zero_rate(descriptor: &[u8]) -> bool {
-    descriptor[RANGE_MIN_V_RATE..=RANGE_MAX_H_RATE].contains(&0)
+    descriptor[RANGE_MIN_V_RATE..=RANGE_MAX_H_RATE].contains(&RANGE_RESERVED)
 }
 
 /// The four rates of a range limits `descriptor`, minimum and maximum vertical then
@@ -313,7 +324,7 @@ fn range_limit_rates(descriptor: &[u8], offsets: u8, zero: RangeLimitZeroRate) -
         (RANGE_MAX_H_RATE, RANGE_MAX_H_OFFSET),
     ]
     .map(|(byte, flag)| {
-        let given = descriptor[byte] != 0 || zero == RangeLimitZeroRate::AsWritten;
+        let given = descriptor[byte] != RANGE_RESERVED || zero == RangeLimitZeroRate::AsWritten;
         let offset = if offsets & flag != 0 {
             RANGE_RATE_OFFSET
         } else {
@@ -357,14 +368,12 @@ pub(super) fn range_limit_warnings(
     warn: &mut dyn FnMut(EdidWarning),
 ) {
     let read = reads_range_offsets(base, options.range_limit_offsets);
-    for i in 0..4 {
-        let offset = 0x36 + (i * 18);
-        let descriptor = &base[offset..offset + 18];
+    for descriptor in base[0x36..0x7E].chunks_exact(18) {
         if !is_display_descriptor(descriptor, TAG_RANGE_LIMITS) {
             continue;
         }
         let flags = descriptor[DESCRIPTOR_BYTE_4] & RANGE_OFFSET_FLAGS;
-        if !read && flags != 0 && (base[18], base[19]) < (1, 4) {
+        if !read && flags != 0 && predates_edid_1_4(base) {
             warn(EdidWarning::RangeLimitOffsetsBeforeEdid14);
         }
         if read
@@ -378,7 +387,7 @@ pub(super) fn range_limit_warnings(
         {
             warn(EdidWarning::RangeLimitZeroRate);
         }
-        if descriptor[RANGE_MAX_PIXEL_CLOCK] == 0
+        if descriptor[RANGE_MAX_PIXEL_CLOCK] == RANGE_RESERVED
             && options.range_limit_zero_pixel_clock != RangeLimitZeroPixelClock::AsWritten
         {
             warn(EdidWarning::RangeLimitZeroPixelClock);
