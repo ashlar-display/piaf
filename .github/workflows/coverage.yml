@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false # create-pull-request authenticates with its own token
 
       # The steps are shared by the crates, in ashlar-display/.github.
-      - uses: ashlar-display/.github/.github/actions/coverage@38b97ad99473ef2ab736e3f250354449cbbe0698 # v1.3.0
+      - uses: ashlar-display/.github/.github/actions/coverage@1d5328d09418e99be2fdd7cd5ce9a23bd6f46b77 # v1.5.2
         with:
           features: |
             serde
