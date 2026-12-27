@@ -2,7 +2,8 @@ use piaf::{AudioFormat, AudioSampleRates, Cea861Capabilities, Cea861Flags, HdmiV
 use piaf::{
     ChromaticityPoint, ColorBitDepth, DigitalColorEncoding, DisplayFeatureFlags, DisplayGamma,
     DisplayIdCapabilities, EdidVersion, EdidWarning, ExtensionLibrary, ExtensionTagRegistry,
-    ManufactureDate, RefreshRate, ScreenSize, VideoInterface, capabilities_from_edid, parse_edid,
+    ManufactureDate, RefreshRate, Scan, ScreenSize, VideoInterface, capabilities_from_edid,
+    parse_edid,
 };
 
 fn load(path: &str) -> Vec<u8> {
@@ -616,4 +617,135 @@ fn lg_tv_sscr2_displayid_timings() {
     assert_has_timing(&caps, (3840, 2160), (160, 154), 1_332_750);
     assert_has_timing(&caps, (2560, 1440), (160, 103), 604_250);
     assert_has_timing(&caps, (1920, 1080), (160, 77), 346_500);
+}
+
+// ---------------------------------------------------------------------------
+// SAMSUNG (SAM)
+// ---------------------------------------------------------------------------
+
+// Two TVs: `samsung_sam` is model 2900 (2013, 1366×768 preferred), `samsung_sam_01` is
+// model 3902 (2018, 3840×2160 preferred).
+
+#[test]
+fn samsung_sam_parses_without_error() {
+    let bytes = load("testdata/valid/samsung_sam.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    assert!(parse_edid(&bytes, &library).is_ok());
+}
+
+#[test]
+fn samsung_sam_identification() {
+    let bytes = load("testdata/valid/samsung_sam.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    let parsed = parse_edid(&bytes, &library).unwrap();
+    let caps = capabilities_from_edid(&parsed, &library);
+
+    assert_eq!(caps.manufacturer.as_ref().map(|m| m.as_str()), Some("SAM"));
+    assert_eq!(caps.display_name.as_deref(), Some("SAMSUNG"));
+    assert_eq!(
+        caps.manufacture_date,
+        Some(ManufactureDate::Manufactured {
+            week: Some(47),
+            year: 2013
+        })
+    );
+    assert_eq!(
+        caps.edid_version,
+        Some(EdidVersion {
+            version: 1,
+            revision: 3
+        })
+    );
+    assert!(caps.digital);
+    assert_eq!(
+        caps.screen_size,
+        Some(ScreenSize::Physical {
+            width_cm: 61,
+            height_cm: 35
+        })
+    );
+    assert_eq!(caps.preferred_image_size_mm, Some((609, 347)));
+    assert_eq!(caps.min_v_rate, Some(24));
+    assert_eq!(caps.max_v_rate, Some(75));
+}
+
+#[test]
+fn samsung_sam_supported_modes() {
+    let bytes = load("testdata/valid/samsung_sam.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    let parsed = parse_edid(&bytes, &library).unwrap();
+    let caps = capabilities_from_edid(&parsed, &library);
+
+    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+        && m.height == 1080
+        && m.scan == Scan::Progressive
+        && m.refresh_rate == Some(RefreshRate::integral(60))));
+    // The preferred timing: 85.5 MHz over 1792×798, 59.79 Hz.
+    assert!(caps.supported_modes.iter().any(|m| m.width == 1366
+        && m.height == 768
+        && m.refresh_rate == Some(RefreshRate::fractional(46875, 784))));
+    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+        && m.height == 1080
+        && matches!(m.scan, Scan::Interlaced(_))
+        && m.refresh_rate == Some(RefreshRate::integral(60))));
+}
+
+#[test]
+fn samsung_sam_01_parses_without_error() {
+    let bytes = load("testdata/valid/samsung_sam_01.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    assert!(parse_edid(&bytes, &library).is_ok());
+}
+
+#[test]
+fn samsung_sam_01_identification() {
+    let bytes = load("testdata/valid/samsung_sam_01.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    let parsed = parse_edid(&bytes, &library).unwrap();
+    let caps = capabilities_from_edid(&parsed, &library);
+
+    assert_eq!(caps.manufacturer.as_ref().map(|m| m.as_str()), Some("SAM"));
+    assert_eq!(caps.display_name.as_deref(), Some("SAMSUNG"));
+    assert_eq!(
+        caps.manufacture_date,
+        Some(ManufactureDate::Manufactured {
+            week: Some(1),
+            year: 2018
+        })
+    );
+    assert_eq!(
+        caps.edid_version,
+        Some(EdidVersion {
+            version: 1,
+            revision: 3
+        })
+    );
+    assert!(caps.digital);
+    assert_eq!(
+        caps.screen_size,
+        Some(ScreenSize::Physical {
+            width_cm: 111,
+            height_cm: 62
+        })
+    );
+    assert_eq!(caps.preferred_image_size_mm, Some((1872, 1053)));
+    assert_eq!(caps.min_v_rate, Some(24));
+    assert_eq!(caps.max_v_rate, Some(75));
+}
+
+#[test]
+fn samsung_sam_01_supported_modes() {
+    let bytes = load("testdata/valid/samsung_sam_01.bin");
+    let library = ExtensionLibrary::with_standard_handlers();
+    let parsed = parse_edid(&bytes, &library).unwrap();
+    let caps = capabilities_from_edid(&parsed, &library);
+
+    for (width, height) in [(4096, 2160), (3840, 2160), (1920, 1080)] {
+        assert!(
+            caps.supported_modes.iter().any(|m| m.width == width
+                && m.height == height
+                && m.refresh_rate == Some(RefreshRate::integral(60))),
+            "{width}x{height} at 60 Hz"
+        );
+    }
 }
