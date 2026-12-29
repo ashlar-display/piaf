@@ -54,19 +54,22 @@ use crate::model::options::{DecodeOptions, EdidFacts};
 use crate::model::prelude::{Box, Vec};
 use display_types::{ListOrder, ModeOrder};
 
-/// A [`ModeSink`] that discards all output.
+/// A [`ModeSink`] that keeps nothing and counts the warnings.
 ///
-/// Used by [`capabilities_from_edid`] in bare `no_std` builds where `DisplayCapabilities`
-/// carries no warning or mode storage. Warnings are unrecoverable in that path; use
-/// [`capabilities_from_edid_static`] if warnings are needed in a bare `no_std` build.
+/// Used by [`capabilities_from_edid`] in bare `no_std` builds, where `DisplayCapabilities`
+/// has no room for a mode or a warning and only says how many warnings there were; use
+/// [`capabilities_from_edid_static`] to read them.
 #[cfg(not(any(feature = "alloc", feature = "std")))]
-struct NullSink;
+#[derive(Default)]
+struct WarningCount(u16);
 
 #[cfg(not(any(feature = "alloc", feature = "std")))]
-impl ModeSink for NullSink {
+impl ModeSink for WarningCount {
     fn push_mode(&mut self, _: crate::model::capabilities::VideoMode) {}
     fn push_displayid_preferred(&mut self, _: crate::model::capabilities::ModeSource) {}
-    fn push_warning(&mut self, _: crate::model::diagnostics::EdidWarning) {}
+    fn push_warning(&mut self, _: crate::model::diagnostics::EdidWarning) {
+        self.0 = self.0.saturating_add(1);
+    }
 }
 
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -94,16 +97,12 @@ impl ExtensionLibrary {
 ///
 /// Base handlers are called first (in registration order), then extension block handlers are
 /// called for each extension block whose tag matches a registered entry in `library`.
-#[cfg_attr(
-    any(feature = "alloc", feature = "std"),
-    doc = " Warnings are collected into [`DisplayCapabilities::warnings`] in the order they occurred,"
-)]
-#[cfg_attr(
-    not(any(feature = "alloc", feature = "std")),
-    doc = " Warnings are collected into `DisplayCapabilities::warnings` in the order they occurred,"
-)]
+/// Warnings are collected in the order they occurred,
 /// as [`capabilities_from_edid_static`] gives them: the parser's first, then each handler's,
 /// a handler's `warnings` list after the warnings it pushed into `caps`.
+///
+/// Without `alloc` no handler runs and `DisplayCapabilities` keeps no warning:
+/// `warnings_dropped` counts the parser's and the base block's.
 ///
 /// The modes come in address order, as [`capabilities_from_edid_static`] gives them: blocks
 /// by number, each in byte order, however the extension tags interleave, a neutral order to
@@ -189,10 +188,23 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
         // reach the preferred timing, the one decoded mode this output holds; there is no
         // mode list to keep in `order`.
         let _ = (library, order);
-        base::decode_base_block(edid.base_block(), &mut caps, &mut NullSink, &options);
+        // The warnings the `alloc` build reports from the parser and the base block, each
+        // counted in `warnings_dropped`. The base block's modes are decoded for the
+        // preferred timing and for their warnings.
+        for &warning in edid.parse_warnings() {
+            caps.push_warning(warning);
+        }
+        caps.add_warnings_dropped(edid.parse_warnings_dropped());
+        let mut count = WarningCount::default();
+        base::decode_base_block(edid.base_block(), &mut caps, &mut count, &options);
         let env = DecodeEnv::new(options, edid_facts(edid));
-        caps.preferred_timing =
-            base::decode_preferred_timing(edid.base_block(), env, &mut NullSink);
+        caps.preferred_timing = base::decode_base_modes(edid.base_block(), &mut count, env);
+        caps.add_warnings_dropped(count.0);
+        if let (Some(mode), Some(size)) = (&caps.preferred_timing, caps.preferred_image_size_mm) {
+            if let Some(warning) = base::preferred_image_shape_warning(mode, size) {
+                caps.push_warning(warning);
+            }
+        }
     }
 
     caps
@@ -1423,6 +1435,59 @@ mod static_tests {
         assert_eq!(caps.warnings(), expected);
         #[cfg(any(feature = "alloc", feature = "std"))]
         assert_eq!(alloc_warnings(&parsed), expected);
+    }
+
+    /// How many warnings `capabilities_from_edid` reports for `bytes`, which have no
+    /// extension a handler reads: it holds them with `alloc` and counts them without.
+    fn reported_warnings(bytes: &[u8]) -> usize {
+        let parsed = parse_edid(bytes, &ExtensionTagRegistry::new()).unwrap();
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            capabilities_from_edid(&parsed, &library)
+                .iter_warnings()
+                .count()
+        }
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        {
+            usize::from(
+                capabilities_from_edid(&parsed, &ExtensionLibrary::new()).warnings_dropped(),
+            )
+        }
+    }
+
+    fn with_checksum(mut block: [u8; 128]) -> [u8; 128] {
+        block[127] = 0;
+        block[127] = 0u8.wrapping_sub(block.iter().fold(0u8, |a, &b| a.wrapping_add(b)));
+        block
+    }
+
+    #[test]
+    fn test_capabilities_from_edid_reports_as_many_warnings_in_every_build() {
+        // The header's, the preferred timing's slot and its borders.
+        let mut bytes = base_with_timing_in(4, 0, Some(1));
+        bytes[0x48 + 15] = 2;
+        assert_eq!(reported_warnings(&with_checksum(bytes)), 3);
+
+        // An image size whose shape is not the preferred timing's, beside the header's.
+        let mut bytes = base_with_timing_in(4, 0x02, Some(0));
+        bytes[0x36 + 12..0x36 + 15].copy_from_slice(&[0xF4, 0xF4, 0x11]); // 500 x 500 mm
+        assert_eq!(reported_warnings(&with_checksum(bytes)), 2);
+
+        // Ten unknown extensions: more than the parser keeps without `alloc`.
+        const EXTENSIONS: usize = crate::parser::MAX_PARSE_WARNINGS + 2;
+        let mut bytes = [0u8; 128 * (1 + EXTENSIONS)];
+        let mut base = base_with_timing_in(4, 0x02, Some(0));
+        base[126] = EXTENSIONS as u8;
+        bytes[..128].copy_from_slice(&with_checksum(base));
+        for (i, block) in bytes.chunks_exact_mut(128).enumerate().skip(1) {
+            let mut extension = [0u8; 128];
+            extension[0] = i as u8; // unknown tags 0x01..
+            block.copy_from_slice(&with_checksum(extension));
+        }
+        // Tag 2 is CTA-861's, which the registry here does not know either; its block is
+        // empty, so the standard handler reports nothing for it.
+        assert_eq!(reported_warnings(&bytes), EXTENSIONS + 1);
     }
 
     /// The warnings `capabilities_from_edid` reports with the standard handlers, in order.

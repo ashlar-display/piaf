@@ -1011,25 +1011,6 @@ pub(super) fn preferred_timing_slot(base: &[u8; 128]) -> Option<&[u8]> {
         .find(|slot| is_timing_descriptor(slot))
 }
 
-/// The preferred timing decoded on its own, with the caller's border reading and source
-/// `Dtd { block: 0, area: DtdArea::Descriptors, index: 0 }`: for the bare `no_std`
-/// `capabilities_from_edid`, which has no mode list to decode it into. Warnings from decoding it go to `warn`.
-#[cfg(not(any(feature = "alloc", feature = "std")))]
-pub(super) fn decode_preferred_timing(
-    base: &[u8; 128],
-    env: DecodeEnv,
-    warn: &mut dyn FnMut(EdidWarning),
-) -> Option<VideoMode> {
-    let slot = preferred_timing_slot(base)?;
-    match build_dtd_mode(slot, env, warn) {
-        Ok(mode) => mode.map(|m| with_dtd_source(m, Some(0), 0)),
-        Err(w) => {
-            warn(w);
-            None
-        }
-    }
-}
-
 /// The image size a Detailed Timing Descriptor holds, in mm `(width, height)`: 12 bits each,
 /// the low bytes at 12 and 13 and the high nibbles together in byte 14 (VESA E-EDID A.2,
 /// Table 3.21). A size of 16 × 9 or 4 × 3 mm is an aspect and not a size; the caller reads it.
