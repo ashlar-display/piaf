@@ -193,7 +193,7 @@ Byte 10: VRRmax[9:8][7:6] | VRRmin[5:0]
 Byte 11: VRRmax[7:0]
   -- optional DSC section (bytes 12–14) --
 Byte 12: DSC_1p2[7] | DSC_Native_420[6] | QMS_TFRmax[5] | QMS_TFRmin[4]
-         | DSC_All_BPC[3] | Reserved[2] | DSC_12bpc[1] | DSC_10bpc[0]
+         | DSC_All_BPC[3] | DSC_16bpc[2] | DSC_12bpc[1] | DSC_10bpc[0]
 Byte 13: DSC_Max_FRL_Rate[7:4] | DSC_MaxSlices[3:0]
 Byte 14: Reserved[7:6] | DSC_MaxTotalChunkBytes[5:0]  (1024×(1+field); 0=not reported)
 ```

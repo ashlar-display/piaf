@@ -97,9 +97,8 @@ pub struct DisplayCapabilities {
     pub timing_formula: Option<TimingFormula>,
     pub preferred_timing: Option<VideoMode>, // every build, unlike supported_modes
     pub timing_bits: Option<BaseTimingBits>, // the base block's timing bits, as read
-    // alloc/std only:
-    pub supported_modes: Vec<VideoMode>, // every declaration, in `modes_order`
-    pub modes_order: OrderKind, // the order the list was kept in, `List` by default
+    // The mode list is private: `supported_modes()` (every declaration, in `modes_order()`,
+    // empty without `alloc`), `push_mode`, `sort_modes`; `set_modes`, `take_modes` with `alloc`.
     // Panel (from DisplayID, alloc/std only):
     pub display_technology: Option<DisplayTechnology>,
     pub operating_mode: Option<OperatingMode>,
@@ -115,12 +114,12 @@ pub struct DisplayCapabilities {
     pub data_enable_used: Option<bool>,
     pub panel_aspect_ratio_100: Option<u32>,
     pub power_sequencing: Option<PowerSequencing>,
-    pub transfer_characteristic: Option<DisplayIdTransferCharacteristic>, // alloc/std only
+    // `transfer_characteristic()` and `set_transfer_characteristic`, alloc/std only.
     pub display_id_interface: Option<DisplayIdInterface>,
     pub tiled_topology: Option<DisplayIdTiledTopology>,
-    // Diagnostics and extension data (alloc/std only):
-    pub warnings: Vec<ParseWarning>,
-    pub extension_data: Vec<(u8, Arc<dyn ExtensionData>)>,
+    // Diagnostics and extension data are private too: `push_warning`, `iter_warnings()` and
+    // `warnings_dropped()` in every build, `warnings()`, `get_extension_data` and the rest
+    // with `alloc`.
 }
 ```
 
@@ -343,7 +342,7 @@ pub enum EdidWarning {
 
 This separation allows callers to decide how strict they want to be without losing useful
 diagnostic detail. Warnings from the parser (including `UnknownExtension` and `SizeMismatch`)
-are propagated into `DisplayCapabilities::warnings` alongside handler warnings, so consumers
+are propagated into `DisplayCapabilities::iter_warnings()` alongside handler warnings, so consumers
 have a single place to inspect all diagnostics.
 
 ### Extensible warnings (`alloc`/`std` builds)

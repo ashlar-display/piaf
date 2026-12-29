@@ -314,13 +314,13 @@ counts the rest.
 | `timing_formula`                    | `Option<TimingFormula>`                                     |
 | `color_management`                  | `Option<ColorManagementData>`                               |
 
-These fields are absent from `DisplayCapabilities` without `alloc` or `std`:
+Without `alloc` or `std`, `DisplayCapabilities` holds none of these:
 
-| Field             | Reason                                                                         |
-|-------------------|--------------------------------------------------------------------------------|
-| `supported_modes` | Variable-length list of video modes                                            |
-| `extension_data`  | Type-erased handler data via `Arc<dyn ExtensionData>`                          |
-| `warnings`        | `Vec<ParseWarning>`; type-erased handler warnings                              |
+| Part           | Without `alloc`                                                          |
+|----------------|--------------------------------------------------------------------------|
+| modes          | `supported_modes()` is empty; `preferred_timing` holds the preferred one |
+| warnings       | none kept; `warnings_dropped()` counts them                              |
+| extension data | not there: `Arc<dyn ExtensionData>` needs `alloc`                        |
 
 **For supported modes and warnings without heap allocation**, use
 `capabilities_from_edid_static` instead. It returns `StaticDisplayCapabilities<N>`, which holds
