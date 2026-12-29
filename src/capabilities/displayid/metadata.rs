@@ -33,7 +33,7 @@ use crate::model::panel::{
     ZeroPixelLocation,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
-use crate::model::prelude::{Arc, Vec};
+use crate::model::prelude::Vec;
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::model::transfer::{
     DisplayIdTransferCharacteristic, TransferCurve, TransferPointEncoding,
@@ -667,9 +667,9 @@ pub(super) fn decode_stereo_interface_block(
                     let dropped = code_type == StereoTimingCodeType::Reserved
                         && options.stereo_reserved_code_type == StereoReservedCodeType::Drop;
                     if !dropped {
-                        record
-                            .timing_codes
-                            .extend(list.iter().map(|&c| StereoTimingCode::new(code_type, c)));
+                        for &code in list {
+                            record.push_timing_code(StereoTimingCode::new(code_type, code));
+                        }
                     }
                     rest = &codes[count..];
                 }
@@ -1218,8 +1218,7 @@ pub(super) fn decode_transfer_characteristics_block(
         0x01 => TransferPointEncoding::Bits10,
         0x02 => TransferPointEncoding::Bits12,
         bits => {
-            caps.warnings
-                .push(Arc::new(EdidWarning::UnknownTransferEncoding(bits)));
+            caps.push_warning(EdidWarning::UnknownTransferEncoding(bits));
             return;
         }
     };
@@ -1292,7 +1291,7 @@ pub(super) fn decode_transfer_characteristics_block(
         TransferCurve::Luminance(points)
     };
 
-    caps.transfer_characteristic = Some(DisplayIdTransferCharacteristic::new(encoding, curve));
+    caps.set_transfer_characteristic(Some(DisplayIdTransferCharacteristic::new(encoding, curve)));
 }
 
 /// Scans all data blocks in `payload` for a Transfer Characteristics Block (tag `0x0E`)
@@ -3274,7 +3273,7 @@ mod tests {
             decode_power_sequencing_block(&payload, &mut caps);
             assert_eq!(caps.power_sequencing, None, "{len} bytes");
             let warnings: Vec<_> = caps
-                .warnings
+                .warnings()
                 .iter()
                 .map(|w| (**w).downcast_ref::<EdidWarning>().copied())
                 .collect();
@@ -3297,9 +3296,9 @@ mod tests {
         let payload = [0x00u8, 0x00, 0x80, 0xFF];
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&payload, &mut caps);
-        let tc = caps.transfer_characteristic.expect("should be Some");
+        let tc = caps.transfer_characteristic().expect("should be Some");
         assert_eq!(tc.encoding, TransferPointEncoding::Bits8);
-        let TransferCurve::Luminance(pts) = tc.curve else {
+        let TransferCurve::Luminance(pts) = &tc.curve else {
             panic!("expected Luminance")
         };
         assert_eq!(pts.len(), 3);
@@ -3320,9 +3319,9 @@ mod tests {
         let payload = [0x40u8, 0xFF, 0xC0, 0x00, 0x00, 0x00];
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&payload, &mut caps);
-        let tc = caps.transfer_characteristic.expect("should be Some");
+        let tc = caps.transfer_characteristic().expect("should be Some");
         assert_eq!(tc.encoding, TransferPointEncoding::Bits10);
-        let TransferCurve::Luminance(pts) = tc.curve else {
+        let TransferCurve::Luminance(pts) = &tc.curve else {
             panic!("expected Luminance")
         };
         assert_eq!(pts.len(), 4);
@@ -3338,9 +3337,9 @@ mod tests {
         let payload = [0x80u8, 0xFF, 0xF0, 0x00];
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&payload, &mut caps);
-        let tc = caps.transfer_characteristic.expect("should be Some");
+        let tc = caps.transfer_characteristic().expect("should be Some");
         assert_eq!(tc.encoding, TransferPointEncoding::Bits12);
-        let TransferCurve::Luminance(pts) = tc.curve else {
+        let TransferCurve::Luminance(pts) = &tc.curve else {
             panic!("expected Luminance")
         };
         assert_eq!(pts.len(), 2);
@@ -3355,9 +3354,9 @@ mod tests {
         let payload = [0x20u8, 0xFF, 0x80, 0x40, 0x20, 0x10, 0x08];
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&payload, &mut caps);
-        let tc = caps.transfer_characteristic.expect("should be Some");
+        let tc = caps.transfer_characteristic().expect("should be Some");
         assert_eq!(tc.encoding, TransferPointEncoding::Bits8);
-        let TransferCurve::Rgb { red, green, blue } = tc.curve else {
+        let TransferCurve::Rgb { red, green, blue } = &tc.curve else {
             panic!("expected Rgb")
         };
         assert_eq!(red.len(), 2);
@@ -3375,7 +3374,7 @@ mod tests {
         let payload = [0xC0u8, 0x00, 0x80, 0xFF];
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&payload, &mut caps);
-        assert_eq!(caps.transfer_characteristic, None);
+        assert_eq!(caps.transfer_characteristic(), None);
     }
 
     #[test]
@@ -3383,14 +3382,14 @@ mod tests {
         let payload = [0x00u8]; // only 1 byte — need at least 2
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&payload, &mut caps);
-        assert_eq!(caps.transfer_characteristic, None);
+        assert_eq!(caps.transfer_characteristic(), None);
     }
 
     #[test]
     fn test_transfer_characteristics_empty_skipped() {
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&[], &mut caps);
-        assert_eq!(caps.transfer_characteristic, None);
+        assert_eq!(caps.transfer_characteristic(), None);
     }
 
     #[test]
@@ -3399,7 +3398,7 @@ mod tests {
         let payload = [0x20u8, 0xFF, 0x80, 0x40, 0x20, 0x10, 0x08, 0x04]; // 7 sample bytes
         let mut caps = DisplayCapabilities::default();
         decode_transfer_characteristics_block(&payload, &mut caps);
-        assert_eq!(caps.transfer_characteristic, None);
+        assert_eq!(caps.transfer_characteristic(), None);
     }
 
     // -----------------------------------------------------------------------
@@ -3449,7 +3448,7 @@ mod tests {
             decode_display_interface_block(&payload, &mut caps, &DecodeOptions::new());
             assert_eq!(caps.display_id_interface, None, "{len} bytes");
             let warnings: Vec<_> = caps
-                .warnings
+                .warnings()
                 .iter()
                 .map(|w| (**w).downcast_ref::<EdidWarning>().copied())
                 .collect();
@@ -3705,13 +3704,13 @@ mod tests {
     /// The method a single 1.x block (revision 1) decodes to, with no warning.
     fn stereo_method(code: u8, params: &[u8], options: &DecodeOptions) -> StereoViewingMethod {
         let (caps, did) = decode_stereo(0x10, 0x01, &stereo_payload(code, params, &[]), options);
-        assert!(caps.warnings.is_empty(), "no warning");
+        assert!(caps.warnings().is_empty(), "no warning");
         assert_eq!(did.stereo_interfaces.len(), 1);
         did.stereo_interfaces[0].method
     }
 
     fn edid_warnings(caps: &DisplayCapabilities) -> Vec<Option<EdidWarning>> {
-        caps.warnings
+        caps.warnings()
             .iter()
             .map(|w| (**w).downcast_ref::<EdidWarning>().copied())
             .collect()
@@ -3842,7 +3841,7 @@ mod tests {
     fn test_stereo_parameters_at_fixed_offsets() {
         // Byte 0 says the section is the code alone; the parameter is read anyway.
         let (caps, did) = decode_stereo(0x10, 0x01, &[0x01, 0x00, 0x01], &DecodeOptions::new());
-        assert!(caps.warnings.is_empty());
+        assert!(caps.warnings().is_empty());
         assert_eq!(
             did.stereo_interfaces[0].method,
             StereoViewingMethod::FieldSequential {
@@ -3904,14 +3903,14 @@ mod tests {
         let mut payload = vec![0x03, 0x00, 0x00, 0xEE]; // section: code, parameter, one more
         payload.extend_from_slice(&[0x42, 16, 4, 0x01, 0x52, 0x81, 1]);
         let (caps, did) = decode_stereo(0x10, 0x41, &payload, &DecodeOptions::new());
-        assert!(caps.warnings.is_empty());
+        assert!(caps.warnings().is_empty());
         let block = &did.stereo_interfaces[0];
         assert_eq!(
             block.timing_scope,
             StereoTimingScope::ExplicitAndListedTimings
         );
         let codes: Vec<_> = block
-            .timing_codes
+            .timing_codes()
             .iter()
             .map(|c| (c.code_type, c.code))
             .collect();
@@ -3932,10 +3931,10 @@ mod tests {
     fn test_stereo_timing_codes_not_read() {
         let payload = stereo_payload(0x00, &[0x00], &[0x41, 16]);
         let (_, did) = decode_stereo(0x10, 0x81, &payload, &DecodeOptions::new());
-        assert!(did.stereo_interfaces[0].timing_codes.is_empty());
+        assert!(did.stereo_interfaces[0].timing_codes().is_empty());
         let ignore = DecodeOptions::new().with_stereo_timing_codes(StereoTimingCodes::Ignore);
         let (_, did) = decode_stereo(0x10, 0xC1, &payload, &ignore);
-        assert!(did.stereo_interfaces[0].timing_codes.is_empty());
+        assert!(did.stereo_interfaces[0].timing_codes().is_empty());
     }
 
     /// A reserved code type's codes are kept as reserved, or dropped with `Drop`.
@@ -3944,7 +3943,7 @@ mod tests {
         let payload = stereo_payload(0x00, &[0x00], &[0xC1, 7, 0x41, 16]);
         let (_, did) = decode_stereo(0x10, 0xC1, &payload, &DecodeOptions::new());
         let codes: Vec<_> = did.stereo_interfaces[0]
-            .timing_codes
+            .timing_codes()
             .iter()
             .map(|c| c.code_type)
             .collect();
@@ -3956,7 +3955,7 @@ mod tests {
             DecodeOptions::new().with_stereo_reserved_code_type(StereoReservedCodeType::Drop);
         let (_, did) = decode_stereo(0x10, 0xC1, &payload, &drop);
         let codes: Vec<_> = did.stereo_interfaces[0]
-            .timing_codes
+            .timing_codes()
             .iter()
             .map(|c| c.code_type)
             .collect();
@@ -3970,7 +3969,7 @@ mod tests {
         let o = DecodeOptions::new();
         let payload = stereo_payload(0x00, &[0x00], &[0x41, 16, 0x43, 4]);
         let (caps, did) = decode_stereo(0x10, 0xC1, &payload, &o);
-        assert_eq!(did.stereo_interfaces[0].timing_codes.len(), 1);
+        assert_eq!(did.stereo_interfaces[0].timing_codes().len(), 1);
         let expected = EdidWarning::DisplayIdBlockLength {
             tag: 0x10,
             length: 7,
@@ -3979,7 +3978,7 @@ mod tests {
         assert_eq!(edid_warnings(&caps), [Some(expected)]);
 
         let (caps, did) = decode_stereo(0x10, 0xC1, &[0x09, 0x00, 0x00], &o);
-        assert!(did.stereo_interfaces[0].timing_codes.is_empty());
+        assert!(did.stereo_interfaces[0].timing_codes().is_empty());
         let expected = EdidWarning::DisplayIdBlockLength {
             tag: 0x10,
             length: 3,
@@ -4399,8 +4398,8 @@ mod tests {
         let payload = [first, second].concat();
         let mut caps = DisplayCapabilities::default();
         scan_transfer_characteristics_block(&payload, &mut caps);
-        let tc = caps.transfer_characteristic.unwrap();
-        if let TransferCurve::Luminance(pts) = tc.curve {
+        let tc = caps.transfer_characteristic().unwrap();
+        if let TransferCurve::Luminance(pts) = &tc.curve {
             assert_eq!(pts.len(), 1);
             assert_eq!(pts[0], 1.0_f32);
         } else {
@@ -4472,7 +4471,7 @@ mod tests {
             &mut caps,
             DecodeEnv::default(),
         );
-        assert!(caps.warnings.iter().any(|w| {
+        assert!(caps.warnings().iter().any(|w| {
             (**w).downcast_ref::<EdidWarning>()
                 == Some(&EdidWarning::HfEeodbMisplaced { block: None })
         }));
@@ -4501,15 +4500,15 @@ mod tests {
             .expect("0x81 must populate the 0x02 Cea861Capabilities entry");
         assert_eq!(cea.vics, [(1, false)]);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 640 && m.height == 480),
             "VIC 1 mode 640x480 must reach caps.supported_modes",
         );
         // Decoded here without a block number, its VICs have no source (an `Svd` needs a
         // block).
-        assert!(caps.supported_modes.iter().all(|m| m.source.is_none()));
-        assert!(caps.warnings.is_empty(), "revision 0 must not warn");
+        assert!(caps.supported_modes().iter().all(|m| m.source.is_none()));
+        assert!(caps.warnings().is_empty(), "revision 0 must not warn");
     }
 
     #[test]
@@ -4562,10 +4561,9 @@ mod tests {
         // Pre-populate supported_modes with VIC 1's resolution: the VIC is another
         // declaration of it, and is appended after it.
         let mut caps = DisplayCapabilities::default();
-        caps.supported_modes
-            .push(crate::model::capabilities::VideoMode::new(
-                640, 480, 60u32, false,
-            ));
+        caps.push_mode(crate::model::capabilities::VideoMode::new(
+            640, 480, 60u32, false,
+        ));
 
         let collection = cta_video_data_block(&[1]);
         let payload = make_v2_cta_displayid_block(0, &collection);
@@ -4578,7 +4576,7 @@ mod tests {
         );
 
         let count_640x480 = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .filter(|m| m.width == 640 && m.height == 480)
             .count();
@@ -4601,8 +4599,8 @@ mod tests {
             DecodeEnv::default(),
         );
 
-        assert_eq!(caps.warnings.len(), 1);
-        let msg = caps.warnings[0].to_string();
+        assert_eq!(caps.warnings().len(), 1);
+        let msg = caps.warnings()[0].to_string();
         assert!(
             msg.contains("0x81"),
             "warning text must reference tag 0x81: {msg}"

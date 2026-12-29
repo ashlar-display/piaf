@@ -278,7 +278,7 @@ fn main() {
                                     ms(ps.t6_min_us()),
                                 );
                             }
-                            if let Some(tc) = &caps.transfer_characteristic {
+                            if let Some(tc) = &caps.transfer_characteristic() {
                                 let enc_str = match tc.encoding {
                                     TransferPointEncoding::Bits8 => "8-bit",
                                     TransferPointEncoding::Bits10 => "10-bit",
@@ -327,7 +327,7 @@ fn main() {
                                         stereo.tag,
                                         stereo.method,
                                         stereo.timing_scope,
-                                        stereo.timing_codes.len()
+                                        stereo.timing_codes().len()
                                     );
                                 }
                             }
@@ -929,16 +929,16 @@ fn main() {
                                     }
                                 }
                             }
-                            if !caps.warnings.is_empty() {
-                                println!("  Warnings ({}):", caps.warnings.len());
-                                for warning in &caps.warnings {
+                            if !caps.warnings().is_empty() {
+                                println!("  Warnings ({}):", caps.warnings().len());
+                                for warning in caps.warnings() {
                                     println!("    - {:?}", warning);
                                 }
                             }
 
-                            if !caps.supported_modes.is_empty() {
-                                println!("  Supported Modes ({}):", caps.supported_modes.len());
-                                for mode in caps.supported_modes.iter() {
+                            if !caps.supported_modes().is_empty() {
+                                println!("  Supported Modes ({}):", caps.supported_modes().len());
+                                for mode in caps.supported_modes().iter() {
                                     let interlaced = if mode.is_interlaced() { "i" } else { "" };
                                     let sync = match mode.sync {
                                         Some(piaf::SyncDefinition::DigitalSeparate {

@@ -231,8 +231,8 @@ mod tests {
         let d = make_type_iii_descriptor(false, 0, 0x04, 239, false, 59);
         let mut caps = DisplayCapabilities::default();
         decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -245,11 +245,11 @@ mod tests {
         let d = make_type_iii_descriptor(false, 0, 0x02, 127, false, 74);
         let mut caps = DisplayCapabilities::default();
         decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1024);
-        assert_eq!(caps.supported_modes[0].height, 768);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1024);
+        assert_eq!(caps.supported_modes()[0].height, 768);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(75))
         );
     }
@@ -269,13 +269,13 @@ mod tests {
         let d = make_type_iii_descriptor(false, 0, 0x04, 239, true, 59);
         let mut caps = DisplayCapabilities::default();
         decode_type_iii_descriptor(&d, &mut caps, type_iii_env(options));
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.warnings.len() <= 1);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert!(caps.warnings().len() <= 1);
         let warning = caps
-            .warnings
+            .warnings()
             .first()
             .map(|w| *(**w).downcast_ref::<EdidWarning>().expect("an EdidWarning"));
-        (caps.supported_modes[0].clone(), warning)
+        (caps.supported_modes()[0].clone(), warning)
     }
 
     #[test]
@@ -331,7 +331,7 @@ mod tests {
         let d = make_type_iii_descriptor(false, 0, 0x08, 239, false, 59);
         let mut caps = DisplayCapabilities::default();
         decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
         let d = make_type_iii_descriptor(false, 0, 0x04, 0, false, 59);
         let mut caps = DisplayCapabilities::default();
         decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -352,19 +352,19 @@ mod tests {
         decode_type_iii_descriptor(&d1, &mut caps, DecodeEnv::default());
         decode_type_iii_descriptor(&d2, &mut caps, DecodeEnv::default());
         decode_type_iii_descriptor(&d3, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 3);
+        assert_eq!(caps.supported_modes().len(), 3);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1920 && m.height == 1080)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1280 && m.height == 960)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1280 && m.height == 800)
         );
@@ -391,8 +391,8 @@ mod tests {
         let d = make_type_v_descriptor(1920, 1080, 59);
         let mut caps = DisplayCapabilities::default();
         decode_type_v_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -405,9 +405,9 @@ mod tests {
         let d = make_type_v_descriptor(3840, 2160, 255);
         let mut caps = DisplayCapabilities::default();
         decode_type_v_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
+        assert_eq!(caps.supported_modes().len(), 1);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(256))
         );
     }
@@ -422,7 +422,7 @@ mod tests {
         d[5] = 59;
         let mut caps = DisplayCapabilities::default();
         decode_type_v_descriptor(&d, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -434,7 +434,7 @@ mod tests {
         d[5] = 59;
         let mut caps = DisplayCapabilities::default();
         decode_type_v_descriptor(&d, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -443,11 +443,11 @@ mod tests {
         let d = [0u8, 0, 0, 0, 0, 0, 0];
         let mut caps = DisplayCapabilities::default();
         decode_type_v_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1);
-        assert_eq!(caps.supported_modes[0].height, 1);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1);
+        assert_eq!(caps.supported_modes()[0].height, 1);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(1))
         );
     }
@@ -458,11 +458,11 @@ mod tests {
         let d = make_type_v_descriptor(7680, 4320, 119);
         let mut caps = DisplayCapabilities::default();
         decode_type_v_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 7680);
-        assert_eq!(caps.supported_modes[0].height, 4320);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 7680);
+        assert_eq!(caps.supported_modes()[0].height, 4320);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(120))
         );
     }
@@ -488,8 +488,8 @@ mod tests {
         let d = make_type_ix_descriptor(1920, 1080, 59);
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -517,9 +517,9 @@ mod tests {
             d[0] = bits;
             let mut caps = DisplayCapabilities::default();
             decode_type_ix_descriptor(&d, &mut caps);
-            assert_eq!(caps.supported_modes.len(), 1);
+            assert_eq!(caps.supported_modes().len(), 1);
             assert_eq!(
-                caps.supported_modes[0].cvt_algorithm,
+                caps.supported_modes()[0].cvt_algorithm,
                 Some(expected),
                 "byte 0 = {bits:#b}"
             );
@@ -532,9 +532,9 @@ mod tests {
         d[0] = 0x08; // bit 3 set = NTSC fractional refresh supported
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].ntsc_fractional_refresh);
-        assert!(!caps.supported_modes[0].y420);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert!(caps.supported_modes()[0].ntsc_fractional_refresh);
+        assert!(!caps.supported_modes()[0].y420);
     }
 
     #[test]
@@ -543,8 +543,8 @@ mod tests {
         d[0] = 0xF7; // every bit except bit 3; NTSC must remain off
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert!(!caps.supported_modes[0].ntsc_fractional_refresh);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert!(!caps.supported_modes()[0].ntsc_fractional_refresh);
     }
 
     #[test]
@@ -560,7 +560,7 @@ mod tests {
             d[0] = bits;
             let mut caps = DisplayCapabilities::default();
             decode_type_ix_descriptor(&d, &mut caps);
-            assert_eq!(caps.supported_modes[0].type_ix_stereo, Some(expected));
+            assert_eq!(caps.supported_modes()[0].type_ix_stereo, Some(expected));
         }
     }
 
@@ -569,9 +569,9 @@ mod tests {
         let d = make_type_ix_descriptor(3840, 2160, 255);
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
+        assert_eq!(caps.supported_modes().len(), 1);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(256))
         );
     }
@@ -586,7 +586,7 @@ mod tests {
         d[5] = 59;
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -598,7 +598,7 @@ mod tests {
         d[5] = 59;
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -608,8 +608,8 @@ mod tests {
         d[0] = 0x01; // bits 2:0 = 1 → CvtRb (CVT-RB v1)
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.cvt_algorithm, Some(CvtAlgorithm::CvtRb));
         assert_eq!(mode.pixel_clock_khz, Some(138_500));
         assert_eq!(mode.h_blank, Some(160)); // CVT-RB v1: h_total 2080
@@ -627,8 +627,8 @@ mod tests {
         d[0] = 0x02; // bits 2:0 = 2 → CvtR2
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.cvt_algorithm, Some(CvtAlgorithm::CvtR2));
         assert_eq!(mode.pixel_clock_khz, Some(133_320));
         assert_eq!(mode.h_blank, Some(80));
@@ -644,8 +644,8 @@ mod tests {
         d[0] = 0x03; // bits 2:0 = 3 → Reserved(3)
         let mut caps = DisplayCapabilities::default();
         decode_type_ix_descriptor(&d, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.cvt_algorithm, Some(CvtAlgorithm::Reserved(3)));
         assert_eq!(mode.pixel_clock_khz, None);
     }
@@ -655,7 +655,7 @@ mod tests {
 
     /// The warnings a Type III descriptor gave, as `EdidWarning`s.
     fn type_iii_warnings(caps: &DisplayCapabilities) -> Vec<EdidWarning> {
-        caps.warnings
+        caps.warnings()
             .iter()
             .map(|w| *(**w).downcast_ref::<EdidWarning>().expect("an EdidWarning"))
             .collect()
@@ -678,10 +678,10 @@ mod tests {
             let d = make_type_iii_descriptor(false, 0, code, 239, false, 59);
             let mut caps = DisplayCapabilities::default();
             decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
-            assert_eq!(caps.supported_modes.len(), 1, "code {code}");
-            assert_eq!(caps.supported_modes[0].height, height, "code {code}");
+            assert_eq!(caps.supported_modes().len(), 1, "code {code}");
+            assert_eq!(caps.supported_modes()[0].height, height, "code {code}");
             assert_eq!(
-                caps.supported_modes[0].picture_aspect,
+                caps.supported_modes()[0].picture_aspect,
                 Some(aspect),
                 "code {code}"
             );
@@ -699,7 +699,7 @@ mod tests {
             let d = make_type_iii_descriptor(false, 0, code, 239, false, 59);
             let mut caps = DisplayCapabilities::default();
             decode_type_iii_descriptor(&d, &mut caps, DecodeEnv::default());
-            assert!(caps.supported_modes.is_empty(), "code {code}");
+            assert!(caps.supported_modes().is_empty(), "code {code}");
             assert_eq!(
                 type_iii_warnings(&caps),
                 [EdidWarning::DisplayIdAspectCodeUnusable { code }],

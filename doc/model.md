@@ -366,7 +366,7 @@ To inspect a specific variant, use `downcast_ref` on the inner error:
 
 ```rust
 for w in caps.iter_warnings() {
-    if let Some(ew) = (**w).downcast_ref::<EdidWarning>() {
+    if let Some(ew) = w.downcast_ref::<EdidWarning>() {
         // handle known library warning
     }
 }

@@ -536,7 +536,7 @@ mod tests {
         BaseBlockHandler.process(&[&base], &mut caps, &mut warnings);
         assert_eq!(caps.manufacturer, None);
         assert!(
-            caps.warnings
+            caps.warnings()
                 .iter()
                 .any(|w| (**w).downcast_ref::<EdidWarning>()
                     == Some(&EdidWarning::InvalidManufacturerId))
@@ -555,7 +555,7 @@ mod tests {
         BaseBlockHandler.process(&[&base], &mut caps, &mut warnings);
         assert_eq!(caps.manufacturer, None);
         assert!(
-            caps.warnings
+            caps.warnings()
                 .iter()
                 .any(|w| (**w).downcast_ref::<EdidWarning>()
                     == Some(&EdidWarning::InvalidManufacturerId))

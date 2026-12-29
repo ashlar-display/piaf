@@ -49,7 +49,7 @@ if let Some(ScreenSize::Physical { width_cm, height_cm }) = caps.screen_size {
     println!("{}×{} cm", width_cm, height_cm);
 }
 // Every declaration, a mode the EDID lists twice included; "Modes" below groups them.
-for mode in &caps.supported_modes {
+for mode in caps.supported_modes() {
     match mode.refresh_rate {
         Some(rate) => println!("  {}×{}@{}", mode.width, mode.height, rate),
         None => println!("  {}×{}", mode.width, mode.height),

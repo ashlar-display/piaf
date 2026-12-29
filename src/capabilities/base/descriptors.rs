@@ -806,7 +806,7 @@ mod tests {
             .into_iter()
             .map(|id| et3(0, id))
             .collect();
-        assert_eq!(caps.supported_modes, expected);
+        assert_eq!(caps.supported_modes(), expected);
     }
 
     #[test]
@@ -819,7 +819,7 @@ mod tests {
 
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-        assert_eq!(caps.supported_modes, [et3(2, 0x13)]);
+        assert_eq!(caps.supported_modes(), [et3(2, 0x13)]);
     }
 
     #[test]
@@ -832,7 +832,7 @@ mod tests {
             base[0x36 + byte] = mask;
             let mut caps = DisplayCapabilities::default();
             BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-            assert_eq!(caps.supported_modes, [et3(0, id)], "DMT 0x{id:02X}");
+            assert_eq!(caps.supported_modes(), [et3(0, id)], "DMT 0x{id:02X}");
         }
     }
 
@@ -853,7 +853,7 @@ mod tests {
                 &mut caps,
                 DecodeEnv::new(options, Default::default()),
             );
-            caps.supported_modes
+            caps.supported_modes().to_vec()
         };
         let dmt_0x13 = et3(0, 0x13);
         for revision in [3, 4] {
@@ -959,8 +959,12 @@ mod tests {
             base[0x36 + byte] = mask;
             let mut caps = DisplayCapabilities::default();
             BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-            assert_eq!(caps.supported_modes.len(), 1, "byte {byte} bit {mask:#04x}");
-            let mode = &caps.supported_modes[0];
+            assert_eq!(
+                caps.supported_modes().len(),
+                1,
+                "byte {byte} bit {mask:#04x}"
+            );
+            let mode = &caps.supported_modes()[0];
             let at = (byte, mask);
             assert_eq!((mode.width, mode.height), (w, h), "{at:?}");
             assert_eq!(
@@ -992,7 +996,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes, [et3(0, 0x44), et3(0, 0x45)]);
+        assert_eq!(caps.supported_modes(), [et3(0, 0x44), et3(0, 0x45)]);
     }
 
     #[test]
@@ -1024,7 +1028,10 @@ mod tests {
                 .unwrap()
                 .with_picture_aspect(display_types::PictureAspect::R16_9)
                 .with_source(standard_in_slot_0(index, Some(id)));
-            assert!(caps.supported_modes.contains(&expected), "DMT ID {id:#04x}");
+            assert!(
+                caps.supported_modes().contains(&expected),
+                "DMT ID {id:#04x}"
+            );
         }
     }
 
@@ -1050,9 +1057,9 @@ mod tests {
         let one_to_one = VideoMode::new(1280, 1280, 70u32, false)
             .with_picture_aspect(display_types::PictureAspect::R1_1)
             .with_source(standard_in_slot_0(1, None));
-        assert!(caps.supported_modes.contains(&dmt_0x1c));
-        assert!(caps.supported_modes.contains(&one_to_one));
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert!(caps.supported_modes().contains(&dmt_0x1c));
+        assert!(caps.supported_modes().contains(&one_to_one));
+        assert_eq!(caps.supported_modes().len(), 2);
     }
 
     #[test]
@@ -1674,7 +1681,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes, []);
+        assert_eq!(caps.supported_modes(), []);
         assert_eq!(caps.color_management, None);
         assert_eq!(caps.serial_number_string.as_deref(), Some("SN1"));
     }
@@ -1717,7 +1724,7 @@ mod tests {
         // Each rate is sourced by the code's position and its bit, bit 4 to 0: 60 Hz and
         // 60 Hz RB are two declarations with one `VideoMode`, kept apart by the bit.
         assert_eq!(
-            caps.supported_modes,
+            caps.supported_modes(),
             [
                 VideoMode::new(1920, 1080, 60u32, false)
                     .with_picture_aspect(display_types::PictureAspect::R16_9)
@@ -1744,7 +1751,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
         let got: Vec<_> = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .map(|m| (m.width, m.height, m.picture_aspect))
             .collect();
@@ -1788,7 +1795,7 @@ mod tests {
         );
         super::record_descriptor_timing_bits(base, 0, &mut bits, &options);
         let modes = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .map(|m| match m.source {
                 Some(ModeSource::Cvt3Byte { index, rate, .. }) => (index, rate),
@@ -1796,7 +1803,7 @@ mod tests {
             })
             .collect();
         let reserved = caps
-            .warnings
+            .warnings()
             .iter()
             .filter_map(|w| match (**w).downcast_ref::<EdidWarning>() {
                 Some(EdidWarning::Cvt3ByteReservedLines { slot: 0, index }) => Some(*index),
@@ -1854,8 +1861,8 @@ mod tests {
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
         assert_eq!(
             (
-                caps.supported_modes[0].width,
-                caps.supported_modes[0].height
+                caps.supported_modes()[0].width,
+                caps.supported_modes()[0].height
             ),
             (680, 514)
         );
@@ -1895,7 +1902,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        let sources: Vec<_> = caps.supported_modes.iter().map(|m| m.source).collect();
+        let sources: Vec<_> = caps.supported_modes().iter().map(|m| m.source).collect();
         assert_eq!(
             sources,
             [

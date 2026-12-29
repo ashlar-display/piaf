@@ -222,7 +222,8 @@ impl ModeSink for StaticContext<'_> {
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ModeSink for DisplayCapabilities {
     fn push_mode(&mut self, mode: VideoMode) {
-        self.supported_modes.push(mode);
+        // The inherent method from display-types, as `push_warning` below.
+        self.push_mode(mode);
     }
 
     fn push_displayid_preferred(&mut self, source: ModeSource) {

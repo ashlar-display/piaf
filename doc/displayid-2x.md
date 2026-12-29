@@ -52,7 +52,7 @@ DisplayID 2.x writes into three places:
 - **`Cea861Capabilities`** (extension tag `0x02`) — only via the `0x81` CTA DisplayID
   Block. See [§ 0x81 CTA DisplayID Block](#cta-displayid-block-0x81-merge-with-cea-861-data).
 
-`caps.supported_modes` accumulates video modes from timing blocks (`0x22`, `0x23`,
+`caps.supported_modes()` accumulates video modes from timing blocks (`0x22`, `0x23`,
 `0x24`) and from any CTA-861 timing data carried inside `0x81`.
 
 Note that `caps.manufacturer` (PNP-derived) is **not** populated by DisplayID 2.x.
@@ -171,7 +171,7 @@ extension block on the same EDID — **regardless of which extension is processe
 first**. The behaviour:
 
 - VICs and timing-bearing extended-tag blocks contribute video modes to
-  `caps.supported_modes` as the CEA-861 path does (the architecture document's "Every
+  `caps.supported_modes()` as the CEA-861 path does (the architecture document's "Every
   declaration"): each is appended as a declaration of its own, also when a base-block DTD,
   a DisplayID timing block or a CEA-861 SVD declares the same mode.
 - All CTA-specific state — audio descriptors, vendor-specific blocks, HDR static and
@@ -250,7 +250,7 @@ them. Field-level conflicts resolve as follows:
 - Scalar fields on `DisplayCapabilities` and `DisplayIdCapabilities` follow last-write
   semantics across blocks of either version, in the order extension blocks appear in
   the EDID stream.
-- Lists (`did.vendor_specific`, `caps.supported_modes`) accumulate across all sources.
+- Lists (`did.vendor_specific`, `caps.supported_modes()`) accumulate across all sources.
 
 ## Warnings
 

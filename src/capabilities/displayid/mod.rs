@@ -542,8 +542,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(caps.warnings.len(), 1);
-        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings().len(), 1);
+        let w = (*caps.warnings()[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(*w, EdidWarning::DisplayIdVersionUnknown(0x05));
     }
 
@@ -556,8 +556,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(caps.warnings.len(), 1);
-        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings().len(), 1);
+        let w = (*caps.warnings()[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(
             *w,
             EdidWarning::DisplayIdExtensionCountMismatch {
@@ -573,7 +573,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(caps.warnings.is_empty());
+        assert!(caps.warnings().is_empty());
     }
 
     #[test]
@@ -585,7 +585,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert!(caps.warnings.is_empty());
+        assert!(caps.warnings().is_empty());
         let did = caps
             .get_extension_data::<DisplayIdCapabilities>(0x70)
             .unwrap();
@@ -617,18 +617,18 @@ mod tests {
         );
 
         assert!(
-            caps.warnings.is_empty(),
+            caps.warnings().is_empty(),
             "unexpected warnings: {:?}",
-            caps.warnings
+            caps.warnings()
         );
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert_eq!(caps.supported_modes().len(), 2);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1920 && m.height == 1080)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 2560 && m.height == 1440)
         );
@@ -642,9 +642,9 @@ mod tests {
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
         assert!(
-            caps.warnings.is_empty(),
+            caps.warnings().is_empty(),
             "unexpected warnings: {:?}",
-            caps.warnings
+            caps.warnings()
         );
     }
 
@@ -661,8 +661,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
-        assert_eq!(caps.warnings.len(), 1, "expected exactly one warning");
-        let w = (*caps.warnings[0]).downcast_ref::<EdidWarning>().unwrap();
+        assert_eq!(caps.warnings().len(), 1, "expected exactly one warning");
+        let w = (*caps.warnings()[0]).downcast_ref::<EdidWarning>().unwrap();
         assert_eq!(*w, EdidWarning::DisplayIdChecksumMismatch);
     }
 
@@ -735,7 +735,7 @@ mod tests {
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut Vec::new());
         let alloc: Vec<_> = caps
             .iter_warnings()
-            .map(|w| *(**w).downcast_ref::<EdidWarning>().unwrap())
+            .map(|w| *w.downcast_ref::<EdidWarning>().unwrap())
             .collect();
         assert_eq!(alloc, expected);
 
@@ -789,11 +789,11 @@ mod tests {
             &HandlerContext::new(options, &[1]),
         );
 
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.dtd_border_reading, Some(DtdBorderReading::Edid14));
         assert_eq!(mode.h_blank, Some(280));
-        assert!(caps.warnings.is_empty());
+        assert!(caps.warnings().is_empty());
     }
 
     #[test]
@@ -844,11 +844,11 @@ mod tests {
         let mut warnings: Vec<ParseWarning> = Vec::new();
         ExtensionHandler::process(&DisplayIdHandler, &[&block], &mut caps, &mut warnings);
 
-        assert!(caps.warnings.is_empty());
+        assert!(caps.warnings().is_empty());
         assert_eq!(caps.manufacturer, Some(ManufacturerId(*b"SAM")));
         assert_eq!(caps.product_code, Some(0xABCD));
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
     }
 
     // -----------------------------------------------------------------------

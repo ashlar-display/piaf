@@ -97,8 +97,8 @@ pub use display_types::{
 // Grouping the declarations into modes, from display-types: the match rules `mode_groups`
 // takes on both outputs, and the groups it returns.
 pub use display_types::{
-    ExactTiming, GroupSlot, Groups, MatchKind, ModeGroup, ModeGroups, ModeMatch, ModeMatchExt,
-    TimingFields, group_modes,
+    ExactTiming, GroupSlot, GroupStorage, Groups, MatchKind, ModeGroup, ModeGroups, ModeMatch,
+    ModeMatchExt, TimingFields, group_modes,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use model::{DisplayIdTransferCharacteristic, TransferCurve};

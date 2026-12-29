@@ -195,8 +195,8 @@ mod tests {
         // DMT 0x52 = 1920×1080@60 Hz; verify full timing detail from the DMT table.
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[0x52], 0, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -219,8 +219,8 @@ mod tests {
         // DMT 0x0F = 1024×768i@87 Hz (interlaced)
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[0x0F], 0, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1024);
         assert_eq!(mode.height, 768);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(87)));
@@ -232,11 +232,11 @@ mod tests {
         // VIC 1 = 640×480@60 Hz
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[1], 1, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 640);
-        assert_eq!(caps.supported_modes[0].height, 480);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 640);
+        assert_eq!(caps.supported_modes()[0].height, 480);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(60))
         );
     }
@@ -246,17 +246,17 @@ mod tests {
         // HDMI VIC 1 = 3840×2160@30 Hz
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[1], 2, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 3840);
-        assert_eq!(caps.supported_modes[0].height, 2160);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 3840);
+        assert_eq!(caps.supported_modes()[0].height, 2160);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(30))
         );
         // The full timing of CTA VIC 95, without claiming to be it.
-        assert_eq!(caps.supported_modes[0].pixel_clock_khz, Some(297_000));
-        assert_eq!(caps.supported_modes[0].h_blank, Some(560));
-        assert_eq!(caps.supported_modes[0].source, None);
+        assert_eq!(caps.supported_modes()[0].pixel_clock_khz, Some(297_000));
+        assert_eq!(caps.supported_modes()[0].h_blank, Some(560));
+        assert_eq!(caps.supported_modes()[0].source, None);
     }
 
     #[test]
@@ -271,7 +271,7 @@ mod tests {
             let mut caps = DisplayCapabilities::default();
             decode_type_iv_block(&[hdmi_vic], 2, None, &mut 0, &mut caps);
             assert_eq!(
-                caps.supported_modes[0].picture_aspect,
+                caps.supported_modes()[0].picture_aspect,
                 Some(aspect),
                 "HDMI VIC {hdmi_vic}"
             );
@@ -284,7 +284,7 @@ mod tests {
         for (hdmi_vic, cta_vic) in [(1_u8, 95_u8), (2, 94), (3, 93), (4, 98)] {
             let mut caps = DisplayCapabilities::default();
             decode_type_iv_block(&[hdmi_vic], 2, None, &mut 0, &mut caps);
-            let mode = &caps.supported_modes[0];
+            let mode = &caps.supported_modes()[0];
             let cta = vic_to_mode(cta_vic).unwrap();
             assert_eq!(
                 (
@@ -308,7 +308,7 @@ mod tests {
         for code in [0_u8, 5] {
             let mut caps = DisplayCapabilities::default();
             decode_type_iv_block(&[code], 2, None, &mut 0, &mut caps);
-            assert!(caps.supported_modes.is_empty(), "HDMI VIC {code}");
+            assert!(caps.supported_modes().is_empty(), "HDMI VIC {code}");
         }
     }
 
@@ -316,26 +316,26 @@ mod tests {
     fn test_type_iv_unknown_dmt_skipped() {
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[0xFF], 0, None, &mut 0, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
     fn test_type_iv_multiple_codes() {
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[0x10, 0x23, 0x52], 0, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 3);
+        assert_eq!(caps.supported_modes().len(), 3);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1024 && m.height == 768)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1280 && m.height == 1024)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1920 && m.height == 1080)
         );
@@ -346,11 +346,11 @@ mod tests {
         // Unknown codes sandwiched around a known one — only the known one yields a mode.
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[0xFE, 0x23, 0xFF], 0, None, &mut 0, &mut caps); // 0x23 = 1280×1024@60
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1280);
-        assert_eq!(caps.supported_modes[0].height, 1024);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1280);
+        assert_eq!(caps.supported_modes()[0].height, 1024);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(60))
         );
     }
@@ -360,7 +360,7 @@ mod tests {
         // Code type 3 is reserved; no mode should be produced.
         let mut caps = DisplayCapabilities::default();
         decode_type_iv_block(&[0x52], 3, None, &mut 0, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     // -----------------------------------------------------------------------
@@ -372,8 +372,8 @@ mod tests {
         // Bitmap byte 0, bit 3 (0-indexed) = DMT ID 0x04 = 640×480@60 Hz.
         let mut caps = DisplayCapabilities::default();
         decode_vesa_video_timing_block(&[0b0000_1000], None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 640);
         assert_eq!(mode.height, 480);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -395,14 +395,14 @@ mod tests {
         // Byte 0 bit 0 = DMT 0x01 (640×350@85), byte 1 bit 0 = DMT 0x09 (800×600@60).
         let mut caps = DisplayCapabilities::default();
         decode_vesa_video_timing_block(&[0x01, 0x01], None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert_eq!(caps.supported_modes().len(), 2);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 640 && m.height == 350)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 800 && m.height == 600)
         );
@@ -412,7 +412,7 @@ mod tests {
     fn test_vesa_timing_empty_payload() {
         let mut caps = DisplayCapabilities::default();
         decode_vesa_video_timing_block(&[], None, &mut 0, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -423,9 +423,9 @@ mod tests {
         bitmap[0] = 0x01; // DMT 0x01 = 640×350@85 — should be decoded
         let mut caps = DisplayCapabilities::default();
         decode_vesa_video_timing_block(&bitmap, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 640);
-        assert_eq!(caps.supported_modes[0].height, 350);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 640);
+        assert_eq!(caps.supported_modes()[0].height, 350);
     }
 
     // -----------------------------------------------------------------------
@@ -437,8 +437,8 @@ mod tests {
         // Byte 0 bit 0 = VIC 1 = 640×480@60 Hz.
         let mut caps = DisplayCapabilities::default();
         decode_cta_video_timing_block(&[0x01], None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 640);
         assert_eq!(mode.height, 480);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -450,14 +450,14 @@ mod tests {
         // Byte 0 = 0x03 → bits 0 and 1 set → VIC 1 (640×480@60) and VIC 2 (480p@60).
         let mut caps = DisplayCapabilities::default();
         decode_cta_video_timing_block(&[0x03], None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert_eq!(caps.supported_modes().len(), 2);
     }
 
     #[test]
     fn test_cta_timing_empty_payload() {
         let mut caps = DisplayCapabilities::default();
         decode_cta_video_timing_block(&[], None, &mut 0, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -468,8 +468,8 @@ mod tests {
         bitmap[0] = 0x01; // VIC 1 — should be decoded
         let mut caps = DisplayCapabilities::default();
         decode_cta_video_timing_block(&bitmap, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 640);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 640);
     }
 
     // -----------------------------------------------------------------------
@@ -481,9 +481,9 @@ mod tests {
         // revision: code_type=DMT(0), TCS=0 (1-byte codes); payload [0x52] → 1920×1080@60.
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x52], 0x00, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
-        assert_eq!(caps.supported_modes[0].height, 1080);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
+        assert_eq!(caps.supported_modes()[0].height, 1080);
     }
 
     #[test]
@@ -491,9 +491,9 @@ mod tests {
         // revision bit 3 = TCS=1; same DMT code expressed as little-endian u16.
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x52, 0x00], 0x08, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
-        assert_eq!(caps.supported_modes[0].height, 1080);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
+        assert_eq!(caps.supported_modes()[0].height, 1080);
     }
 
     #[test]
@@ -501,9 +501,9 @@ mod tests {
         // code_type=VIC(1); VIC 1 = 640×480@60.
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x01], 0x40, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 640);
-        assert_eq!(caps.supported_modes[0].height, 480);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 640);
+        assert_eq!(caps.supported_modes()[0].height, 480);
     }
 
     #[test]
@@ -511,10 +511,10 @@ mod tests {
         // code_type=HDMI VIC(2); HDMI VIC 1 = 3840×2160@30.
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x01], 0x80, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 3840);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 3840);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(30))
         );
     }
@@ -524,7 +524,7 @@ mod tests {
         // code_type=3 reserved; produces no mode.
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x52], 0xC0, None, &mut 0, &mut caps);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -532,7 +532,7 @@ mod tests {
         // VIC space is u8 — a 2-byte code with high byte set is unaddressable; skip it.
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x01, 0x01], 0x48, None, &mut 0, &mut caps); // code=0x0101=257
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -540,22 +540,22 @@ mod tests {
         // 3-byte payload in 2-byte mode: only the first pair decodes.
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x52, 0x00, 0x01], 0x08, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
     }
 
     #[test]
     fn test_type_viii_multiple_one_byte_codes() {
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0x10, 0x23, 0x52], 0x00, None, &mut 0, &mut caps);
-        assert_eq!(caps.supported_modes.len(), 3);
+        assert_eq!(caps.supported_modes().len(), 3);
     }
 
     #[test]
     fn test_type_viii_unknown_dmt_skipped() {
         let mut caps = DisplayCapabilities::default();
         decode_type_viii_block(&[0xFF, 0x00], 0x08, None, &mut 0, &mut caps); // unknown DMT 0xFF
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     // -----------------------------------------------------------------------
