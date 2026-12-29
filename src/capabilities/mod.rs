@@ -1547,6 +1547,24 @@ mod static_tests {
         assert_eq!(caps.base_color_bit_depth, depth);
         let fixed = capabilities_from_edid_static::<4, _>(&parsed, &[]);
         assert_eq!(fixed.base_color_bit_depth, depth);
+
+        // A DisplayID Display Parameters block that states 8 bits replaces one depth only.
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let mut params = [0u8; 29];
+            params[27] = 2;
+            let mut two = [0u8; 256];
+            two[..128].copy_from_slice(&bytes);
+            two[126] = 1;
+            two[127] = two[127].wrapping_sub(1);
+            let extension = displayid_extension(0x20, &[(0x21, 0, &params)]);
+            two[128..].copy_from_slice(&with_checksum(extension));
+            let parsed = parse_edid(&two, &library).unwrap();
+            let caps = capabilities_from_edid(&parsed, &library);
+            let replaced = Some(crate::model::color::ColorBitDepth::Depth8);
+            assert_eq!(caps.color_bit_depth, replaced);
+            assert_eq!(caps.base_color_bit_depth, depth);
+        }
     }
 
     #[cfg(any(feature = "alloc", feature = "std"))]
