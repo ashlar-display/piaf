@@ -209,15 +209,15 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
         base::decode_base_block(edid.base_block(), &mut caps, &mut held, &options);
         let env = DecodeEnv::new(options, edid_facts(edid));
         caps.preferred_timing = base::decode_base_modes(edid.base_block(), &mut held, env);
+        if let (Some(mode), Some(size)) = (&caps.preferred_timing, caps.preferred_image_size_mm) {
+            if let Some(warning) = base::preferred_image_shape_warning(mode, size) {
+                held.push_warning(warning);
+            }
+        }
         for warning in held.warnings.into_iter().flatten() {
             caps.push_warning(warning);
         }
         caps.add_warnings_dropped(held.dropped);
-        if let (Some(mode), Some(size)) = (&caps.preferred_timing, caps.preferred_image_size_mm) {
-            if let Some(warning) = base::preferred_image_shape_warning(mode, size) {
-                caps.push_warning(warning);
-            }
-        }
     }
 
     caps

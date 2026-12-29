@@ -64,7 +64,7 @@ section header and reassembly path but a disjoint data block tag space — see
 
 ## `DisplayIdCapabilities`
 
-Stored under tag `0x70` in `DisplayCapabilities::extension_data`:
+Stored under tag `0x70` in `DisplayCapabilities`' extension data (`get_extension_data(0x70)`):
 
 | Field          | Type | Description                                                          |
 |----------------|------|----------------------------------------------------------------------|

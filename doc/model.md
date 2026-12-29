@@ -58,7 +58,7 @@ PIAF provides two output types depending on the pipeline used.
 ### `DisplayCapabilities` (dynamic pipeline, `alloc`/`std`)
 
 The consumer-facing output for the dynamic pipeline. Fields are `Option` where the source
-data may be absent or undecodable. The `extension_data` field allows handlers to attach
+data may be absent or undecodable. `set_extension_data` and `get_extension_data` allow handlers to attach
 typed custom data without modifying the struct.
 
 ```rust
