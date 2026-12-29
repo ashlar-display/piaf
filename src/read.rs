@@ -175,6 +175,7 @@ pub enum ReadWarning {
     /// [`parse_edid`](crate::parse_edid) refuses an EDID with such a block among the ones
     /// it parses.
     #[error("block {block} has a bad checksum")]
+    #[non_exhaustive]
     ChecksumMismatch {
         /// The block's number.
         block: u8,
@@ -183,6 +184,7 @@ pub enum ReadWarning {
     ///
     /// The EDID is the HF-EEODB's count; [`ReadCount::Larger`] reads byte 126's.
     #[error("HF-EEODB declares {hf_eeodb} extension block(s), byte 126 declares {declared}")]
+    #[non_exhaustive]
     HfEeodbBelowDeclared {
         /// Byte 126 of the base block.
         declared: u8,
@@ -196,6 +198,7 @@ pub enum ReadWarning {
     /// stopped before block 1, [`ExtensionCount::extensions`] after it. Blocks
     /// [`ReadCount::Larger`] would read beyond the EDID are not counted.
     #[error("the EDID has {edid_blocks} block(s), {read} were read; the rest were not")]
+    #[non_exhaustive]
     BlocksNotRead {
         /// The EDID's blocks, the base block included.
         edid_blocks: u16,
