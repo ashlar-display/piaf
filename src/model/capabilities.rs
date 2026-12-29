@@ -10,15 +10,14 @@ pub use display_types::{
 };
 use display_types::{DISPLAYID_PREFERRED_CAPACITY, ModeOrder, OrderKind, SourceList};
 // `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
+pub use display_types::DisplayCapabilities;
+#[cfg(any(feature = "alloc", feature = "std"))]
+pub use display_types::ExtensionData;
 pub use display_types::{
     BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
     DtdArea, EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings,
     HdmiVic, TimingCode, Vic,
 };
-// From its module: display-types re-exports it at the root only with `alloc`.
-#[cfg(any(feature = "alloc", feature = "std"))]
-pub use display_types::ExtensionData;
-pub use display_types::capabilities::DisplayCapabilities;
 
 /// Sink for mode and warning writes from extension handlers.
 ///

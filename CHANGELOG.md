@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `GroupStorage`, re-exported from display-types, which `ModeGroups` takes its slots through.
+- `Audio3dChannels` and `Audio3dSpeakerAllocation` are exported without `alloc` too.
 
 ### Internal
 

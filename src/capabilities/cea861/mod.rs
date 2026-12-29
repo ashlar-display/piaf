@@ -8,11 +8,9 @@ mod t7vtdb;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use audio::{AudioFormat, AudioFormatInfo, AudioSampleRates, ShortAudioDescriptor};
-pub use display_types::cea861::Cea861Flags;
+pub use display_types::cea861::{Audio3dChannels, Audio3dSpeakerAllocation, Cea861Flags};
 #[cfg(any(feature = "alloc", feature = "std"))]
-pub use display_types::cea861::{
-    Audio3dChannels, Audio3dSpeakerAllocation, Cea861Capabilities, HdmiAudioBlock,
-};
+pub use display_types::cea861::{Cea861Capabilities, HdmiAudioBlock};
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use extended_blocks::{
     ColorimetryBlock, ColorimetryFlags, DtcPointEncoding, HdmiDscMaxSlices, HdmiForumDsc,
