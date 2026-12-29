@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MAX_STATIC_WARNINGS` of the base block's are kept instead.
 - `EdidSource::propagate_parse_warnings`' default counts `parse_warnings_dropped`, as the
   static pipeline does.
+- `read::ReadWarning`'s variants are `#[non_exhaustive]`, so that one can gain a field without
+  breaking callers. A pattern that takes one apart needs `..`, and code outside the crate can no
+  longer build one, in an `assert_eq!` for example: use `matches!`.
 
 ### Added
 

@@ -398,3 +398,26 @@ impl core::fmt::Write for Text {
         Ok(())
     }
 }
+
+#[cfg(feature = "serde")]
+#[test]
+fn read_warnings_round_trip_through_serde() {
+    for warning in [
+        ReadWarning::ChecksumMismatch { block: 2 },
+        ReadWarning::HfEeodbBelowDeclared {
+            declared: 3,
+            hf_eeodb: 1,
+        },
+        ReadWarning::BlocksNotRead {
+            edid_blocks: 4,
+            read: 2,
+        },
+    ] {
+        let json = serde_json::to_string(&warning).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ReadWarning>(&json).unwrap(),
+            warning,
+            "{json}"
+        );
+    }
+}
