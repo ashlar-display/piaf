@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods: `supported_modes()`, `iter_warnings()`, `transfer_characteristic()` and the rest, as
   display-types' changelog says.
 - `HdmiForumDsc::bpc16` is read from the HDMI Forum block's DSC byte.
-- Without `alloc`, `capabilities_from_edid` counts the parser's and the base block's warnings
-  in `warnings_dropped`; they were discarded without a trace.
+- Without `alloc`, `capabilities_from_edid` reports the parser's and the base block's
+  warnings, counted in `warnings_dropped` (kept, where another dependency turns display-types'
+  `alloc` on); they were discarded without a trace.
 
 ### Added
 

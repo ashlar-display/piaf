@@ -54,21 +54,25 @@ use crate::model::options::{DecodeOptions, EdidFacts};
 use crate::model::prelude::{Box, Vec};
 use display_types::{ListOrder, ModeOrder};
 
-/// A [`ModeSink`] that keeps nothing and counts the warnings.
+/// A [`ModeSink`] that keeps no mode and holds the first warnings, counting the rest.
 ///
-/// Used by [`capabilities_from_edid`] in bare `no_std` builds, where `DisplayCapabilities`
-/// has no room for a mode or a warning and only says how many warnings there were; use
-/// [`capabilities_from_edid_static`] to read them.
+/// Used by [`capabilities_from_edid`] in bare `no_std` builds.
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 #[derive(Default)]
-struct WarningCount(u16);
+struct HeldWarnings {
+    warnings: [Option<crate::model::diagnostics::EdidWarning>; crate::MAX_STATIC_WARNINGS],
+    dropped: u16,
+}
 
 #[cfg(not(any(feature = "alloc", feature = "std")))]
-impl ModeSink for WarningCount {
+impl ModeSink for HeldWarnings {
     fn push_mode(&mut self, _: crate::model::capabilities::VideoMode) {}
     fn push_displayid_preferred(&mut self, _: crate::model::capabilities::ModeSource) {}
-    fn push_warning(&mut self, _: crate::model::diagnostics::EdidWarning) {
-        self.0 = self.0.saturating_add(1);
+    fn push_warning(&mut self, warning: crate::model::diagnostics::EdidWarning) {
+        match self.warnings.iter_mut().find(|held| held.is_none()) {
+            Some(free) => *free = Some(warning),
+            None => self.dropped = self.dropped.saturating_add(1),
+        }
     }
 }
 
@@ -195,11 +199,16 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
             caps.push_warning(warning);
         }
         caps.add_warnings_dropped(edid.parse_warnings_dropped());
-        let mut count = WarningCount::default();
-        base::decode_base_block(edid.base_block(), &mut caps, &mut count, &options);
+        // The base block's warnings are held aside, then pushed: `caps` is written while they
+        // are found. A display-types built with `alloc` keeps them, as it keeps the parser's.
+        let mut held = HeldWarnings::default();
+        base::decode_base_block(edid.base_block(), &mut caps, &mut held, &options);
         let env = DecodeEnv::new(options, edid_facts(edid));
-        caps.preferred_timing = base::decode_base_modes(edid.base_block(), &mut count, env);
-        caps.add_warnings_dropped(count.0);
+        caps.preferred_timing = base::decode_base_modes(edid.base_block(), &mut held, env);
+        for warning in held.warnings.into_iter().flatten() {
+            caps.push_warning(warning);
+        }
+        caps.add_warnings_dropped(held.dropped);
         if let (Some(mode), Some(size)) = (&caps.preferred_timing, caps.preferred_image_size_mm) {
             if let Some(warning) = base::preferred_image_shape_warning(mode, size) {
                 caps.push_warning(warning);
@@ -1435,6 +1444,21 @@ mod static_tests {
         assert_eq!(caps.warnings(), expected);
         #[cfg(any(feature = "alloc", feature = "std"))]
         assert_eq!(alloc_warnings(&parsed), expected);
+    }
+
+    #[cfg(not(any(feature = "alloc", feature = "std")))]
+    #[test]
+    fn test_held_warnings_beyond_capacity_are_counted() {
+        let mut held = HeldWarnings::default();
+        for tag in 0..crate::MAX_STATIC_WARNINGS as u8 + 2 {
+            held.push_warning(EdidWarning::UnknownExtension(tag));
+        }
+        let tags = held.warnings.iter().zip(0u8..);
+        assert!(
+            tags.map(|(w, tag)| *w == Some(EdidWarning::UnknownExtension(tag)))
+                .eq([true; crate::MAX_STATIC_WARNINGS])
+        );
+        assert_eq!(held.dropped, 2);
     }
 
     /// How many warnings `capabilities_from_edid` reports for `bytes`, which have no
