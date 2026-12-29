@@ -21,7 +21,7 @@ pub use extended_blocks::{
     VesaTransferCharacteristic, VideoCapability, VideoCapabilityFlags, VtbExtBlock, infoframe_type,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
-pub use hdmi_vsdb::{HdmiVsdb, HdmiVsdbFlags};
+pub use hdmi_vsdb::{ContentTypes, HdmiVsdb, HdmiVsdbFlags};
 
 pub(crate) use display_types::cea861::{SvdByte, vic_to_mode};
 

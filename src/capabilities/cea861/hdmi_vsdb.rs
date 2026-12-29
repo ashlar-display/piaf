@@ -1,4 +1,4 @@
-pub use display_types::cea861::hdmi_vsdb::{HdmiVsdb, HdmiVsdbFlags};
+pub use display_types::cea861::{ContentTypes, HdmiVsdb, HdmiVsdbFlags};
 
 /// IEEE OUI for HDMI Licensing, LLC (`0x000C03`), in wire order (little-endian).
 pub(super) const HDMI_OUI: [u8; 3] = {

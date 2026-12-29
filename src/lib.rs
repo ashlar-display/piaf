@@ -69,19 +69,19 @@ pub use model::{
     HdrLuminanceZero, InterfaceColorDepths, InterfaceContentProtection,
     InterfaceContentProtectionField, InterlaceDecoding, InterlaceReading, InterlacedRateHalfLine,
     KnownExtensions, LvdsAttributes, MAX_STATIC_WARNINGS, ManufactureDate, ManufacturerId,
-    ModeSink, ModeSource, MonitorString, OperatingMode, OrderMismatch, OrderedSink, ParsedEdidRef,
-    PhysicalOrientation, PowerSequencing, RangeLimitFfPixelClock, RangeLimitInvertedRange,
-    RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroPixelClock, RangeLimitZeroRate,
-    RefreshRate, RotationCapability, Scan, ScanDirection, ScreenSize, SpreadSpectrumType,
-    StackedFrameViews, Standard248Pixels, Standard256Pixels, StandardAsciiSpaces, StandardAspect00,
-    StandardDmtMatch, StaticContext, StaticDisplayCapabilities, StaticExtensionHandler,
-    StereoBlocks, StereoDualInterfaceEye, StereoEye, StereoMode, StereoReservedCodeType,
-    StereoStackedFrame, StereoTimingCode, StereoTimingCodeType, StereoTimingCodes,
-    StereoTimingScope, StereoViewingMethod, SubpixelLayout, Svd221To235, SvdZeroByte,
-    SyncDefinition, T7vtdbBit7, TileBezelInfo, TileTopologyBehavior, TimingFormula,
-    TransferPointEncoding, TypeIiiInterlace, TypeIiiRate, TypeIiiRatePolicy, TypeIxStereoMode,
-    TypeViiAspectCode8, Vic39Dtd, VideoInputFlags, VideoInterface, VideoMode, WhitePoint,
-    Y420VdbNativeSvd, ZeroPixelLocation,
+    ModeSink, ModeSource, MonitorString, NotAManufacturerId, OperatingMode, OrderMismatch,
+    OrderedSink, ParsedEdidRef, PhysicalOrientation, PowerSequencing, RangeLimitFfPixelClock,
+    RangeLimitInvertedRange, RangeLimitLoneMinOffset, RangeLimitOffsets, RangeLimitZeroPixelClock,
+    RangeLimitZeroRate, RefreshRate, RotationCapability, Scan, ScanDirection, ScreenSize,
+    SpreadSpectrumType, StackedFrameViews, Standard248Pixels, Standard256Pixels,
+    StandardAsciiSpaces, StandardAspect00, StandardDmtMatch, StaticContext,
+    StaticDisplayCapabilities, StaticExtensionHandler, StereoBlocks, StereoDualInterfaceEye,
+    StereoEye, StereoMode, StereoReservedCodeType, StereoStackedFrame, StereoTimingCode,
+    StereoTimingCodeType, StereoTimingCodes, StereoTimingScope, StereoViewingMethod,
+    SubpixelLayout, Svd221To235, SvdZeroByte, SyncDefinition, T7vtdbBit7, TileBezelInfo,
+    TileTopologyBehavior, TimingFormula, TransferPointEncoding, TypeIiiInterlace, TypeIiiRate,
+    TypeIiiRatePolicy, TypeIxStereoMode, TypeViiAspectCode8, Vic39Dtd, VideoInputFlags,
+    VideoInterface, VideoMode, WhitePoint, Y420VdbNativeSvd, ZeroPixelLocation,
 };
 // `ModeSource`'s parts, from display-types.
 pub use model::{
@@ -121,13 +121,13 @@ pub use capabilities::{Audio3dChannels, Audio3dSpeakerAllocation, Cea861Flags};
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use capabilities::{
     AudioFormat, AudioFormatInfo, AudioSampleRates, Cea861Capabilities, ColorimetryBlock,
-    ColorimetryFlags, DtcPointEncoding, HdmiAudioBlock, HdmiDscMaxSlices, HdmiForumDsc,
-    HdmiForumFrl, HdmiForumSinkCap, HdmiVsdb, HdmiVsdbFlags, HdrDynamicMetadataDescriptor, HdrEotf,
-    HdrStaticMetadata, InfoFrameDescriptor, RoomConfigurationBlock, ShortAudioDescriptor,
-    SpeakerAllocation, SpeakerAllocationFlags, SpeakerAllocationFlags2, SpeakerAllocationFlags3,
-    SpeakerLocationEntry, T7VtdbBlock, T8VtdbBlock, T10VtdbBlock, T10VtdbEntry,
-    VendorSpecificBlock, VesaDisplayDeviceBlock, VesaTransferCharacteristic, VideoCapability,
-    VideoCapabilityFlags, VtbExtBlock, infoframe_type,
+    ColorimetryFlags, ContentTypes, DtcPointEncoding, HdmiAudioBlock, HdmiDscMaxSlices,
+    HdmiForumDsc, HdmiForumFrl, HdmiForumSinkCap, HdmiVsdb, HdmiVsdbFlags,
+    HdrDynamicMetadataDescriptor, HdrEotf, HdrStaticMetadata, InfoFrameDescriptor,
+    RoomConfigurationBlock, ShortAudioDescriptor, SpeakerAllocation, SpeakerAllocationFlags,
+    SpeakerAllocationFlags2, SpeakerAllocationFlags3, SpeakerLocationEntry, T7VtdbBlock,
+    T8VtdbBlock, T10VtdbBlock, T10VtdbEntry, VendorSpecificBlock, VesaDisplayDeviceBlock,
+    VesaTransferCharacteristic, VideoCapability, VideoCapabilityFlags, VtbExtBlock, infoframe_type,
 };
 pub use capabilities::{
     CEA861_HANDLER, Cea861Handler, DISPLAYID_HANDLER, DisplayIdHandler, STANDARD_HANDLERS,
@@ -149,5 +149,17 @@ mod tests {
     fn audio_3d_types_are_named_in_every_build() {
         fn named(_: Option<crate::Audio3dChannels>, _: Option<crate::Audio3dSpeakerAllocation>) {}
         named(None, None);
+    }
+
+    /// The types of `HdmiVsdb::content_types` and of `ManufacturerId`'s `TryFrom` error.
+    #[test]
+    fn the_types_behind_re_exported_ones_are_named_too() {
+        fn named(_: Option<crate::NotAManufacturerId>) {}
+        named(None);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            fn content(_: Option<crate::ContentTypes>) {}
+            content(None);
+        }
     }
 }

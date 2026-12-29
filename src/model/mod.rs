@@ -63,7 +63,7 @@ pub use features::DisplayFeatureFlags;
 
 /// Manufacture date model type.
 pub mod manufacture;
-pub use manufacture::{ManufactureDate, ManufacturerId, MonitorString};
+pub use manufacture::{ManufactureDate, ManufacturerId, MonitorString, NotAManufacturerId};
 
 /// Screen size and aspect ratio.
 pub mod screen;
