@@ -178,6 +178,8 @@ pub(super) fn decode_header_fields(base: &[u8; 128], caps: &mut DisplayCapabilit
     caps.digital = video_input.contains(VideoInputFlags::DIGITAL);
     if caps.digital {
         caps.color_bit_depth = decode_color_bit_depth(base[0x14] >> 4);
+        // Kept apart: a DisplayID block may replace `color_bit_depth`.
+        caps.base_color_bit_depth = caps.color_bit_depth;
         caps.video_interface = decode_video_interface(base[0x14]);
     } else {
         caps.analog_sync_level = Some(decode_analog_sync_level(base[0x14]));
@@ -536,7 +538,7 @@ mod tests {
         BaseBlockHandler.process(&[&base], &mut caps, &mut warnings);
         assert_eq!(caps.manufacturer, None);
         assert!(
-            caps.warnings
+            caps.warnings()
                 .iter()
                 .any(|w| (**w).downcast_ref::<EdidWarning>()
                     == Some(&EdidWarning::InvalidManufacturerId))
@@ -555,7 +557,7 @@ mod tests {
         BaseBlockHandler.process(&[&base], &mut caps, &mut warnings);
         assert_eq!(caps.manufacturer, None);
         assert!(
-            caps.warnings
+            caps.warnings()
                 .iter()
                 .any(|w| (**w).downcast_ref::<EdidWarning>()
                     == Some(&EdidWarning::InvalidManufacturerId))

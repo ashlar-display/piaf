@@ -393,14 +393,14 @@ mod tests {
         payload.extend_from_slice(&desc2);
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert_eq!(caps.supported_modes().len(), 2);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1920 && m.height == 1080)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 2560 && m.height == 1440)
         );
@@ -412,7 +412,7 @@ mod tests {
         let payload = [TAG_TYPE_I_TIMING, 0x00, 50]; // claims 50 bytes; 0 remain
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -427,8 +427,8 @@ mod tests {
         payload.extend_from_slice(&desc2);
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
     }
 
     #[test]
@@ -441,8 +441,8 @@ mod tests {
         payload.extend_from_slice(&desc);
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
     }
 
     #[test]
@@ -452,7 +452,7 @@ mod tests {
         payload.extend_from_slice(&[0u8; 10]);
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     // -----------------------------------------------------------------------
@@ -620,8 +620,8 @@ mod tests {
             &mut caps,
             DecodeEnv::default(),
         );
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -652,14 +652,14 @@ mod tests {
             &mut caps,
             DecodeEnv::default(),
         );
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert_eq!(caps.supported_modes().len(), 2);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1920 && m.height == 1080)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1280 && m.height == 720)
         );
@@ -673,7 +673,7 @@ mod tests {
         payload.extend_from_slice(&descriptor);
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -690,7 +690,7 @@ mod tests {
             &mut caps,
             DecodeEnv::default(),
         );
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -705,9 +705,9 @@ mod tests {
             &mut caps,
             DecodeEnv::default(),
         );
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
-        assert_eq!(caps.supported_modes[0].height, 1080);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
+        assert_eq!(caps.supported_modes()[0].height, 1080);
     }
 
     #[test]
@@ -722,8 +722,8 @@ mod tests {
             &mut caps,
             DecodeEnv::default(),
         );
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
     }
 
     #[test]
@@ -731,7 +731,7 @@ mod tests {
         let payload = vec![TAG_V2_TYPE_VIII_TIMING, 0x00, 1, 0x52];
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -765,8 +765,8 @@ mod tests {
             &mut caps,
             DecodeEnv::default(),
         );
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -783,7 +783,7 @@ mod tests {
         payload.extend_from_slice(&d);
         let mut caps = DisplayCapabilities::default();
         process_data_blocks(&payload, 0x10, None, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]

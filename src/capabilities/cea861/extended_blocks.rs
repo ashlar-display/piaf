@@ -753,6 +753,7 @@ pub(super) fn parse_hdmi_scds(scds: &[u8]) -> Option<HdmiForumSinkCap> {
             (dsc_flags >> 5) & 1 != 0,
             (dsc_flags >> 4) & 1 != 0,
             (dsc_flags >> 3) & 1 != 0,
+            (dsc_flags >> 2) & 1 != 0,
             (dsc_flags >> 1) & 1 != 0,
             dsc_flags & 1 != 0,
             HdmiForumFrl::from_raw((dsc_frl_slices >> 4) & 0x0F),
@@ -2256,6 +2257,21 @@ mod tests {
         assert_eq!(dsc.max_frl_rate, HdmiForumFrl::Rate12Gbps4Lanes);
         assert_eq!(dsc.max_slices, HdmiDscMaxSlices::Slices8At340Mhz);
         assert_eq!(dsc.max_chunk_bytes, 3072);
+    }
+
+    #[test]
+    fn each_dsc_depth_has_its_own_bit() {
+        for (flags, depths) in [
+            (0x01, (true, false, false)),
+            (0x02, (false, true, false)),
+            (0x04, (false, false, true)),
+        ] {
+            let mut data = hf_scdb_min(1, 0x78, 0xC0, 0x68);
+            data.extend_from_slice(&[0x00, 0x00, 0x00]); // ext + VRR (no VRR)
+            data.extend_from_slice(&[flags, 0x64, 0x02]); // DSC bytes
+            let dsc = parse_hf_scdb(&data).unwrap().dsc.unwrap();
+            assert_eq!((dsc.bpc10, dsc.bpc12, dsc.bpc16), depths, "{flags:#04x}");
+        }
     }
 
     #[test]

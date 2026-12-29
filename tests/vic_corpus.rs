@@ -44,7 +44,7 @@ fn check(what: &str, mode: &VideoMode, expect: Expect) {
 /// descriptors, not DisplayID's timings.
 fn descriptor_modes(caps: &DisplayCapabilities) -> Vec<((u8, u8), &VideoMode)> {
     let mut out: Vec<_> = caps
-        .supported_modes
+        .supported_modes()
         .iter()
         .filter_map(|m| match m.source {
             Some(ModeSource::Dtd { block, index, .. }) => Some(((block, index), m)),
@@ -139,7 +139,7 @@ fn the_qemu_monitors_have_only_displayid_timings_and_those_are_no_vic() {
         check_descriptors(path, &[]);
         let caps = caps(path);
         let displayid: Vec<_> = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .filter(|m| matches!(m.source, Some(ModeSource::DisplayId { .. })))
             .collect();
@@ -154,7 +154,7 @@ fn a_standard_timing_that_is_a_cta_timing_is_its_vic() {
     // DMT too, and a standard timing or an established timing for them is the same timing.
     let caps = caps("valid/lg_ultragear_gsm");
     let by = |w: u16, h: u16| {
-        caps.supported_modes
+        caps.supported_modes()
             .iter()
             .find(|m| {
                 m.width == w
@@ -189,7 +189,7 @@ fn every_short_video_descriptor_is_its_own_vic() {
         "valid/qemu_monitor_rht_7680x4320",
     ] {
         let caps = caps(path);
-        for mode in &caps.supported_modes {
+        for mode in caps.supported_modes() {
             let Some(ModeSource::Svd { vic, .. }) = mode.source else {
                 continue;
             };

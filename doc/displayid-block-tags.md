@@ -442,7 +442,7 @@ byte1[7:4] = p0[3:0],  byte1[3:0] = p1[11:8]
 byte2[7:0] = p1[7:0]
 ```
 
-Decoded into `caps.transfer_characteristic` as a `DisplayIdTransferCharacteristic`.
+Decoded into `caps.transfer_characteristic()` as a `DisplayIdTransferCharacteristic`.
 Sample values are normalized to `[0.0, 1.0]`. In multi-channel mode the three curve
 regions must be equal length; blocks where the sample data cannot be split evenly are
 silently skipped. Only available from the dynamic (`alloc`/`std`) pipeline.

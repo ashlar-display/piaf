@@ -820,8 +820,8 @@ mod tests {
         let d = make_type_i_descriptor(14850, 1920, 280, 88, 44, 1080, 45, 4, 5, 0x00);
         let mut caps = DisplayCapabilities::default();
         decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -834,7 +834,7 @@ mod tests {
         let null_descriptor = [0u8; 20];
         let mut caps = DisplayCapabilities::default();
         decode_type_i_descriptor(&null_descriptor, 0, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -846,17 +846,17 @@ mod tests {
         d[17] |= 0x80; // VSP = positive (V FP word bit 15)
         let mut caps = DisplayCapabilities::default();
         decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
+        assert_eq!(caps.supported_modes().len(), 1);
         assert_eq!(
-            caps.supported_modes[0].sync,
+            caps.supported_modes()[0].sync,
             Some(SyncDefinition::DigitalSeparate {
                 h_sync_positive: true,
                 v_sync_positive: true,
             })
         );
         // Front porch decode must mask bit 15 — the polarity bit must not bleed in.
-        assert_eq!(caps.supported_modes[0].h_front_porch, 88);
-        assert_eq!(caps.supported_modes[0].v_front_porch, 4);
+        assert_eq!(caps.supported_modes()[0].h_front_porch, 88);
+        assert_eq!(caps.supported_modes()[0].v_front_porch, 4);
     }
 
     #[test]
@@ -866,7 +866,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         decode_type_i_descriptor(&d, 0, &mut caps, DecodeEnv::default());
         assert_eq!(
-            caps.supported_modes[0].sync,
+            caps.supported_modes()[0].sync,
             Some(SyncDefinition::DigitalSeparate {
                 h_sync_positive: false,
                 v_sync_positive: false,
@@ -885,8 +885,8 @@ mod tests {
         let d = make_type_ii_descriptor(14849, 239, 34, 10, 5, 1079, 0x2C, 0x14, 0x0C);
         let mut caps = DisplayCapabilities::default();
         decode_type_ii_descriptor(&d, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -913,8 +913,8 @@ mod tests {
         ];
         let mut caps = DisplayCapabilities::default();
         decode_type_ii_descriptor(&d, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.v_front_porch, 2);
         assert_eq!(mode.v_sync_width, 5);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -930,14 +930,14 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         decode_type_ii_descriptor(&desc1, &mut caps, DecodeEnv::default());
         decode_type_ii_descriptor(&desc2, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert_eq!(caps.supported_modes().len(), 2);
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 1920 && m.height == 1080)
         );
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .any(|m| m.width == 2560 && m.height == 1440)
         );
@@ -998,8 +998,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 14);
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -1025,7 +1025,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 14);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -1047,8 +1047,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 17);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
     }
 
     #[test]
@@ -1057,7 +1057,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         let consumed = decode_type_vi_descriptor(&d, &mut caps, DecodeEnv::default());
         assert_eq!(consumed, 0);
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     // -----------------------------------------------------------------------
@@ -1109,8 +1109,8 @@ mod tests {
         );
         let mut caps = DisplayCapabilities::default();
         decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.width, 1920);
         assert_eq!(mode.height, 1080);
         assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(60)));
@@ -1139,9 +1139,9 @@ mod tests {
         let d = make_type_vii_descriptor(120_120, 1000, 1, 1, false, 1, 1, 1, 1, false, 1, false);
         let mut caps = DisplayCapabilities::default();
         decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
+        assert_eq!(caps.supported_modes().len(), 1);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(60_000))
         );
     }
@@ -1153,9 +1153,9 @@ mod tests {
         );
         let mut caps = DisplayCapabilities::default();
         decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
-        assert_eq!(caps.supported_modes.len(), 1);
+        assert_eq!(caps.supported_modes().len(), 1);
         assert_eq!(
-            caps.supported_modes[0].sync,
+            caps.supported_modes()[0].sync,
             Some(SyncDefinition::DigitalSeparate {
                 h_sync_positive: false,
                 v_sync_positive: false,
@@ -1168,7 +1168,7 @@ mod tests {
         let d = [0u8; 20];
         let mut caps = DisplayCapabilities::default();
         decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -1183,7 +1183,7 @@ mod tests {
         d[5] = 0xFF;
         let mut caps = DisplayCapabilities::default();
         decode_type_vii_descriptor(&d, 0, &mut caps, DecodeEnv::default());
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     // -----------------------------------------------------------------------
@@ -1584,17 +1584,17 @@ mod tests {
         for m in [151, 152] {
             let (used, caps) = decode_type_vi(&type_vi_1080p(true, m));
             assert_eq!(used, 17);
-            assert_eq!(caps.supported_modes.len(), 1);
+            assert_eq!(caps.supported_modes().len(), 1);
             assert_eq!(
-                caps.supported_modes[0].picture_aspect,
+                caps.supported_modes()[0].picture_aspect,
                 Some(PictureAspect::R16_9)
             );
         }
         // 1.5 (128 steps) is none of the eight, and 0 is no ratio.
         for m in [128, 0] {
             let (_, caps) = decode_type_vi(&type_vi_1080p(true, m));
-            assert_eq!(caps.supported_modes.len(), 1);
-            assert_eq!(caps.supported_modes[0].picture_aspect, None, "{m}");
+            assert_eq!(caps.supported_modes().len(), 1);
+            assert_eq!(caps.supported_modes()[0].picture_aspect, None, "{m}");
         }
     }
 
@@ -1604,7 +1604,7 @@ mod tests {
         let d = type_vi_1080p(false, 152);
         let (used, caps) = decode_type_vi(&d);
         assert_eq!(used, 14);
-        assert_eq!(caps.supported_modes[0].picture_aspect, None);
+        assert_eq!(caps.supported_modes()[0].picture_aspect, None);
     }
 
     #[test]
@@ -1614,7 +1614,7 @@ mod tests {
         let d = type_vi_1080p(true, 152);
         let (used, caps) = decode_type_vi(&d[..14]);
         assert_eq!(used, 17);
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].picture_aspect, None);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].picture_aspect, None);
     }
 }

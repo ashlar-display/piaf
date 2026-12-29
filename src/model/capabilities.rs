@@ -10,15 +10,14 @@ pub use display_types::{
 };
 use display_types::{DISPLAYID_PREFERRED_CAPACITY, ModeOrder, OrderKind, SourceList};
 // `ModeSource`'s parts, so a caller can build and match a source without naming display-types.
+pub use display_types::DisplayCapabilities;
+#[cfg(any(feature = "alloc", feature = "std"))]
+pub use display_types::ExtensionData;
 pub use display_types::{
     BaseTimingBits, CvtRate, CvtRates, DescriptorPlace, DisplayIdContainer, DisplayIdTiming, DmtId,
     DtdArea, EstablishedIiiTiming, EstablishedIiiTimings, EstablishedTiming, EstablishedTimings,
     HdmiVic, TimingCode, Vic,
 };
-// From its module: display-types re-exports it at the root only with `alloc`.
-#[cfg(any(feature = "alloc", feature = "std"))]
-pub use display_types::ExtensionData;
-pub use display_types::capabilities::DisplayCapabilities;
 
 /// Sink for mode and warning writes from extension handlers.
 ///
@@ -222,7 +221,8 @@ impl ModeSink for StaticContext<'_> {
 #[cfg(any(feature = "alloc", feature = "std"))]
 impl ModeSink for DisplayCapabilities {
     fn push_mode(&mut self, mode: VideoMode) {
-        self.supported_modes.push(mode);
+        // The inherent method from display-types, as `push_warning` below.
+        self.push_mode(mode);
     }
 
     fn push_displayid_preferred(&mut self, source: ModeSource) {
@@ -290,6 +290,9 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     /// Color bit depth per primary channel, decoded from byte `0x14` bits 6–4.
     /// `None` for analog displays or when the field is undefined or reserved.
     pub color_bit_depth: Option<crate::model::color::ColorBitDepth>,
+    /// The base block's color bit depth, as `DisplayCapabilities::base_color_bit_depth` has it:
+    /// the same as `color_bit_depth` here, as no handler that could replace that one runs.
+    pub base_color_bit_depth: Option<crate::model::color::ColorBitDepth>,
     /// Physical display technology (e.g. TFT, OLED, PDP), from DisplayID 0x0C byte 0 bits 7:4.
     /// `None` when the Display Device Data Block is absent.
     pub display_technology: Option<crate::model::panel::DisplayTechnology>,
@@ -452,6 +455,7 @@ impl<const MAX_MODES: usize> Default for StaticDisplayCapabilities<MAX_MODES> {
             white_points: Default::default(),
             digital: false,
             color_bit_depth: None,
+            base_color_bit_depth: None,
             display_technology: None,
             display_subtype: None,
             operating_mode: None,

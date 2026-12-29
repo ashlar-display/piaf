@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+- Built against the next display-types, pinned to a revision of its `develop` until it is
+  released. The parts of `DisplayCapabilities` that need `alloc` are read and written through
+  methods: `supported_modes()`, `iter_warnings()`, `transfer_characteristic()` and the rest, as
+  display-types' changelog says.
+- `HdmiForumDsc::bpc16` is read from the HDMI Forum block's DSC byte.
+- The serialized forms change as display-types' changelog says: `HdmiForumDsc` and `HdmiVsdb`
+  have new fields, so positional data holding either no longer loads, and without `alloc`
+  `DisplayCapabilities` writes more fields. piaf does not yet decode the two new `HdmiVsdb`
+  fields.
+- Without `alloc`, `capabilities_from_edid` reports the parser's and the base block's
+  warnings, counted in `warnings_dropped`; they were discarded without a trace. Where another
+  dependency turns display-types' `alloc` on, the parser's and the first
+  `MAX_STATIC_WARNINGS` of the base block's are kept instead.
+- `EdidSource::propagate_parse_warnings`' default counts `parse_warnings_dropped`, as the
+  static pipeline does.
+
+### Added
+
+- `GroupStorage`, re-exported from display-types, which `ModeGroups` takes its slots through.
+- `Audio3dChannels` and `Audio3dSpeakerAllocation` are exported without `alloc` too.
+- `ContentTypes` and `NotAManufacturerId`, re-exported from display-types.
+- `base_color_bit_depth`, the base block's color depth where a DisplayID block replaces
+  `color_bit_depth`, on `DisplayCapabilities` and `StaticDisplayCapabilities`, and
+  `Cea861Capabilities::revision`, the revision of the CTA extension the flags are from.
+
 ### Internal
 
 - Integration fixtures for two Samsung TV EDIDs (`samsung_sam`, `samsung_sam_01`).

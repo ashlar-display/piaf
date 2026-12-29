@@ -65,7 +65,8 @@ fn decode_modes<S: ModeSink>(
 
 /// Decodes all mode-producing sections of the base block into `sink`, in byte order
 /// ([`decode_modes`]), with the sink-based DTD decoder. Returns the preferred timing.
-/// Called by `capabilities_from_edid_static` in bare `no_std` builds.
+/// Called by `capabilities_from_edid` and `capabilities_from_edid_static` in bare `no_std`
+/// builds.
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 pub(super) fn decode_base_modes<S: ModeSink>(
     base: &[u8; 128],
@@ -78,25 +79,14 @@ pub(super) fn decode_base_modes<S: ModeSink>(
 }
 
 /// The preferred timing's image-shape warning, if any; see
-/// `timings::preferred_image_shape_warning`. Used by the bare `no_std` static pipeline,
-/// after the base block's modes.
+/// `timings::preferred_image_shape_warning`. Used by the bare `no_std` pipelines, after the
+/// base block's modes.
 #[cfg(not(any(feature = "alloc", feature = "std")))]
 pub(super) fn preferred_image_shape_warning(
     mode: &VideoMode,
     size: (u16, u16),
 ) -> Option<EdidWarning> {
     timings::preferred_image_shape_warning(mode, size)
-}
-
-/// The preferred timing for the bare `no_std` `capabilities_from_edid`, decoded once with
-/// the caller's options; see `timings::decode_preferred_timing`.
-#[cfg(not(any(feature = "alloc", feature = "std")))]
-pub(super) fn decode_preferred_timing(
-    base: &[u8; 128],
-    env: DecodeEnv,
-    warn: &mut dyn ModeSink,
-) -> Option<VideoMode> {
-    timings::decode_preferred_timing(base, env, &mut |w| warn.push_warning(w))
 }
 
 /// Decodes the base block fields that are available in all build configurations,

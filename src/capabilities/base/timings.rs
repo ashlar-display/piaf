@@ -883,7 +883,7 @@ pub(crate) fn decode_dtd_slot(
         Ok(Some(m)) => with_dtd_source(m, block, dtd_index),
     };
     // Every declaration is kept (`ModeSink::push_mode`).
-    caps.supported_modes.push(mode.clone());
+    caps.push_mode(mode.clone());
     Some(mode)
 }
 
@@ -1011,25 +1011,6 @@ pub(super) fn preferred_timing_slot(base: &[u8; 128]) -> Option<&[u8]> {
         .find(|slot| is_timing_descriptor(slot))
 }
 
-/// The preferred timing decoded on its own, with the caller's border reading and source
-/// `Dtd { block: 0, area: DtdArea::Descriptors, index: 0 }`: for the bare `no_std`
-/// `capabilities_from_edid`, which has no mode list to decode it into. Warnings from decoding it go to `warn`.
-#[cfg(not(any(feature = "alloc", feature = "std")))]
-pub(super) fn decode_preferred_timing(
-    base: &[u8; 128],
-    env: DecodeEnv,
-    warn: &mut dyn FnMut(EdidWarning),
-) -> Option<VideoMode> {
-    let slot = preferred_timing_slot(base)?;
-    match build_dtd_mode(slot, env, warn) {
-        Ok(mode) => mode.map(|m| with_dtd_source(m, Some(0), 0)),
-        Err(w) => {
-            warn(w);
-            None
-        }
-    }
-}
-
 /// The image size a Detailed Timing Descriptor holds, in mm `(width, height)`: 12 bits each,
 /// the low bytes at 12 and 13 and the high nibbles together in byte 14 (VESA E-EDID A.2,
 /// Table 3.21). A size of 16 × 9 or 4 × 3 mm is an aspect and not a size; the caller reads it.
@@ -1117,8 +1098,8 @@ mod tests {
             )
         })
         .collect();
-        assert_eq!(caps.supported_modes, expected);
-        for mode in &caps.supported_modes {
+        assert_eq!(caps.supported_modes(), expected);
+        for mode in caps.supported_modes() {
             assert!(mode.pixel_clock_khz.is_some());
             assert!(mode.h_blank.is_some());
         }
@@ -1151,7 +1132,7 @@ mod tests {
                 timing,
                 super::dmt_mode_without_source(DmtId::new(id)).unwrap(),
             );
-            assert_eq!(caps.supported_modes, [expected], "DMT 0x{id:02X}");
+            assert_eq!(caps.supported_modes(), [expected], "DMT 0x{id:02X}");
         }
     }
 
@@ -1167,7 +1148,7 @@ mod tests {
 
         use EstablishedTiming as T;
         assert_eq!(
-            caps.supported_modes,
+            caps.supported_modes(),
             [
                 established(T::M720x400At70, VideoMode::new(720, 400, 70u32, false)),
                 established(T::M720x400At88, VideoMode::new(720, 400, 88u32, false)),
@@ -1216,7 +1197,7 @@ mod tests {
             (832, 624, 75, 57_284, 1152, 667),
             (1152, 870, 75, 100_000, 1456, 915),
         ];
-        for (mode, &(hfp, hsw, vfp, vsw)) in caps.supported_modes.iter().zip(&porches) {
+        for (mode, &(hfp, hsw, vfp, vsw)) in caps.supported_modes().iter().zip(&porches) {
             assert_eq!(
                 (
                     mode.h_front_porch,
@@ -1231,9 +1212,9 @@ mod tests {
                 mode.refresh_rate
             );
         }
-        assert_eq!(caps.supported_modes.len(), expected.len());
+        assert_eq!(caps.supported_modes().len(), expected.len());
         for (mode, &(w, h, rate, pc, h_total, v_total)) in
-            caps.supported_modes.iter().zip(&expected)
+            caps.supported_modes().iter().zip(&expected)
         {
             assert_eq!((mode.width, mode.height), (w, h));
             assert_eq!(mode.refresh_rate, Some(RefreshRate::integral(rate)));
@@ -1255,7 +1236,7 @@ mod tests {
             T::M1152x870At75,
         ];
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .map(|m| m.source)
                 .eq(timings.map(|timing| Some(ModeSource::Established { timing })))
@@ -1263,20 +1244,20 @@ mod tests {
         // Sync polarities: 720x400@70 is -hsync +vsync, 1152x870 +/+, the rest -/-.
         let sync = |m: &VideoMode| m.sync;
         assert_eq!(
-            sync(&caps.supported_modes[0]),
+            sync(&caps.supported_modes()[0]),
             Some(SyncDefinition::DigitalSeparate {
                 h_sync_positive: false,
                 v_sync_positive: true
             })
         );
         assert_eq!(
-            sync(&caps.supported_modes[4]),
+            sync(&caps.supported_modes()[4]),
             Some(SyncDefinition::DigitalSeparate {
                 h_sync_positive: true,
                 v_sync_positive: true
             })
         );
-        for mode in &caps.supported_modes[1..4] {
+        for mode in &caps.supported_modes()[1..4] {
             assert_eq!(
                 sync(mode),
                 Some(SyncDefinition::DigitalSeparate {
@@ -1304,7 +1285,7 @@ mod tests {
                 .with_established_non_dmt(non_dmt);
             let caps = established_with(&base, options);
             assert_eq!(
-                caps.supported_modes,
+                caps.supported_modes(),
                 core::slice::from_ref(&dmt_0x15),
                 "{non_dmt:?}"
             );
@@ -1312,7 +1293,7 @@ mod tests {
         // By default it is 1152x870, size and rate only.
         let caps = established_with(&base, DecodeOptions::new());
         assert_eq!(
-            caps.supported_modes,
+            caps.supported_modes(),
             [established(
                 EstablishedTiming::M1152x870At75,
                 VideoMode::new(1152, 870, 75u32, false)
@@ -1333,14 +1314,14 @@ mod tests {
         );
         // Only the DMT entry, 640x480@60, is left.
         let caps = established_with(&base, omit);
-        assert_eq!(caps.supported_modes, core::slice::from_ref(&at_60));
+        assert_eq!(caps.supported_modes(), core::slice::from_ref(&at_60));
         // Read as DMT 0x15, the 1152x870 bit is not one of them.
         let caps = established_with(
             &base,
             omit.with_established_1152x870(Established1152x870::Dmt1152x864),
         );
         assert_eq!(
-            caps.supported_modes,
+            caps.supported_modes(),
             [
                 at_60,
                 established(
@@ -1359,7 +1340,7 @@ mod tests {
             DecodeOptions::new().with_established_non_dmt(EstablishedNonDmt::LinuxTimings);
         let caps = established_with(&base, options);
         assert_eq!(
-            caps.supported_modes,
+            caps.supported_modes(),
             [established(
                 EstablishedTiming::M640x480At60,
                 super::dmt_mode_without_source(DmtId::new(0x04)).unwrap()
@@ -1382,17 +1363,17 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes.len(), 2);
-        assert_eq!(caps.supported_modes[0].width, 1920);
-        assert_eq!(caps.supported_modes[0].height, 1080);
+        assert_eq!(caps.supported_modes().len(), 2);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
+        assert_eq!(caps.supported_modes()[0].height, 1080);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(60))
         );
-        assert_eq!(caps.supported_modes[1].width, 1280);
-        assert_eq!(caps.supported_modes[1].height, 1024);
+        assert_eq!(caps.supported_modes()[1].width, 1280);
+        assert_eq!(caps.supported_modes()[1].height, 1024);
         assert_eq!(
-            caps.supported_modes[1].refresh_rate,
+            caps.supported_modes()[1].refresh_rate,
             Some(RefreshRate::integral(75))
         );
     }
@@ -1425,11 +1406,11 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert_eq!(caps.supported_modes[0].width, 1920);
-        assert_eq!(caps.supported_modes[0].height, 1080);
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert_eq!(caps.supported_modes()[0].width, 1920);
+        assert_eq!(caps.supported_modes()[0].height, 1080);
         assert_eq!(
-            caps.supported_modes[0].refresh_rate,
+            caps.supported_modes()[0].refresh_rate,
             Some(RefreshRate::integral(60))
         );
         assert_eq!(caps.min_v_rate, Some(48));
@@ -1476,8 +1457,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes.len(), 1);
-        let mode = &caps.supported_modes[0];
+        assert_eq!(caps.supported_modes().len(), 1);
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.h_front_porch, 600);
         assert_eq!(mode.h_sync_width, 300);
         assert_eq!(mode.v_front_porch, 52);
@@ -1512,7 +1493,7 @@ mod tests {
 
         // Two declarations: the standard timing, then the DTD with its own sync detail.
         let mut modes = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .filter(|m| m.width == 1920 && m.height == 1080);
         let standard = modes.next().unwrap();
@@ -1562,8 +1543,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes.len(), 1);
-        assert!(caps.supported_modes[0].is_interlaced());
+        assert_eq!(caps.supported_modes().len(), 1);
+        assert!(caps.supported_modes()[0].is_interlaced());
         assert_eq!(caps.preferred_image_size_mm, Some((527, 296)));
     }
 
@@ -1587,7 +1568,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
 
-        assert!(!caps.supported_modes[0].is_interlaced());
+        assert!(!caps.supported_modes()[0].is_interlaced());
         assert_eq!(caps.preferred_image_size_mm, None);
     }
 
@@ -1608,7 +1589,7 @@ mod tests {
         base[0x47] = flags;
         let mut caps = DisplayCapabilities::default();
         BaseBlockHandler.process(&[&base], &mut caps, &mut Vec::new());
-        caps.supported_modes.into_iter().next().unwrap()
+        caps.supported_modes()[0].clone()
     }
 
     /// A base block with one DTD: 1920×1080, 148.50 MHz, blanking 280 × 45, and the given
@@ -1674,13 +1655,13 @@ mod tests {
             let caps = decode_base(&base);
             assert_eq!(caps.preferred_image_size_mm, None, "{h_mm}x{v_mm}");
             assert_eq!(
-                caps.preferred_timing.unwrap().picture_aspect,
+                caps.preferred_timing.as_ref().unwrap().picture_aspect,
                 Some(aspect),
                 "{h_mm}x{v_mm}"
             );
-            assert_eq!(caps.supported_modes[0].picture_aspect, Some(aspect));
+            assert_eq!(caps.supported_modes()[0].picture_aspect, Some(aspect));
             // The second descriptor, 600 x 340 mm, is a size and declares nothing.
-            assert_eq!(caps.supported_modes[1].picture_aspect, None);
+            assert_eq!(caps.supported_modes()[1].picture_aspect, None);
         }
     }
 
@@ -1690,9 +1671,9 @@ mod tests {
         let mut base = base_with_sized_second_dtd();
         set_image_size(&mut base, 0x48, 16, 9);
         let caps = decode_base(&base);
-        assert_eq!(caps.supported_modes[0].picture_aspect, None);
+        assert_eq!(caps.supported_modes()[0].picture_aspect, None);
         assert_eq!(
-            caps.supported_modes[1].picture_aspect,
+            caps.supported_modes()[1].picture_aspect,
             Some(PictureAspect::R16_9)
         );
     }
@@ -1705,7 +1686,7 @@ mod tests {
             set_image_size(&mut base, 0x36, h_mm, v_mm);
             let caps = decode_base(&base);
             assert_eq!(caps.preferred_image_size_mm, Some((h_mm, v_mm)));
-            assert_eq!(caps.preferred_timing.unwrap().picture_aspect, None);
+            assert_eq!(caps.preferred_timing.as_ref().unwrap().picture_aspect, None);
         }
     }
 
@@ -1772,7 +1753,7 @@ mod tests {
             })
         );
         // The same mode as in the list.
-        assert_eq!(caps.supported_modes, core::slice::from_ref(preferred));
+        assert_eq!(caps.supported_modes(), core::slice::from_ref(preferred));
     }
 
     #[test]
@@ -1789,7 +1770,7 @@ mod tests {
         // The fixture's manufacturer ID is all zero, which is not what this test is about.
         let warnings: Vec<_> = caps
             .iter_warnings()
-            .filter_map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+            .filter_map(|w| w.downcast_ref::<EdidWarning>().copied())
             .filter(|w| *w != EdidWarning::InvalidManufacturerId)
             .collect();
         assert_eq!(
@@ -1861,12 +1842,15 @@ mod tests {
 
         // The preferred timing is the DTD's declaration, the second in address order.
         assert_eq!(caps.preferred_timing.as_ref().unwrap().h_front_porch, 88);
-        assert_eq!(caps.supported_modes.len(), 2);
+        assert_eq!(caps.supported_modes().len(), 2);
         assert!(matches!(
-            caps.supported_modes[0].source,
+            caps.supported_modes()[0].source,
             Some(ModeSource::Standard { .. })
         ));
-        assert_eq!(caps.preferred_timing.as_ref(), caps.supported_modes.get(1));
+        assert_eq!(
+            caps.preferred_timing.as_ref(),
+            caps.supported_modes().get(1)
+        );
     }
 
     #[test]
@@ -1895,13 +1879,13 @@ mod tests {
                 "1.{revision} {features:#x}"
             );
             // The timing itself is decoded either way.
-            assert!(caps.supported_modes.iter().any(|m| m.width == 1920));
+            assert!(caps.supported_modes().iter().any(|m| m.width == 1920));
         }
     }
 
     fn borders_warnings(caps: &DisplayCapabilities) -> Vec<EdidWarning> {
         caps.iter_warnings()
-            .filter_map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+            .filter_map(|w| w.downcast_ref::<EdidWarning>().copied())
             .filter(|w| matches!(w, EdidWarning::DtdBordersAmbiguous { .. }))
             .collect()
     }
@@ -1909,7 +1893,7 @@ mod tests {
     #[test]
     fn test_dtd_h_blank_without_borders() {
         let caps = decode_base(&base_with_bordered_1080p(0, 0));
-        assert_eq!(caps.supported_modes[0].h_blank, Some(280));
+        assert_eq!(caps.supported_modes()[0].h_blank, Some(280));
         assert!(borders_warnings(&caps).is_empty());
     }
 
@@ -1917,7 +1901,7 @@ mod tests {
     fn test_dtd_h_blank_with_borders_reads_edid_1_3() {
         // EDID 1.3: the 280 of blanking include 8 + 8 pixels of border.
         let caps = decode_base(&base_with_bordered_1080p(8, 2));
-        let mode = &caps.supported_modes[0];
+        let mode = &caps.supported_modes()[0];
         assert_eq!(mode.h_blank, Some(264));
         assert_eq!(mode.h_border, 8);
         // The refresh rate takes the same reading: 148.5 MHz / (2200 × 1125) = 60 Hz.
@@ -1937,13 +1921,13 @@ mod tests {
     fn test_dtd_borders_wider_than_blanking_leave_h_blank_unset() {
         // 2 × 150 > 280: no reading fits.
         let caps = decode_base(&base_with_bordered_1080p(150, 0));
-        assert_eq!(caps.supported_modes[0].h_blank, None);
+        assert_eq!(caps.supported_modes()[0].h_blank, None);
         assert_eq!(borders_warnings(&caps).len(), 1);
     }
 
     fn inconsistent_warnings(caps: &DisplayCapabilities) -> Vec<EdidWarning> {
         caps.iter_warnings()
-            .filter_map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+            .filter_map(|w| w.downcast_ref::<EdidWarning>().copied())
             .filter(|w| matches!(w, EdidWarning::DtdBlankingInconsistent { .. }))
             .collect()
     }
@@ -1952,11 +1936,11 @@ mod tests {
     fn test_dtd_border_boundary_against_porch_and_sync() {
         // Blanking 280, front porch 88, sync 44: the 1.3 reading needs 280 − 2b ≥ 132.
         let caps = decode_base(&base_with_bordered_1080p(74, 0)); // 280 − 148 = 132
-        assert_eq!(caps.supported_modes[0].h_blank, Some(132));
+        assert_eq!(caps.supported_modes()[0].h_blank, Some(132));
         assert!(inconsistent_warnings(&caps).is_empty());
 
         let caps = decode_base(&base_with_bordered_1080p(75, 0)); // 280 − 150 = 130
-        assert_eq!(caps.supported_modes[0].h_blank, None);
+        assert_eq!(caps.supported_modes()[0].h_blank, None);
         assert_eq!(
             inconsistent_warnings(&caps),
             [EdidWarning::DtdBlankingInconsistent {
@@ -1977,7 +1961,7 @@ mod tests {
         base[0x3E] = 200;
         base[0x3F] = 100;
         let caps = decode_base(&base);
-        assert_eq!(caps.supported_modes[0].h_blank, None);
+        assert_eq!(caps.supported_modes()[0].h_blank, None);
         assert_eq!(inconsistent_warnings(&caps).len(), 1);
         assert!(borders_warnings(&caps).is_empty());
     }
@@ -2436,7 +2420,7 @@ mod tests {
         };
         use display_types::PictureAspect::{R4_3, R16_9, R16_10};
         assert_eq!(
-            caps.supported_modes,
+            caps.supported_modes(),
             [
                 dmt(0x1C, R16_10).with_source(standard(1, Some(0x1C))),
                 // Linux's size-and-rate match finds the interlaced DMT 0x0F; the code is not

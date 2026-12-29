@@ -8,11 +8,9 @@ mod t7vtdb;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use audio::{AudioFormat, AudioFormatInfo, AudioSampleRates, ShortAudioDescriptor};
-pub use display_types::cea861::Cea861Flags;
+pub use display_types::cea861::{Audio3dChannels, Audio3dSpeakerAllocation, Cea861Flags};
 #[cfg(any(feature = "alloc", feature = "std"))]
-pub use display_types::cea861::{
-    Audio3dChannels, Audio3dSpeakerAllocation, Cea861Capabilities, HdmiAudioBlock,
-};
+pub use display_types::cea861::{Cea861Capabilities, HdmiAudioBlock};
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use extended_blocks::{
     ColorimetryBlock, ColorimetryFlags, DtcPointEncoding, HdmiDscMaxSlices, HdmiForumDsc,
@@ -23,11 +21,19 @@ pub use extended_blocks::{
     VesaTransferCharacteristic, VideoCapability, VideoCapabilityFlags, VtbExtBlock, infoframe_type,
 };
 #[cfg(any(feature = "alloc", feature = "std"))]
-pub use hdmi_vsdb::{HdmiVsdb, HdmiVsdbFlags};
+pub use hdmi_vsdb::{ContentTypes, HdmiVsdb, HdmiVsdbFlags};
 
 pub(crate) use display_types::cea861::{SvdByte, vic_to_mode};
 
 use core::ops::RangeInclusive;
+
+/// Byte 1 of a CTA extension block: its revision.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const CTA_REVISION_OFFSET: usize = 1;
+
+/// Byte 3 of a CTA extension block: its flags.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const CTA_FLAGS_OFFSET: usize = 3;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::capabilities::base::timings::decode_dtd_slot;
@@ -106,7 +112,7 @@ impl ExtensionHandler for Cea861Handler {
     ) {
         let env = ctx.env();
         let Some(first) = blocks.first() else { return };
-        let flags = Cea861Flags::from_bits_truncate(first[3]);
+        let flags = Cea861Flags::from_bits_truncate(first[CTA_FLAGS_OFFSET]);
 
         // Take-merge: another source (e.g. DisplayID 2.x block 0x81) may have already
         // populated CTA-861 caps for this sink. Merge into that struct rather than
@@ -115,6 +121,8 @@ impl ExtensionHandler for Cea861Handler {
             .take_extension_data::<Cea861Capabilities>(0x02)
             .unwrap_or_else(|| Cea861Capabilities::new(flags));
         cea_caps.flags |= flags;
+        // The extension the flags are from. A DisplayID block's merge states neither.
+        cea_caps.revision = Some(first[CTA_REVISION_OFFSET]);
 
         // The VICs of the blocks before, which the next block's are numbered on from.
         let mut vics = CtaVicCounts::default();
@@ -377,7 +385,7 @@ fn read_svd(byte: u8, setting: Svd221To235) -> (u8, bool) {
         return (byte & SVD_LOW_SEVEN_BITS, false);
     }
     match SvdByte::from_byte(byte) {
-        SvdByte::Vic { vic, native } => (vic, native),
+        SvdByte::Vic { vic, native, .. } => (vic, native),
         SvdByte::Reserved(byte) => (byte, false),
     }
 }
@@ -422,7 +430,7 @@ fn handle_video_data_block(
         vics.svds += 1;
 
         match vic_declaration(vic, source) {
-            Ok(mode) => caps.supported_modes.push(mode),
+            Ok(mode) => caps.push_mode(mode),
             Err(warning) => caps.push_warning(warning),
         }
     }
@@ -487,7 +495,7 @@ fn handle_extended_tag_block(
                 parse_vtb_ext(&block_data[1..], block, env, &mut |w| caps.push_warning(w))
             {
                 for timing in &vtb.timings {
-                    caps.supported_modes.push(timing.clone());
+                    caps.push_mode(timing.clone());
                 }
                 cea_caps.vtb_ext.push(vtb);
             }
@@ -522,7 +530,7 @@ fn handle_extended_tag_block(
                 place_vic(&mut cea_caps.y420_vics, index, vic);
                 vics.y420_vics += 1;
                 match vic_declaration(vic, source) {
-                    Ok(mode) => caps.supported_modes.push(mode),
+                    Ok(mode) => caps.push_mode(mode),
                     Err(warning) => caps.push_warning(warning),
                 }
             }
@@ -550,7 +558,7 @@ fn handle_extended_tag_block(
             }
             let warn = &mut |w| caps.push_warning(w);
             if let Some(t7) = parse_t7vtdb(&block_data[1..], source, env, warn) {
-                caps.supported_modes.push(t7.mode.clone());
+                caps.push_mode(t7.mode.clone());
                 cea_caps.t7_vtdb.push(t7);
             }
         }
@@ -559,7 +567,7 @@ fn handle_extended_tag_block(
             let warn = &mut |w| caps.push_warning(w);
             if let Some(t8) = parse_t8vtdb(&block_data[1..], block, position, warn) {
                 for mode in &t8.timings {
-                    caps.supported_modes.push(mode.clone());
+                    caps.push_mode(mode.clone());
                 }
                 cea_caps.t8_vtdb.push(t8);
             }
@@ -571,7 +579,7 @@ fn handle_extended_tag_block(
                         VideoMode::new(entry.width, entry.height, entry.refresh_hz, false);
                     mode.source =
                         cta_displayid_source(block, DisplayIdTiming::TypeX, &mut positions.type_x);
-                    caps.supported_modes.push(mode);
+                    caps.push_mode(mode);
                 }
                 cea_caps.t10_vtdb.push(t10);
             }
@@ -895,7 +903,7 @@ mod tests {
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut warnings);
 
         assert!(
-            caps.warnings
+            caps.warnings()
                 .iter()
                 .any(|w| (**w).downcast_ref::<EdidWarning>()
                     == Some(&EdidWarning::MalformedDataBlock))
@@ -921,15 +929,15 @@ mod tests {
         assert_eq!(cea.vics, vec![(16, true), (4, false), (1, false)]);
 
         // All three VICs should produce entries in supported_modes
-        assert_eq!(caps.supported_modes.len(), 3);
-        assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+        assert_eq!(caps.supported_modes().len(), 3);
+        assert!(caps.supported_modes().iter().any(|m| m.width == 1920
             && m.height == 1080
             && m.refresh_rate == Some(RefreshRate::integral(60))
             && !m.is_interlaced()));
-        assert!(caps.supported_modes.iter().any(|m| m.width == 1280
+        assert!(caps.supported_modes().iter().any(|m| m.width == 1280
             && m.height == 720
             && m.refresh_rate == Some(RefreshRate::integral(60))));
-        assert!(caps.supported_modes.iter().any(|m| m.width == 640
+        assert!(caps.supported_modes().iter().any(|m| m.width == 640
             && m.height == 480
             && m.refresh_rate == Some(RefreshRate::integral(60))));
     }
@@ -953,7 +961,7 @@ mod tests {
         assert_eq!(cea.vics.len(), 2);
         // …and supported_modes has an entry for each.
         assert_eq!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .filter(|m| m.width == 1920
                     && m.height == 1080
@@ -982,7 +990,7 @@ mod tests {
         assert_eq!(vics, vec![16, 0, 4, 128, 1, 254, 255]);
         assert!(cea.vics.iter().all(|&(_, native)| !native));
         let indices: Vec<_> = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .map(|m| match m.source {
                 Some(ModeSource::Svd { index, .. }) => index,
@@ -1025,7 +1033,7 @@ mod tests {
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
 
         assert!(
-            caps.supported_modes.iter().any(|m| m.width == 2560
+            caps.supported_modes().iter().any(|m| m.width == 2560
                 && m.height == 1440
                 && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(145)),
             "2560×1440@145 (144.95 Hz) not found in supported_modes"
@@ -1047,7 +1055,7 @@ mod tests {
 
     fn edid_warnings(caps: &DisplayCapabilities) -> Vec<EdidWarning> {
         caps.iter_warnings()
-            .filter_map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+            .filter_map(|w| w.downcast_ref::<EdidWarning>().copied())
             .collect()
     }
 
@@ -1065,7 +1073,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
         assert_eq!(edid_warnings(&caps), [ambiguous]);
-        assert_eq!(caps.supported_modes[0].h_blank, Some(144));
+        assert_eq!(caps.supported_modes()[0].h_blank, Some(144));
 
         let mut sink = Collect::default();
         cea861_process_into_sink(
@@ -1100,7 +1108,11 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
         assert_eq!(edid_warnings(&caps), [ambiguous]);
-        assert!(caps.supported_modes.iter().any(|m| m.h_blank == Some(272)));
+        assert!(
+            caps.supported_modes()
+                .iter()
+                .any(|m| m.h_blank == Some(272))
+        );
 
         let mut sink = Collect::default();
         cea861_process_into_sink(
@@ -1124,7 +1136,7 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         ExtensionHandler::process(&Cea861Handler, &[&ext], &mut caps, &mut Vec::new());
 
-        assert!(caps.supported_modes.is_empty());
+        assert!(caps.supported_modes().is_empty());
     }
 
     #[test]
@@ -1163,7 +1175,7 @@ mod tests {
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
         assert_eq!(cea.y420_vics, vec![96]);
         // VIC 96 = 3840×2160@50Hz — should appear in supported_modes
-        assert!(caps.supported_modes.iter().any(|m| m.width == 3840
+        assert!(caps.supported_modes().iter().any(|m| m.width == 3840
             && m.height == 2160
             && m.refresh_rate == Some(RefreshRate::integral(50))));
     }
@@ -1182,7 +1194,7 @@ mod tests {
         let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
         assert_eq!(cea.vics, vec![(193, false), (219, false), (1, true)]);
         let sizes: Vec<_> = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .map(|m| (m.width, m.height))
             .collect();
@@ -1222,7 +1234,7 @@ mod tests {
             let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
             assert_eq!(cea.vics, vics.map(|vic| (vic, false)));
             assert_eq!(cea.y420_vics, vics);
-            assert_eq!(caps.supported_modes.len(), expected);
+            assert_eq!(caps.supported_modes().len(), expected);
 
             let mut sink = Collect::default();
             let mut counts = CtaVicCounts::default();
@@ -1336,7 +1348,7 @@ mod tests {
             let cea = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
             assert_eq!(cea.vics, vec![(1, true)]);
             assert_eq!(cea.y420_vics, y420_vics);
-            assert_eq!(caps.supported_modes.len(), expected);
+            assert_eq!(caps.supported_modes().len(), expected);
 
             let mut sink = Collect::default();
             let mut counts = CtaVicCounts::default();
@@ -1399,7 +1411,7 @@ mod tests {
         );
         assert_eq!(cea.y420_vics, vec![128, 254]);
         assert_eq!(edid_warnings(&caps), warnings);
-        assert!(caps.supported_modes.iter().map(|m| m.source).eq(sources));
+        assert!(caps.supported_modes().iter().map(|m| m.source).eq(sources));
 
         let mut sink = Collect::default();
         let mut counts = CtaVicCounts::default();

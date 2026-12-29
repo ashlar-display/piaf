@@ -35,7 +35,7 @@ if let Some(did) = caps.get_extension_data::<DisplayIdCapabilities>(0x70) {
 }
 ```
 
-Video modes decoded from DisplayID timing blocks are added to `caps.supported_modes`
+Video modes decoded from DisplayID timing blocks are added to `caps.supported_modes()`
 alongside modes from the base block and CEA-861.
 
 ## Static pipeline
@@ -64,7 +64,7 @@ section header and reassembly path but a disjoint data block tag space — see
 
 ## `DisplayIdCapabilities`
 
-Stored under tag `0x70` in `DisplayCapabilities::extension_data`:
+Stored under tag `0x70` in `DisplayCapabilities`' extension data (`get_extension_data(0x70)`):
 
 | Field          | Type | Description                                                          |
 |----------------|------|----------------------------------------------------------------------|

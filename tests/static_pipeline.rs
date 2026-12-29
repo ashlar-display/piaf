@@ -264,8 +264,7 @@ fn test_static_base_block_warning_via_alloc_pipeline() {
     assert!(
         alloc_caps
             .iter_warnings()
-            .any(|w| (**w).downcast_ref::<EdidWarning>()
-                == Some(&EdidWarning::InvalidManufacturerId)),
+            .any(|w| w.downcast_ref::<EdidWarning>() == Some(&EdidWarning::InvalidManufacturerId)),
         "expected InvalidManufacturerId warning in alloc caps"
     );
 }
@@ -300,7 +299,7 @@ fn test_static_same_modes_as_alloc() {
     let static_caps: StaticDisplayCapabilities<64> =
         capabilities_from_edid_static(&parsed_static, STANDARD_HANDLERS);
 
-    let mut alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let mut alloc_modes: Vec<_> = alloc_caps.supported_modes().iter().collect();
     let mut static_modes: Vec<_> = static_caps.iter_modes().collect();
 
     // Sort both by (width, height, refresh_rate, interlaced) for stable comparison
@@ -392,7 +391,7 @@ fn static_pipeline_keeps_parse_warnings() {
     let dynamic = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
     let dynamic: Vec<EdidWarning> = dynamic
         .iter_warnings()
-        .filter_map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+        .filter_map(|w| w.downcast_ref::<EdidWarning>().copied())
         .collect();
     assert_eq!(dynamic, PARSE_THEN_BASE_WARNINGS);
 
@@ -442,7 +441,7 @@ fn test_static_same_modes_as_alloc_with_established_and_standard_timings() {
     let static_caps: StaticDisplayCapabilities<64> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
     assert_eq!(static_caps.modes_dropped(), 0);
-    let alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let alloc_modes: Vec<_> = alloc_caps.supported_modes().iter().collect();
     let static_modes: Vec<_> = static_caps.iter_modes().collect();
     assert_eq!(alloc_modes, static_modes);
     for (w, h) in [(640, 480), (800, 600), (1024, 768)] {
@@ -463,7 +462,7 @@ fn assert_same_modes_as_alloc(bytes: &[u8]) {
     let static_caps: StaticDisplayCapabilities<16> =
         capabilities_from_edid_static(&parsed, STANDARD_HANDLERS);
     assert_eq!(static_caps.modes_dropped(), 0);
-    let alloc_modes: Vec<_> = alloc_caps.supported_modes.iter().collect();
+    let alloc_modes: Vec<_> = alloc_caps.supported_modes().iter().collect();
     let static_modes: Vec<_> = static_caps.iter_modes().collect();
     assert_eq!(alloc_modes, static_modes);
 }
@@ -605,7 +604,9 @@ fn both_pipelines_keep_the_same_list_in_every_order() {
         let bytes = std::fs::read(path).unwrap();
         let parsed = parse_edid(&bytes, &library).unwrap();
         let parsed_static = parse_edid(&bytes, &registry).unwrap();
-        let address = capabilities_from_edid(&parsed, &library).supported_modes;
+        let address = capabilities_from_edid(&parsed, &library)
+            .supported_modes()
+            .to_vec();
         for (i, &order) in orders.iter().enumerate() {
             let options = DecodeOptions::new();
             let alloc = capabilities_from_edid_with_options(&parsed, &library, options, order);
@@ -618,14 +619,14 @@ fn both_pipelines_keep_the_same_list_in_every_order() {
             let kind = order.kind();
             assert_eq!(fixed.modes_dropped(), 0, "{path:?}");
             assert!(
-                fixed.iter_modes().eq(alloc.supported_modes.iter()),
+                fixed.iter_modes().eq(alloc.supported_modes().iter()),
                 "{path:?} {kind:?}"
             );
-            assert_eq!((alloc.modes_order, fixed.modes_order()), (kind, kind));
+            assert_eq!((alloc.modes_order(), fixed.modes_order()), (kind, kind));
             let mut derived = address.clone();
             sort_modes(&mut derived, order);
-            assert_eq!(derived, alloc.supported_modes, "{path:?} {kind:?}");
-            reordered[i] += usize::from(alloc.supported_modes != address);
+            assert_eq!(derived, alloc.supported_modes(), "{path:?} {kind:?}");
+            reordered[i] += usize::from(alloc.supported_modes() != address);
         }
     }
     assert_eq!(reordered[0], 0, "ListOrder keeps address order");
@@ -657,7 +658,7 @@ fn both_outputs_group_their_modes_alike() {
     ) -> Vec<(VideoMode, Vec<Option<piaf::ModeSource>>)>
     where
         I: Iterator<Item = &'a VideoMode> + Clone,
-        S: AsRef<[piaf::GroupSlot]>,
+        S: piaf::GroupStorage,
     {
         groups
             .iter()
@@ -681,7 +682,7 @@ fn both_outputs_group_their_modes_alike() {
         );
         assert_eq!(summary(&a), summary(&f), "{path:?}");
         assert_eq!((a.ungrouped(), f.ungrouped()), (0, 0));
-        shared += usize::from(a.len() < alloc.supported_modes.len());
+        shared += usize::from(a.len() < alloc.supported_modes().len());
         let (a, f) = (alloc.mode_groups(&same_size), fixed.mode_groups(&same_size));
         assert_eq!(summary(&a), summary(&f), "{path:?}");
     }

@@ -4,12 +4,12 @@ mod displayid;
 
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use base::BaseBlockHandler;
-pub use cea861::Cea861Flags;
+pub use cea861::{Audio3dChannels, Audio3dSpeakerAllocation, Cea861Flags};
 #[cfg(any(feature = "alloc", feature = "std"))]
 pub use cea861::{
-    Audio3dChannels, Audio3dSpeakerAllocation, AudioFormat, AudioFormatInfo, AudioSampleRates,
-    Cea861Capabilities, ColorimetryBlock, ColorimetryFlags, DtcPointEncoding, HdmiAudioBlock,
-    HdmiDscMaxSlices, HdmiForumDsc, HdmiForumFrl, HdmiForumSinkCap, HdmiVsdb, HdmiVsdbFlags,
+    AudioFormat, AudioFormatInfo, AudioSampleRates, Cea861Capabilities, ColorimetryBlock,
+    ColorimetryFlags, ContentTypes, DtcPointEncoding, HdmiAudioBlock, HdmiDscMaxSlices,
+    HdmiForumDsc, HdmiForumFrl, HdmiForumSinkCap, HdmiVsdb, HdmiVsdbFlags,
     HdrDynamicMetadataDescriptor, HdrEotf, HdrStaticMetadata, InfoFrameDescriptor,
     RoomConfigurationBlock, ShortAudioDescriptor, SpeakerAllocation, SpeakerAllocationFlags,
     SpeakerAllocationFlags2, SpeakerAllocationFlags3, SpeakerLocationEntry, T7VtdbBlock,
@@ -54,19 +54,26 @@ use crate::model::options::{DecodeOptions, EdidFacts};
 use crate::model::prelude::{Box, Vec};
 use display_types::{ListOrder, ModeOrder};
 
-/// A [`ModeSink`] that discards all output.
+/// A [`ModeSink`] that keeps no mode and holds the first warnings, counting the rest.
 ///
-/// Used by [`capabilities_from_edid`] in bare `no_std` builds where `DisplayCapabilities`
-/// carries no warning or mode storage. Warnings are unrecoverable in that path; use
-/// [`capabilities_from_edid_static`] if warnings are needed in a bare `no_std` build.
+/// Used by [`capabilities_from_edid`] in bare `no_std` builds.
 #[cfg(not(any(feature = "alloc", feature = "std")))]
-struct NullSink;
+#[derive(Default)]
+struct HeldWarnings {
+    warnings: [Option<crate::model::diagnostics::EdidWarning>; crate::MAX_STATIC_WARNINGS],
+    dropped: u16,
+}
 
 #[cfg(not(any(feature = "alloc", feature = "std")))]
-impl ModeSink for NullSink {
+impl ModeSink for HeldWarnings {
     fn push_mode(&mut self, _: crate::model::capabilities::VideoMode) {}
     fn push_displayid_preferred(&mut self, _: crate::model::capabilities::ModeSource) {}
-    fn push_warning(&mut self, _: crate::model::diagnostics::EdidWarning) {}
+    fn push_warning(&mut self, warning: crate::model::diagnostics::EdidWarning) {
+        match self.warnings.iter_mut().find(|held| held.is_none()) {
+            Some(free) => *free = Some(warning),
+            None => self.dropped = self.dropped.saturating_add(1),
+        }
+    }
 }
 
 #[cfg(any(feature = "alloc", feature = "std"))]
@@ -94,16 +101,16 @@ impl ExtensionLibrary {
 ///
 /// Base handlers are called first (in registration order), then extension block handlers are
 /// called for each extension block whose tag matches a registered entry in `library`.
-#[cfg_attr(
-    any(feature = "alloc", feature = "std"),
-    doc = " Warnings are collected into [`DisplayCapabilities::warnings`] in the order they occurred,"
-)]
-#[cfg_attr(
-    not(any(feature = "alloc", feature = "std")),
-    doc = " Warnings are collected into `DisplayCapabilities::warnings` in the order they occurred,"
-)]
+/// Warnings are collected in the order they occurred,
 /// as [`capabilities_from_edid_static`] gives them: the parser's first, then each handler's,
 /// a handler's `warnings` list after the warnings it pushed into `caps`.
+///
+/// Without `alloc` no handler runs. The parser's and the base block's warnings are counted in
+/// `warnings_dropped`, unless another dependency turns display-types' `alloc` on: then
+/// `DisplayCapabilities` keeps the parser's and the first [`MAX_STATIC_WARNINGS`] of the base
+/// block's, and counts the rest.
+///
+/// [`MAX_STATIC_WARNINGS`]: crate::MAX_STATIC_WARNINGS
 ///
 /// The modes come in address order, as [`capabilities_from_edid_static`] gives them: blocks
 /// by number, each in byte order, however the extension tags interleave, a neutral order to
@@ -157,7 +164,7 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
         let base_ctx = HandlerContext::new(options, &[0]).with_facts(facts);
         for handler in &library.base_handlers {
             handler.process_in_context(&[base], &mut caps, &mut warnings, &base_ctx);
-            caps.warnings.append(&mut warnings);
+            caps.append_warnings(warnings.drain(..));
         }
 
         // 2. Dispatch extension blocks: for each registered handler, collect all
@@ -169,7 +176,7 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
                 if !blocks.is_empty() {
                     let ctx = HandlerContext::new(options, &numbers).with_facts(facts);
                     handler.process_in_context(&blocks, &mut caps, &mut warnings, &ctx);
-                    caps.warnings.append(&mut warnings);
+                    caps.append_warnings(warnings.drain(..));
                 }
             }
         }
@@ -177,9 +184,10 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
         // 3. Address order: each handler pushed its blocks' declarations in order, but the
         // handlers ran by tag, so their modes are put in block order. Then the caller's
         // order, stable, so address order stays inside its ties.
-        crate::model::capabilities::sort_by_block(&mut caps.supported_modes);
-        display_types::sort_modes(&mut caps.supported_modes, order);
-        caps.modes_order = order.kind();
+        let mut modes = caps.take_modes();
+        crate::model::capabilities::sort_by_block(&mut modes);
+        caps.set_modes(modes);
+        caps.sort_modes(order);
     }
 
     #[cfg(not(any(feature = "alloc", feature = "std")))]
@@ -188,10 +196,28 @@ pub fn capabilities_from_edid_with_options<T: EdidSource, O: ModeOrder + ?Sized>
         // reach the preferred timing, the one decoded mode this output holds; there is no
         // mode list to keep in `order`.
         let _ = (library, order);
-        base::decode_base_block(edid.base_block(), &mut caps, &mut NullSink, &options);
+        // The warnings the `alloc` build reports from the parser and the base block, each
+        // counted in `warnings_dropped`. The base block's modes are decoded for the
+        // preferred timing and for their warnings.
+        for &warning in edid.parse_warnings() {
+            caps.push_warning(warning);
+        }
+        caps.add_warnings_dropped(edid.parse_warnings_dropped());
+        // The base block's warnings are held aside, then pushed: `caps` is written while they
+        // are found. A display-types built with `alloc` keeps them, as it keeps the parser's.
+        let mut held = HeldWarnings::default();
+        base::decode_base_block(edid.base_block(), &mut caps, &mut held, &options);
         let env = DecodeEnv::new(options, edid_facts(edid));
-        caps.preferred_timing =
-            base::decode_preferred_timing(edid.base_block(), env, &mut NullSink);
+        caps.preferred_timing = base::decode_base_modes(edid.base_block(), &mut held, env);
+        if let (Some(mode), Some(size)) = (&caps.preferred_timing, caps.preferred_image_size_mm) {
+            if let Some(warning) = base::preferred_image_shape_warning(mode, size) {
+                held.push_warning(warning);
+            }
+        }
+        for warning in held.warnings.into_iter().flatten() {
+            caps.push_warning(warning);
+        }
+        caps.add_warnings_dropped(held.dropped);
     }
 
     caps
@@ -291,7 +317,7 @@ pub fn capabilities_from_edid_static_with_options<
         // the same order as that path (header and preferred-timing warnings, collected in
         // `w`, before the DTDs'), so a full warning list keeps the same warnings in every
         // build.
-        for warning in w.iter().chain(base_caps.warnings.iter()) {
+        for warning in w.iter().chain(base_caps.warnings()) {
             if let Some(&edid_warning) =
                 (**warning).downcast_ref::<crate::model::diagnostics::EdidWarning>()
             {
@@ -311,6 +337,10 @@ pub fn capabilities_from_edid_static_with_options<
         );
     }
 
+    // The modes come out first: taking them needs the whole value, before fields move out.
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    let base_modes = base_caps.take_modes();
+
     // Step 2 — Copy all scalar fields from the temporary into the static output.
     caps.manufacturer = base_caps.manufacturer;
     caps.manufacture_date = base_caps.manufacture_date;
@@ -323,6 +353,7 @@ pub fn capabilities_from_edid_static_with_options<
     caps.white_points = base_caps.white_points;
     caps.digital = base_caps.digital;
     caps.color_bit_depth = base_caps.color_bit_depth;
+    caps.base_color_bit_depth = base_caps.base_color_bit_depth;
     caps.chromaticity = base_caps.chromaticity;
     caps.gamma = base_caps.gamma;
     caps.display_features = base_caps.display_features;
@@ -346,9 +377,9 @@ pub fn capabilities_from_edid_static_with_options<
     // Step 3 — Populate modes.
     #[cfg(any(feature = "alloc", feature = "std"))]
     {
-        // base_caps.supported_modes was populated by BaseBlockHandler above.
+        // The base block's modes, as BaseBlockHandler pushed them above.
         let mut sink = OrderedSink::new(&mut caps, order);
-        for mode in base_caps.supported_modes {
+        for mode in base_modes {
             sink.push_mode(mode);
         }
     }
@@ -581,13 +612,13 @@ mod tests {
     ) -> (Vec<&crate::model::capabilities::VideoMode>, usize) {
         use crate::model::diagnostics::EdidWarning;
         let modes = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .filter(|m| m.h_border == 2)
             .collect();
         let ambiguous = caps
             .iter_warnings()
-            .filter_map(|w| (**w).downcast_ref::<EdidWarning>())
+            .filter_map(|w| w.downcast_ref::<EdidWarning>())
             .filter(|w| matches!(w, EdidWarning::DtdBordersAmbiguous { .. }))
             .count();
         (modes, ambiguous)
@@ -660,7 +691,7 @@ mod tests {
             y420(2, 2, 101),
         ];
         assert!(
-            caps.supported_modes
+            caps.supported_modes()
                 .iter()
                 .map(|m| m.source)
                 .eq(expected.map(Some))
@@ -685,8 +716,8 @@ mod tests {
         let mut caps = DisplayCapabilities::default();
         ExtensionHandler::process(&Cea861Handler, &[block], &mut caps, &mut Vec::new());
 
-        assert_eq!(caps.supported_modes.len(), 4);
-        assert!(caps.supported_modes.iter().all(|m| m.source.is_none()));
+        assert_eq!(caps.supported_modes().len(), 4);
+        assert!(caps.supported_modes().iter().all(|m| m.source.is_none()));
     }
 
     #[test]
@@ -706,7 +737,7 @@ mod tests {
         let parsed = parse_edid(bytes, &library).unwrap();
         let caps = capabilities_from_edid(&parsed, &library);
         caps.iter_warnings()
-            .filter_map(|w| match (**w).downcast_ref::<EdidWarning>() {
+            .filter_map(|w| match w.downcast_ref::<EdidWarning>() {
                 Some(EdidWarning::HfEeodbMisplaced { block }) => Some(*block),
                 _ => None,
             })
@@ -799,7 +830,7 @@ mod tests {
                     Some(n) => VideoMode::new(n.into(), 1, 60u32, false),
                     None => VideoMode::new(0, 0, 60u32, false),
                 };
-                caps.supported_modes.push(mode);
+                caps.push_mode(mode);
             }
         }
     }
@@ -820,7 +851,7 @@ mod tests {
         let caps = capabilities_from_edid(&parsed, &library);
 
         let numbers: Vec<(u16, u16)> = caps
-            .supported_modes
+            .supported_modes()
             .iter()
             .map(|m| (m.width, m.height))
             .collect();
@@ -829,7 +860,7 @@ mod tests {
 
     /// The DTD sources, with each mode's width and horizontal border.
     fn dtd_sources(caps: &DisplayCapabilities) -> Vec<(u16, u8, Option<ModeSource>)> {
-        caps.supported_modes
+        caps.supported_modes()
             .iter()
             .filter(|m| m.source.is_none() || matches!(m.source, Some(ModeSource::Dtd { .. })))
             .map(|m| (m.width, m.h_border, m.source))
@@ -1420,12 +1451,233 @@ mod static_tests {
         assert_eq!(alloc_warnings(&parsed), expected);
     }
 
+    #[cfg(not(any(feature = "alloc", feature = "std")))]
+    #[test]
+    fn test_held_warnings_beyond_capacity_are_counted() {
+        let mut held = HeldWarnings::default();
+        for tag in 0..crate::MAX_STATIC_WARNINGS as u8 + 2 {
+            held.push_warning(EdidWarning::UnknownExtension(tag));
+        }
+        let tags = held.warnings.iter().zip(0u8..);
+        assert!(
+            tags.map(|(w, tag)| *w == Some(EdidWarning::UnknownExtension(tag)))
+                .eq([true; crate::MAX_STATIC_WARNINGS])
+        );
+        assert_eq!(held.dropped, 2);
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn test_a_sources_dropped_parse_warnings_are_counted() {
+        struct Source([u8; 128]);
+        impl EdidSource for Source {
+            fn base_block(&self) -> &[u8; 128] {
+                &self.0
+            }
+            fn extension_blocks(&self) -> impl Iterator<Item = &[u8; 128]> {
+                core::iter::empty()
+            }
+            fn parse_warnings_dropped(&self) -> u16 {
+                5
+            }
+        }
+        let source = Source(base_with_timing_in(4, 0x02, Some(0)));
+        let caps = capabilities_from_edid(&source, &ExtensionLibrary::new());
+        assert_eq!(caps.warnings_dropped(), 5);
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn test_warnings_a_handler_puts_in_its_list_are_kept() {
+        // A custom handler may use the `warnings` argument instead of `caps.push_warning`.
+        use crate::model::extension::{ExtensionHandler, ExtensionMetadata};
+        use crate::model::prelude::Arc;
+
+        #[derive(Debug)]
+        struct Listing(u8);
+        impl ExtensionHandler for Listing {
+            fn process(
+                &self,
+                _: &[&[u8; 128]],
+                _: &mut DisplayCapabilities,
+                warnings: &mut Vec<ParseWarning>,
+            ) {
+                warnings.push(Arc::new(EdidWarning::UnknownExtension(self.0)));
+            }
+        }
+        let mut bytes = [0u8; 256];
+        let mut base = base_with_timing_in(4, 0x02, Some(0));
+        base[126] = 1;
+        bytes[..128].copy_from_slice(&with_checksum(base));
+        let mut extension = [0u8; 128];
+        extension[0] = 0x02;
+        bytes[128..].copy_from_slice(&with_checksum(extension));
+
+        let mut library = ExtensionLibrary::new();
+        library.add_base_handler(Listing(1));
+        library.register(ExtensionMetadata {
+            tag: 0x02,
+            display_name: "listing".into(),
+            handler: Some(Box::new(Listing(2))),
+        });
+        let parsed = parse_edid(&bytes, &library).unwrap();
+        let caps = capabilities_from_edid(&parsed, &library);
+        let tags: Vec<_> = caps
+            .iter_warnings()
+            .filter_map(|w| match w.downcast_ref::<EdidWarning>() {
+                Some(EdidWarning::UnknownExtension(tag)) => Some(*tag),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tags, [1, 2]);
+    }
+
+    #[test]
+    fn test_the_base_blocks_color_depth_is_kept_in_both_pipelines() {
+        let mut bytes = base_with_timing_in(4, 0x02, Some(0));
+        bytes[0x14] = 0xB0; // digital, 10 bits per color
+        let bytes = with_checksum(bytes);
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let depth = Some(crate::model::color::ColorBitDepth::Depth10);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        let library = ExtensionLibrary::with_standard_handlers();
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        let library = ExtensionLibrary::new();
+        let caps = capabilities_from_edid(&parsed, &library);
+        assert_eq!(caps.base_color_bit_depth, depth);
+        let fixed = capabilities_from_edid_static::<4, _>(&parsed, &[]);
+        assert_eq!(fixed.base_color_bit_depth, depth);
+
+        // A DisplayID Display Parameters block that states 8 bits replaces one depth only.
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let mut params = [0u8; 29];
+            params[27] = 2;
+            let mut two = [0u8; 256];
+            two[..128].copy_from_slice(&bytes);
+            two[126] = 1;
+            two[127] = two[127].wrapping_sub(1);
+            let extension = displayid_extension(0x20, &[(0x21, 0, &params)]);
+            two[128..].copy_from_slice(&with_checksum(extension));
+            let parsed = parse_edid(&two, &library).unwrap();
+            let caps = capabilities_from_edid(&parsed, &library);
+            let replaced = Some(crate::model::color::ColorBitDepth::Depth8);
+            assert_eq!(caps.color_bit_depth, replaced);
+            assert_eq!(caps.base_color_bit_depth, depth);
+        }
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn test_the_cta_extensions_revision_is_kept() {
+        use crate::capabilities::cea861::{Cea861Capabilities, Cea861Flags};
+        use crate::model::extension::ExtensionHandler;
+
+        // As a DisplayID block that came first leaves it: CTA data with no revision.
+        #[derive(Debug)]
+        struct Earlier;
+        impl ExtensionHandler for Earlier {
+            fn process(
+                &self,
+                _: &[&[u8; 128]],
+                caps: &mut DisplayCapabilities,
+                _: &mut Vec<ParseWarning>,
+            ) {
+                caps.set_extension_data(0x02, Cea861Capabilities::new(Cea861Flags::empty()));
+            }
+        }
+
+        let mut bytes = [0u8; 256];
+        let mut base = base_with_timing_in(4, 0x02, Some(0));
+        base[126] = 1;
+        bytes[..128].copy_from_slice(&with_checksum(base));
+        let mut extension = [0u8; 128];
+        extension[..4].copy_from_slice(&[0x02, 3, 4, 0x30]);
+        bytes[128..].copy_from_slice(&with_checksum(extension));
+
+        for earlier in [false, true] {
+            let mut library = ExtensionLibrary::with_standard_handlers();
+            if earlier {
+                library.add_base_handler(Earlier);
+            }
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid(&parsed, &library);
+            let cta = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+            assert_eq!(cta.revision, Some(3));
+            assert_eq!(cta.flags.bits(), 0x30);
+        }
+    }
+
+    /// How many warnings `capabilities_from_edid` reports for `bytes`, which have no
+    /// extension a handler reads: those `DisplayCapabilities` holds, as display-types'
+    /// `alloc` decides, and those it counts.
+    fn reported_warnings(bytes: &[u8]) -> usize {
+        let parsed = parse_edid(bytes, &ExtensionTagRegistry::new()).unwrap();
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        {
+            let library = ExtensionLibrary::with_standard_handlers();
+            let caps = capabilities_from_edid(&parsed, &library);
+            caps.iter_warnings().count() + usize::from(caps.warnings_dropped())
+        }
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        {
+            let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::new());
+            caps.iter_warnings().count() + usize::from(caps.warnings_dropped())
+        }
+    }
+
+    fn with_checksum(mut block: [u8; 128]) -> [u8; 128] {
+        block[127] = 0;
+        block[127] = 0u8.wrapping_sub(block.iter().fold(0u8, |a, &b| a.wrapping_add(b)));
+        block
+    }
+
+    #[test]
+    fn test_capabilities_from_edid_reports_as_many_warnings_in_every_build() {
+        // The header's, the preferred timing's slot and its borders.
+        let mut bytes = base_with_timing_in(4, 0, Some(1));
+        bytes[0x48 + 15] = 2;
+        assert_eq!(reported_warnings(&with_checksum(bytes)), 3);
+
+        // An image size whose shape is not the preferred timing's, beside the header's.
+        let mut bytes = base_with_timing_in(4, 0x02, Some(0));
+        bytes[0x36 + 12..0x36 + 15].copy_from_slice(&[0xF4, 0xF4, 0x11]); // 500 x 500 mm
+        assert_eq!(reported_warnings(&with_checksum(bytes)), 2);
+
+        // More base block warnings than are held without `alloc`: the header's, and four CVT
+        // codes with the reserved lines byte in each of three descriptors.
+        let mut bytes = base_with_timing_in(4, 0x02, Some(0));
+        for slot in 1..4 {
+            let o = 0x36 + slot * 18;
+            bytes[o..o + 6].copy_from_slice(&[0, 0, 0, 0xF8, 0, 0x01]);
+            for code in bytes[o + 6..o + 18].chunks_exact_mut(3) {
+                code.copy_from_slice(&[0x00, 0x10, 0x08]);
+            }
+        }
+        assert_eq!(reported_warnings(&with_checksum(bytes)), 13);
+
+        // Ten unknown extensions: more than the parser keeps without `alloc`.
+        const EXTENSIONS: usize = crate::parser::MAX_PARSE_WARNINGS + 2;
+        let mut bytes = [0u8; 128 * (1 + EXTENSIONS)];
+        let mut base = base_with_timing_in(4, 0x02, Some(0));
+        base[126] = EXTENSIONS as u8;
+        bytes[..128].copy_from_slice(&with_checksum(base));
+        for (i, block) in bytes.chunks_exact_mut(128).enumerate().skip(1) {
+            let mut extension = [0u8; 128];
+            extension[0] = i as u8; // unknown tags 0x01..
+            block.copy_from_slice(&with_checksum(extension));
+        }
+        // Tag 2 is CTA-861's, which the registry here does not know either; its block is
+        // empty, so the standard handler reports nothing for it.
+        assert_eq!(reported_warnings(&bytes), EXTENSIONS + 1);
+    }
+
     /// The warnings `capabilities_from_edid` reports with the standard handlers, in order.
     #[cfg(any(feature = "alloc", feature = "std"))]
     fn alloc_warnings(parsed: &impl EdidSource) -> Vec<EdidWarning> {
         let caps = capabilities_from_edid(parsed, &ExtensionLibrary::with_standard_handlers());
         caps.iter_warnings()
-            .map(|w| *(**w).downcast_ref::<EdidWarning>().unwrap())
+            .map(|w| *w.downcast_ref::<EdidWarning>().unwrap())
             .collect()
     }
 
@@ -1542,7 +1794,7 @@ mod static_tests {
         let library = ExtensionLibrary::with_standard_handlers();
         let alloc = capabilities_from_edid(&parsed, &library);
         let sources: Vec<_> = alloc
-            .supported_modes
+            .supported_modes()
             .iter()
             .filter(is_displayid)
             .map(|m| m.source)
@@ -1981,7 +2233,7 @@ mod static_tests {
         let alloc_count = {
             let library = ExtensionLibrary::with_standard_handlers();
             capabilities_from_edid_with_options(&parsed, &library, options, &ListOrder)
-                .supported_modes
+                .supported_modes()
                 .iter()
                 .filter(|m| m.y420)
                 .count()
@@ -2257,7 +2509,7 @@ mod static_tests {
             }
             for library in [ExtensionLibrary::with_standard_handlers(), reversed] {
                 let caps = capabilities_from_edid(&parsed, &library);
-                let sources: Vec<_> = caps.supported_modes.iter().map(|m| m.source).collect();
+                let sources: Vec<_> = caps.supported_modes().iter().map(|m| m.source).collect();
                 assert_eq!(sources, expected);
                 let cea = caps
                     .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
@@ -2297,7 +2549,7 @@ mod static_tests {
         #[cfg(any(feature = "alloc", feature = "std"))]
         {
             let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
-            assert!(caps.supported_modes.iter().map(|m| m.source).eq(expected));
+            assert!(caps.supported_modes().iter().map(|m| m.source).eq(expected));
             let cea = caps
                 .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
                 .unwrap();
@@ -2326,7 +2578,7 @@ mod static_tests {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(&bytes, &library).unwrap();
             let caps = capabilities_from_edid(&parsed, &library);
-            assert!(caps.supported_modes.iter().map(place).eq(expected));
+            assert!(caps.supported_modes().iter().map(place).eq(expected));
         }
     }
 
@@ -2594,7 +2846,7 @@ mod static_tests {
         #[cfg(any(feature = "alloc", feature = "std"))]
         {
             let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
-            assert!(caps.supported_modes.iter().map(kind).eq(expected));
+            assert!(caps.supported_modes().iter().map(kind).eq(expected));
         }
     }
 
@@ -2638,7 +2890,7 @@ mod static_tests {
         ];
 
         let alloc = capabilities_from_edid(&parsed, &ExtensionLibrary::with_standard_handlers());
-        let sources: Vec<_> = alloc.supported_modes.iter().map(|m| m.source).collect();
+        let sources: Vec<_> = alloc.supported_modes().iter().map(|m| m.source).collect();
         assert_eq!(sources, expected);
         let cea = alloc
             .get_extension_data::<crate::capabilities::cea861::Cea861Capabilities>(0x02)
@@ -2757,7 +3009,7 @@ mod static_tests {
         };
         let found: Vec<_> = caps
             .iter_warnings()
-            .filter_map(|w| (**w).downcast_ref::<EdidWarning>().copied())
+            .filter_map(|w| w.downcast_ref::<EdidWarning>().copied())
             .filter(|w| *w == expected)
             .collect();
         assert_eq!(found, [expected]);
@@ -2942,7 +3194,7 @@ mod static_tests {
             let library = ExtensionLibrary::with_standard_handlers();
             let caps = capabilities_from_edid(&parse_edid(&bytes, &library).unwrap(), &library);
             let sources: Vec<_> = caps
-                .supported_modes
+                .supported_modes()
                 .iter()
                 .filter(|m| m.width == 1920)
                 .map(|m| m.source)
@@ -3021,7 +3273,7 @@ mod static_tests {
         checksum(&mut bytes);
         let caps = decode(&bytes);
         assert_eq!(caps.preferred_timing, None);
-        assert!(caps.supported_modes.iter().any(|m| m.height == 720));
+        assert!(caps.supported_modes().iter().any(|m| m.height == 720));
     }
 
     // VTB-EXT is decoded in alloc builds only.
@@ -3250,13 +3502,13 @@ mod facts_tests {
                     options,
                     &display_types::ListOrder,
                 );
-                let modes = &caps.supported_modes;
+                let modes = &caps.supported_modes();
                 let found = || modes.iter().filter_map(|m| declared(m.source));
                 assert_eq!(found().count(), expected.len());
                 assert!(expected.iter().all(|&svd| found().any(|f| f == svd)));
                 assert!(
                     caps.iter_warnings()
-                        .filter_map(|w| (**w).downcast_ref::<EdidWarning>())
+                        .filter_map(|w| w.downcast_ref::<EdidWarning>())
                         .filter_map(warned)
                         .eq(warnings)
                 );
@@ -3400,7 +3652,7 @@ mod merge_tests {
             let library = ExtensionLibrary::with_standard_handlers();
             let parsed = parse_edid(bytes, &library).unwrap();
             let caps = capabilities_from_edid(&parsed, &library);
-            check(&mut caps.supported_modes.iter());
+            check(&mut caps.supported_modes().iter());
         }
     }
 
@@ -3899,7 +4151,7 @@ mod merge_tests {
                     options,
                     &crate::ListOrder,
                 );
-                let alloc = caps.supported_modes.iter().find(|m| pick(m));
+                let alloc = caps.supported_modes().iter().find(|m| pick(m));
                 assert_eq!(
                     alloc.and_then(|m| m.h_blank),
                     found,
@@ -3952,7 +4204,7 @@ mod merge_tests {
                     &crate::ListOrder,
                 );
                 let alloc: [(u16, u16); 3] = core::array::from_fn(|i| {
-                    caps.supported_modes
+                    caps.supported_modes()
                         .get(i)
                         .map_or((0, 0), |m| (m.width, m.height))
                 });
@@ -4003,7 +4255,7 @@ mod merge_tests {
             let parsed = parse_edid(&bytes, &library).unwrap();
             let caps =
                 capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
-            assert_eq!(caps.supported_modes, [expected]);
+            assert_eq!(caps.supported_modes(), [expected]);
         }
     }
 
@@ -4031,8 +4283,8 @@ mod merge_tests {
             let parsed = parse_edid(&bytes, &library).unwrap();
             let caps =
                 capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
-            assert_eq!(caps.supported_modes.len(), 1);
-            assert_eq!(caps.supported_modes[0].pixel_clock_khz, Some(28_320));
+            assert_eq!(caps.supported_modes().len(), 1);
+            assert_eq!(caps.supported_modes()[0].pixel_clock_khz, Some(28_320));
         }
         // By default it carries size and rate only.
         for_each_pipeline(&bytes, |modes| {
@@ -4070,9 +4322,11 @@ mod merge_tests {
         {
             let mut caps = DisplayCapabilities::default();
             for mode in &pushed {
-                caps.push_mode(mode.clone());
+                // Through the trait, as a handler pushes: piaf's impl, not only the method
+                // display-types has by the same name.
+                ModeSink::push_mode(&mut caps, mode.clone());
             }
-            assert_eq!(caps.supported_modes, pushed);
+            assert_eq!(caps.supported_modes(), pushed);
         }
 
         // A full static list counts each declaration it cannot store.
@@ -4214,7 +4468,7 @@ mod merge_tests {
                     &crate::ListOrder,
                 );
                 assert_eq!(
-                    caps.supported_modes.len(),
+                    caps.supported_modes().len(),
                     expected,
                     "alloc, EDID 1.{revision}"
                 );
@@ -4270,7 +4524,7 @@ mod merge_tests {
             let caps =
                 capabilities_from_edid_with_options(&parsed, &library, options, &crate::ListOrder);
             assert_eq!(
-                caps.supported_modes
+                caps.supported_modes()
                     .iter()
                     .filter(|m| m.height == 1080)
                     .count(),

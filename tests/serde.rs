@@ -349,8 +349,7 @@ fn display_id_stereo_interface_round_trip() {
             left_half: StereoEye::Right,
         },
     );
-    v.timing_codes
-        .push(StereoTimingCode::new(StereoTimingCodeType::Vic, 16));
+    v.push_timing_code(StereoTimingCode::new(StereoTimingCodeType::Vic, 16));
     assert_round_trips(v);
 }
 

@@ -190,7 +190,7 @@ fn gen_displayid(
         println!("    assert_eq!(caps.preferred_image_size_mm, Some(({w}, {h})));");
     }
     if let Some(m) = caps
-        .supported_modes
+        .supported_modes()
         .iter()
         .max_by_key(|m| (m.width as u32 * m.height as u32, m.refresh_rate))
     {
@@ -199,7 +199,7 @@ fn gen_displayid(
         let r_display = m.refresh_rate.map(|r| r.as_f64()).unwrap_or(0.0);
         println!("    assert!(");
         println!(
-            "        caps.supported_modes.iter().any(\
+            "        caps.supported_modes().iter().any(\
              |m| m.width == {w} && m.height == {h} && m.refresh_rate == {r_expr}),"
         );
         println!("        \"expected {w}x{h}@{r_display:.3}Hz mode\"");
@@ -210,23 +210,23 @@ fn gen_displayid(
 }
 
 fn gen_supported_modes(mod_name: &str, bin_path: &str, caps: &piaf::DisplayCapabilities) {
-    if caps.supported_modes.is_empty() {
+    if caps.supported_modes().is_empty() {
         return;
     }
     fn_header(&format!("{mod_name}_supported_modes"), bin_path);
     parse_lines();
     println!();
-    println!("    assert!(!caps.supported_modes.is_empty());");
+    println!("    assert!(!caps.supported_modes().is_empty());");
 
     // Assert up to 3 distinct resolutions: highest first, then a couple of others.
-    let mut modes: Vec<_> = caps.supported_modes.iter().collect();
+    let mut modes: Vec<_> = caps.supported_modes().iter().collect();
     modes.sort_by_key(|m| std::cmp::Reverse((m.width as u32 * m.height as u32, m.refresh_rate)));
     modes.dedup_by_key(|m| (m.width, m.height));
     for m in modes.iter().take(3) {
         let (w, h) = (m.width, m.height);
         let r_expr = refresh_rate_expr(m.refresh_rate);
         println!(
-            "    assert!(caps.supported_modes.iter().any(\
+            "    assert!(caps.supported_modes().iter().any(\
              |m| m.width == {w} && m.height == {h} && m.refresh_rate == {r_expr}));"
         );
     }

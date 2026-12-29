@@ -49,7 +49,7 @@ if let Some(ScreenSize::Physical { width_cm, height_cm }) = caps.screen_size {
     println!("{}×{} cm", width_cm, height_cm);
 }
 // Every declaration, a mode the EDID lists twice included; "Modes" below groups them.
-for mode in &caps.supported_modes {
+for mode in caps.supported_modes() {
     match mode.refresh_rate {
         Some(rate) => println!("  {}×{}@{}", mode.width, mode.height, rate),
         None => println!("  {}×{}", mode.width, mode.height),
@@ -298,6 +298,7 @@ counts the rest.
 | `white_points`                      | `[Option<WhitePoint>; 2]`                                   |
 | `digital`                           | `bool`                                                      |
 | `color_bit_depth`                   | `Option<ColorBitDepth>`                                     |
+| `base_color_bit_depth`              | `Option<ColorBitDepth>`                                     |
 | `video_interface`                   | `Option<VideoInterface>`                                    |
 | `analog_sync_level`                 | `Option<AnalogSyncLevel>`                                   |
 | `chromaticity`                      | `Chromaticity`                                              |
@@ -314,13 +315,13 @@ counts the rest.
 | `timing_formula`                    | `Option<TimingFormula>`                                     |
 | `color_management`                  | `Option<ColorManagementData>`                               |
 
-These fields are absent from `DisplayCapabilities` without `alloc` or `std`:
+Without `alloc` or `std`, `DisplayCapabilities` holds none of these:
 
-| Field             | Reason                                                                         |
-|-------------------|--------------------------------------------------------------------------------|
-| `supported_modes` | Variable-length list of video modes                                            |
-| `extension_data`  | Type-erased handler data via `Arc<dyn ExtensionData>`                          |
-| `warnings`        | `Vec<ParseWarning>`; type-erased handler warnings                              |
+| Part           | Without `alloc`                                                          |
+|----------------|--------------------------------------------------------------------------|
+| modes          | `supported_modes()` is empty; `preferred_timing` holds the preferred one |
+| warnings       | counted by `warnings_dropped()`; kept if display-types has `alloc`       |
+| extension data | not there: `Arc<dyn ExtensionData>` needs `alloc`                        |
 
 **For supported modes and warnings without heap allocation**, use
 `capabilities_from_edid_static` instead. It returns `StaticDisplayCapabilities<N>`, which holds

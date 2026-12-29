@@ -181,26 +181,26 @@ fn lg_ultragear_cea_vics() {
     }
 
     // Each in-table VIC should have a corresponding entry in supported_modes
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1920
         && m.height == 1080
         && m.refresh_rate == Some(RefreshRate::integral(60))
         && !m.is_interlaced())); // VIC 16
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1280
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1280
         && m.height == 720
         && m.refresh_rate == Some(RefreshRate::integral(60)))); // VIC 4
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1920
         && m.height == 1080
         && m.refresh_rate == Some(RefreshRate::integral(120))
         && !m.is_interlaced())); // VIC 63
 
     // 4K UHD VICs are now in the extended table (VICs 93–97)
-    assert!(caps.supported_modes.iter().any(|m| m.width == 3840
+    assert!(caps.supported_modes().iter().any(|m| m.width == 3840
         && m.height == 2160
         && m.refresh_rate == Some(RefreshRate::integral(24)))); // VIC 93
-    assert!(caps.supported_modes.iter().any(|m| m.width == 3840
+    assert!(caps.supported_modes().iter().any(|m| m.width == 3840
         && m.height == 2160
         && m.refresh_rate == Some(RefreshRate::integral(30)))); // VIC 95
-    assert!(caps.supported_modes.iter().any(|m| m.width == 3840
+    assert!(caps.supported_modes().iter().any(|m| m.width == 3840
         && m.height == 2160
         && m.refresh_rate == Some(RefreshRate::integral(60)))); // VIC 97
 }
@@ -321,8 +321,8 @@ fn auo_edp_supported_modes() {
     let parsed = parse_edid(&bytes, &library).unwrap();
     let caps = capabilities_from_edid(&parsed, &library);
 
-    assert!(!caps.supported_modes.is_empty());
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+    assert!(!caps.supported_modes().is_empty());
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1920
         && m.height == 1080
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(144)));
 }
@@ -400,14 +400,14 @@ fn philips_ftv_phl_supported_modes() {
     let parsed = parse_edid(&bytes, &library).unwrap();
     let caps = capabilities_from_edid(&parsed, &library);
 
-    assert!(!caps.supported_modes.is_empty());
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+    assert!(!caps.supported_modes().is_empty());
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1920
         && m.height == 1080
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(60)));
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1280
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1280
         && m.height == 1024
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(60)));
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1360
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1360
         && m.height == 768
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(60)));
 }
@@ -466,14 +466,14 @@ fn phl_275e1_phl_supported_modes() {
     let parsed = parse_edid(&bytes, &library).unwrap();
     let caps = capabilities_from_edid(&parsed, &library);
 
-    assert!(!caps.supported_modes.is_empty());
-    assert!(caps.supported_modes.iter().any(|m| m.width == 2560
+    assert!(!caps.supported_modes().is_empty());
+    assert!(caps.supported_modes().iter().any(|m| m.width == 2560
         && m.height == 1440
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(75)));
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1920
         && m.height == 1080
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(60)));
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1280
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1280
         && m.height == 1440
         && m.refresh_rate.map(RefreshRate::rounded_hz) == Some(60)));
 }
@@ -484,7 +484,7 @@ fn phl_275e1_phl_supported_modes() {
 
 /// Asserts that no warning is a DisplayID section checksum or section size warning.
 fn assert_displayid_section_clean(caps: &piaf::DisplayCapabilities) {
-    for w in &caps.warnings {
+    for w in caps.warnings() {
         let w = (**w).downcast_ref::<EdidWarning>();
         assert!(
             !matches!(
@@ -507,7 +507,7 @@ fn assert_has_timing(
     pixel_clock_khz: u32,
 ) {
     assert!(
-        caps.supported_modes.iter().any(|m| m.width == width
+        caps.supported_modes().iter().any(|m| m.width == width
             && m.height == height
             && m.h_blank == Some(h_blank)
             && m.v_blank == Some(v_blank)
@@ -565,7 +565,7 @@ fn qemu_virtio_displayid_timing_is_sourced_in_both_pipelines() {
     let alloc = capabilities_from_edid(&parsed, &library);
     let stat = capabilities_from_edid_static::<64, _>(&parsed, STANDARD_HANDLERS);
     let is_native = |m: &&piaf::VideoMode| (m.width, m.height) == (7680, 4320);
-    let alloc_native = alloc.supported_modes.iter().find(is_native).unwrap();
+    let alloc_native = alloc.supported_modes().iter().find(is_native).unwrap();
     let static_native = stat.iter_modes().find(is_native).unwrap();
     assert_eq!(alloc_native.source, expected);
     assert_eq!(static_native.source, expected);
@@ -676,15 +676,15 @@ fn samsung_sam_supported_modes() {
     let parsed = parse_edid(&bytes, &library).unwrap();
     let caps = capabilities_from_edid(&parsed, &library);
 
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1920
         && m.height == 1080
         && m.scan == Scan::Progressive
         && m.refresh_rate == Some(RefreshRate::integral(60))));
     // The preferred timing: 85.5 MHz over 1792×798, 59.79 Hz.
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1366
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1366
         && m.height == 768
         && m.refresh_rate == Some(RefreshRate::fractional(46875, 784))));
-    assert!(caps.supported_modes.iter().any(|m| m.width == 1920
+    assert!(caps.supported_modes().iter().any(|m| m.width == 1920
         && m.height == 1080
         && matches!(m.scan, Scan::Interlaced(_))
         && m.refresh_rate == Some(RefreshRate::integral(60))));
@@ -742,7 +742,7 @@ fn samsung_sam_01_supported_modes() {
 
     for (width, height) in [(4096, 2160), (3840, 2160), (1920, 1080)] {
         assert!(
-            caps.supported_modes.iter().any(|m| m.width == width
+            caps.supported_modes().iter().any(|m| m.width == width
                 && m.height == height
                 && m.refresh_rate == Some(RefreshRate::integral(60))),
             "{width}x{height} at 60 Hz"
