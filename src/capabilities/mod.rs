@@ -1481,6 +1481,52 @@ mod static_tests {
         assert_eq!(caps.warnings_dropped(), 5);
     }
 
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn test_warnings_a_handler_puts_in_its_list_are_kept() {
+        // A custom handler may use the `warnings` argument instead of `caps.push_warning`.
+        use crate::model::extension::{ExtensionHandler, ExtensionMetadata};
+        use crate::model::prelude::Arc;
+
+        #[derive(Debug)]
+        struct Listing(u8);
+        impl ExtensionHandler for Listing {
+            fn process(
+                &self,
+                _: &[&[u8; 128]],
+                _: &mut DisplayCapabilities,
+                warnings: &mut Vec<ParseWarning>,
+            ) {
+                warnings.push(Arc::new(EdidWarning::UnknownExtension(self.0)));
+            }
+        }
+        let mut bytes = [0u8; 256];
+        let mut base = base_with_timing_in(4, 0x02, Some(0));
+        base[126] = 1;
+        bytes[..128].copy_from_slice(&with_checksum(base));
+        let mut extension = [0u8; 128];
+        extension[0] = 0x02;
+        bytes[128..].copy_from_slice(&with_checksum(extension));
+
+        let mut library = ExtensionLibrary::new();
+        library.add_base_handler(Listing(1));
+        library.register(ExtensionMetadata {
+            tag: 0x02,
+            display_name: "listing".into(),
+            handler: Some(Box::new(Listing(2))),
+        });
+        let parsed = parse_edid(&bytes, &library).unwrap();
+        let caps = capabilities_from_edid(&parsed, &library);
+        let tags: Vec<_> = caps
+            .iter_warnings()
+            .filter_map(|w| match w.downcast_ref::<EdidWarning>() {
+                Some(EdidWarning::UnknownExtension(tag)) => Some(*tag),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tags, [1, 2]);
+    }
+
     /// How many warnings `capabilities_from_edid` reports for `bytes`, which have no
     /// extension a handler reads: it holds them with `alloc` and counts them without.
     fn reported_warnings(bytes: &[u8]) -> usize {
