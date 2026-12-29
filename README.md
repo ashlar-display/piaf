@@ -319,7 +319,7 @@ Without `alloc` or `std`, `DisplayCapabilities` holds none of these:
 | Part           | Without `alloc`                                                          |
 |----------------|--------------------------------------------------------------------------|
 | modes          | `supported_modes()` is empty; `preferred_timing` holds the preferred one |
-| warnings       | none kept; `warnings_dropped()` counts them                              |
+| warnings       | counted by `warnings_dropped()`; piaf keeps none                         |
 | extension data | not there: `Arc<dyn ExtensionData>` needs `alloc`                        |
 
 **For supported modes and warnings without heap allocation**, use

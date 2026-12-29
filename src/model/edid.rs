@@ -31,7 +31,7 @@ pub trait EdidSource {
     /// handler, so the parser's warnings come first, as in the static pipeline. The default
     /// implementation copies
     /// [`parse_warnings`][Self::parse_warnings] and counts
-    /// [`parse_warnings_dropped`][Self::parse_warnings_dropped].
+    /// [`parse_warnings_dropped`][Self::parse_warnings_dropped]; an override does both too.
     #[cfg(any(feature = "alloc", feature = "std"))]
     fn propagate_parse_warnings(&self, caps: &mut DisplayCapabilities) {
         for &w in self.parse_warnings() {
@@ -44,9 +44,10 @@ pub trait EdidSource {
     /// The parse-phase warnings, in the order they occurred.
     ///
     /// Read by [`capabilities_from_edid_static`][crate::capabilities_from_edid_static],
-    /// which stores them ahead of the base block's and the handlers' warnings, and (with
-    /// `alloc`) by the default `propagate_parse_warnings`. The default implementation
-    /// returns none.
+    /// which stores them ahead of the base block's and the handlers' warnings, by
+    /// [`capabilities_from_edid`][crate::capabilities_from_edid] without `alloc`, and (with
+    /// it) by the default `propagate_parse_warnings`. The default implementation returns
+    /// none.
     fn parse_warnings(&self) -> &[EdidWarning] {
         &[]
     }
@@ -54,9 +55,8 @@ pub trait EdidSource {
     /// The number of parse-phase warnings that did not fit in the source's storage
     /// (see [`ParsedEdidRef::warnings_dropped`]).
     ///
-    /// [`capabilities_from_edid_static`][crate::capabilities_from_edid_static] adds it to
-    /// the result's [`warnings_dropped`][crate::StaticDisplayCapabilities::warnings_dropped].
-    /// The default implementation returns 0.
+    /// Both pipelines add it to the result's `warnings_dropped` (see `parse_warnings` for
+    /// which method reads it). The default implementation returns 0.
     fn parse_warnings_dropped(&self) -> u16 {
         0
     }

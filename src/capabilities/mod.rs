@@ -105,8 +105,12 @@ impl ExtensionLibrary {
 /// as [`capabilities_from_edid_static`] gives them: the parser's first, then each handler's,
 /// a handler's `warnings` list after the warnings it pushed into `caps`.
 ///
-/// Without `alloc` no handler runs and `DisplayCapabilities` keeps no warning:
-/// `warnings_dropped` counts the parser's and the base block's.
+/// Without `alloc` no handler runs. The parser's and the base block's warnings are counted in
+/// `warnings_dropped`, unless another dependency turns display-types' `alloc` on: then
+/// `DisplayCapabilities` keeps the parser's and the first [`MAX_STATIC_WARNINGS`] of the base
+/// block's, and counts the rest.
+///
+/// [`MAX_STATIC_WARNINGS`]: crate::MAX_STATIC_WARNINGS
 ///
 /// The modes come in address order, as [`capabilities_from_edid_static`] gives them: blocks
 /// by number, each in byte order, however the extension tags interleave, a neutral order to
@@ -1528,21 +1532,20 @@ mod static_tests {
     }
 
     /// How many warnings `capabilities_from_edid` reports for `bytes`, which have no
-    /// extension a handler reads: it holds them with `alloc` and counts them without.
+    /// extension a handler reads: those `DisplayCapabilities` holds, as display-types'
+    /// `alloc` decides, and those it counts.
     fn reported_warnings(bytes: &[u8]) -> usize {
         let parsed = parse_edid(bytes, &ExtensionTagRegistry::new()).unwrap();
         #[cfg(any(feature = "alloc", feature = "std"))]
         {
             let library = ExtensionLibrary::with_standard_handlers();
-            capabilities_from_edid(&parsed, &library)
-                .iter_warnings()
-                .count()
+            let caps = capabilities_from_edid(&parsed, &library);
+            caps.iter_warnings().count() + usize::from(caps.warnings_dropped())
         }
         #[cfg(not(any(feature = "alloc", feature = "std")))]
         {
-            usize::from(
-                capabilities_from_edid(&parsed, &ExtensionLibrary::new()).warnings_dropped(),
-            )
+            let caps = capabilities_from_edid(&parsed, &ExtensionLibrary::new());
+            caps.iter_warnings().count() + usize::from(caps.warnings_dropped())
         }
     }
 
@@ -1563,6 +1566,18 @@ mod static_tests {
         let mut bytes = base_with_timing_in(4, 0x02, Some(0));
         bytes[0x36 + 12..0x36 + 15].copy_from_slice(&[0xF4, 0xF4, 0x11]); // 500 x 500 mm
         assert_eq!(reported_warnings(&with_checksum(bytes)), 2);
+
+        // More base block warnings than are held without `alloc`: the header's, and four CVT
+        // codes with the reserved lines byte in each of three descriptors.
+        let mut bytes = base_with_timing_in(4, 0x02, Some(0));
+        for slot in 1..4 {
+            let o = 0x36 + slot * 18;
+            bytes[o..o + 6].copy_from_slice(&[0, 0, 0, 0xF8, 0, 0x01]);
+            for code in bytes[o + 6..o + 18].chunks_exact_mut(3) {
+                code.copy_from_slice(&[0x00, 0x10, 0x08]);
+            }
+        }
+        assert_eq!(reported_warnings(&with_checksum(bytes)), 13);
 
         // Ten unknown extensions: more than the parser keeps without `alloc`.
         const EXTENSIONS: usize = crate::parser::MAX_PARSE_WARNINGS + 2;
