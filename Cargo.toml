@@ -20,7 +20,7 @@ serde = ["dep:serde", "bitflags/serde", "display-types/serde"]
 
 [dependencies]
 # The unreleased display-types, until it is released: then drop git and rev.
-display-types = { default-features = false, version = "0.8.1", git = "https://github.com/ashlar-display/display-types", rev = "bbe419ecfaa69db9ba11c02b9fd568608bc63fcb" }
+display-types = { default-features = false, version = "0.8.1", git = "https://github.com/ashlar-display/display-types", rev = "8da50e77077de43712ae5cd73bd9186a3487b2f8" }
 serde = { version = "1.0", optional = true, default-features = false, features = ["derive"] }
 bitflags = "2.4"
 thiserror = { version = "2.0", default-features = false }

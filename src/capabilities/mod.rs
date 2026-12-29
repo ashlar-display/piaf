@@ -353,6 +353,7 @@ pub fn capabilities_from_edid_static_with_options<
     caps.white_points = base_caps.white_points;
     caps.digital = base_caps.digital;
     caps.color_bit_depth = base_caps.color_bit_depth;
+    caps.base_color_bit_depth = base_caps.base_color_bit_depth;
     caps.chromaticity = base_caps.chromaticity;
     caps.gamma = base_caps.gamma;
     caps.display_features = base_caps.display_features;
@@ -1529,6 +1530,64 @@ mod static_tests {
             })
             .collect();
         assert_eq!(tags, [1, 2]);
+    }
+
+    #[test]
+    fn test_the_base_blocks_color_depth_is_kept_in_both_pipelines() {
+        let mut bytes = base_with_timing_in(4, 0x02, Some(0));
+        bytes[0x14] = 0xB0; // digital, 10 bits per color
+        let bytes = with_checksum(bytes);
+        let parsed = parse_edid(&bytes, &ExtensionTagRegistry::new()).unwrap();
+        let depth = Some(crate::model::color::ColorBitDepth::Depth10);
+        #[cfg(any(feature = "alloc", feature = "std"))]
+        let library = ExtensionLibrary::with_standard_handlers();
+        #[cfg(not(any(feature = "alloc", feature = "std")))]
+        let library = ExtensionLibrary::new();
+        let caps = capabilities_from_edid(&parsed, &library);
+        assert_eq!(caps.base_color_bit_depth, depth);
+        let fixed = capabilities_from_edid_static::<4, _>(&parsed, &[]);
+        assert_eq!(fixed.base_color_bit_depth, depth);
+    }
+
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn test_the_cta_extensions_revision_is_kept() {
+        use crate::capabilities::cea861::{Cea861Capabilities, Cea861Flags};
+        use crate::model::extension::ExtensionHandler;
+
+        // As a DisplayID block that came first leaves it: CTA data with no revision.
+        #[derive(Debug)]
+        struct Earlier;
+        impl ExtensionHandler for Earlier {
+            fn process(
+                &self,
+                _: &[&[u8; 128]],
+                caps: &mut DisplayCapabilities,
+                _: &mut Vec<ParseWarning>,
+            ) {
+                caps.set_extension_data(0x02, Cea861Capabilities::new(Cea861Flags::empty()));
+            }
+        }
+
+        let mut bytes = [0u8; 256];
+        let mut base = base_with_timing_in(4, 0x02, Some(0));
+        base[126] = 1;
+        bytes[..128].copy_from_slice(&with_checksum(base));
+        let mut extension = [0u8; 128];
+        extension[..4].copy_from_slice(&[0x02, 3, 4, 0x30]);
+        bytes[128..].copy_from_slice(&with_checksum(extension));
+
+        for earlier in [false, true] {
+            let mut library = ExtensionLibrary::with_standard_handlers();
+            if earlier {
+                library.add_base_handler(Earlier);
+            }
+            let parsed = parse_edid(&bytes, &library).unwrap();
+            let caps = capabilities_from_edid(&parsed, &library);
+            let cta = caps.get_extension_data::<Cea861Capabilities>(0x02).unwrap();
+            assert_eq!(cta.revision, Some(3));
+            assert_eq!(cta.flags.bits(), 0x30);
+        }
     }
 
     /// How many warnings `capabilities_from_edid` reports for `bytes`, which have no

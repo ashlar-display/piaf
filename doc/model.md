@@ -75,6 +75,7 @@ pub struct DisplayCapabilities {
     // Input
     pub digital: bool,
     pub color_bit_depth: Option<ColorBitDepth>,
+    pub base_color_bit_depth: Option<ColorBitDepth>, // the base block's own
     pub video_interface: Option<VideoInterface>,
     pub analog_sync_level: Option<AnalogSyncLevel>,
     // Color

@@ -35,7 +35,7 @@ checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 [[package]]
 name = "display-types"
 version = "0.8.1"
-source = "git+https://github.com/ashlar-display/display-types?rev=bbe419ecfaa69db9ba11c02b9fd568608bc63fcb#bbe419ecfaa69db9ba11c02b9fd568608bc63fcb"
+source = "git+https://github.com/ashlar-display/display-types?rev=8da50e77077de43712ae5cd73bd9186a3487b2f8#8da50e77077de43712ae5cd73bd9186a3487b2f8"
 dependencies = [
  "bitflags",
  "serde",

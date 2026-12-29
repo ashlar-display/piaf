@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GroupStorage`, re-exported from display-types, which `ModeGroups` takes its slots through.
 - `Audio3dChannels` and `Audio3dSpeakerAllocation` are exported without `alloc` too.
 - `ContentTypes` and `NotAManufacturerId`, re-exported from display-types.
+- `base_color_bit_depth`, the base block's color depth where a DisplayID block replaces
+  `color_bit_depth`, on `DisplayCapabilities` and `StaticDisplayCapabilities`, and
+  `Cea861Capabilities::revision`, the revision of the CTA extension the flags are from.
 
 ### Internal
 

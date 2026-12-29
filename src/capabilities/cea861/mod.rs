@@ -27,6 +27,14 @@ pub(crate) use display_types::cea861::{SvdByte, vic_to_mode};
 
 use core::ops::RangeInclusive;
 
+/// Byte 1 of a CTA extension block: its revision.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const CTA_REVISION_OFFSET: usize = 1;
+
+/// Byte 3 of a CTA extension block: its flags.
+#[cfg(any(feature = "alloc", feature = "std"))]
+const CTA_FLAGS_OFFSET: usize = 3;
+
 #[cfg(any(feature = "alloc", feature = "std"))]
 use crate::capabilities::base::timings::decode_dtd_slot;
 use crate::capabilities::base::timings::{decode_dtd_slot_into_sink, is_timing_descriptor};
@@ -104,7 +112,7 @@ impl ExtensionHandler for Cea861Handler {
     ) {
         let env = ctx.env();
         let Some(first) = blocks.first() else { return };
-        let flags = Cea861Flags::from_bits_truncate(first[3]);
+        let flags = Cea861Flags::from_bits_truncate(first[CTA_FLAGS_OFFSET]);
 
         // Take-merge: another source (e.g. DisplayID 2.x block 0x81) may have already
         // populated CTA-861 caps for this sink. Merge into that struct rather than
@@ -113,6 +121,8 @@ impl ExtensionHandler for Cea861Handler {
             .take_extension_data::<Cea861Capabilities>(0x02)
             .unwrap_or_else(|| Cea861Capabilities::new(flags));
         cea_caps.flags |= flags;
+        // The extension the flags are from. A DisplayID block's merge states neither.
+        cea_caps.revision = Some(first[CTA_REVISION_OFFSET]);
 
         // The VICs of the blocks before, which the next block's are numbered on from.
         let mut vics = CtaVicCounts::default();

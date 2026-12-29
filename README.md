@@ -298,6 +298,7 @@ counts the rest.
 | `white_points`                      | `[Option<WhitePoint>; 2]`                                   |
 | `digital`                           | `bool`                                                      |
 | `color_bit_depth`                   | `Option<ColorBitDepth>`                                     |
+| `base_color_bit_depth`              | `Option<ColorBitDepth>`                                     |
 | `video_interface`                   | `Option<VideoInterface>`                                    |
 | `analog_sync_level`                 | `Option<AnalogSyncLevel>`                                   |
 | `chromaticity`                      | `Chromaticity`                                              |

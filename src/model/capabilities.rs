@@ -290,6 +290,9 @@ pub struct StaticDisplayCapabilities<const MAX_MODES: usize> {
     /// Color bit depth per primary channel, decoded from byte `0x14` bits 6–4.
     /// `None` for analog displays or when the field is undefined or reserved.
     pub color_bit_depth: Option<crate::model::color::ColorBitDepth>,
+    /// The base block's color bit depth, as `DisplayCapabilities::base_color_bit_depth` has it:
+    /// the same as `color_bit_depth` here, as no handler that could replace that one runs.
+    pub base_color_bit_depth: Option<crate::model::color::ColorBitDepth>,
     /// Physical display technology (e.g. TFT, OLED, PDP), from DisplayID 0x0C byte 0 bits 7:4.
     /// `None` when the Display Device Data Block is absent.
     pub display_technology: Option<crate::model::panel::DisplayTechnology>,
@@ -452,6 +455,7 @@ impl<const MAX_MODES: usize> Default for StaticDisplayCapabilities<MAX_MODES> {
             white_points: Default::default(),
             digital: false,
             color_bit_depth: None,
+            base_color_bit_depth: None,
             display_technology: None,
             display_subtype: None,
             operating_mode: None,
