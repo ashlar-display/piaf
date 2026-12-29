@@ -30,13 +30,15 @@ pub trait EdidSource {
     /// Called by [`capabilities_from_edid`][crate::capabilities_from_edid] before any
     /// handler, so the parser's warnings come first, as in the static pipeline. The default
     /// implementation copies
-    /// [`parse_warnings`][Self::parse_warnings].
+    /// [`parse_warnings`][Self::parse_warnings] and counts
+    /// [`parse_warnings_dropped`][Self::parse_warnings_dropped].
     #[cfg(any(feature = "alloc", feature = "std"))]
     fn propagate_parse_warnings(&self, caps: &mut DisplayCapabilities) {
         for &w in self.parse_warnings() {
             // The inherent `DisplayCapabilities::push_warning`, which wraps it in an `Arc`.
             caps.push_warning(w);
         }
+        caps.add_warnings_dropped(self.parse_warnings_dropped());
     }
 
     /// The parse-phase warnings, in the order they occurred.

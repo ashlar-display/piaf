@@ -1461,6 +1461,26 @@ mod static_tests {
         assert_eq!(held.dropped, 2);
     }
 
+    #[cfg(any(feature = "alloc", feature = "std"))]
+    #[test]
+    fn test_a_sources_dropped_parse_warnings_are_counted() {
+        struct Source([u8; 128]);
+        impl EdidSource for Source {
+            fn base_block(&self) -> &[u8; 128] {
+                &self.0
+            }
+            fn extension_blocks(&self) -> impl Iterator<Item = &[u8; 128]> {
+                core::iter::empty()
+            }
+            fn parse_warnings_dropped(&self) -> u16 {
+                5
+            }
+        }
+        let source = Source(base_with_timing_in(4, 0x02, Some(0)));
+        let caps = capabilities_from_edid(&source, &ExtensionLibrary::new());
+        assert_eq!(caps.warnings_dropped(), 5);
+    }
+
     /// How many warnings `capabilities_from_edid` reports for `bytes`, which have no
     /// extension a handler reads: it holds them with `alloc` and counts them without.
     fn reported_warnings(bytes: &[u8]) -> usize {

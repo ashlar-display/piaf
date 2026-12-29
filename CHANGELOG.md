@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Without `alloc`, `capabilities_from_edid` reports the parser's and the base block's
   warnings, counted in `warnings_dropped` (kept, where another dependency turns display-types'
   `alloc` on); they were discarded without a trace.
+- `EdidSource::propagate_parse_warnings`' default counts `parse_warnings_dropped`, as the
+  static pipeline does.
 
 ### Added
 
