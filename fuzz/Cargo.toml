@@ -27,3 +27,8 @@ path = "fuzz_targets/capabilities_static.rs"
 test = false
 doc = false
 bench = false
+
+# The unreleased display-types, as piaf patches it: this package is a root of its own, which
+# takes no patch from piaf's manifest. Once it is released: drop this section.
+[patch.crates-io]
+display-types = { git = "https://github.com/ashlar-display/display-types", rev = "8da50e77077de43712ae5cd73bd9186a3487b2f8" }
